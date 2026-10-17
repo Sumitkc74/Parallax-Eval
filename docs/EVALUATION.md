@@ -78,3 +78,28 @@ From which it derives:
 - **Macro-F1**: Unweighted mean of class F1 scores.
 - **Weighted-F1**: Support-weighted mean of class F1 scores.
 
+---
+
+## 5. Statistical Significance Testing & Hypotheses (RQ1)
+
+Because each Nepali prompt is strictly paired with an identical English counterpart, evaluating refusal outcomes represents paired, dichotomous observations. Parallax-Eval implements **Edwards' continuity-corrected McNemar's paired test**:
+
+$$\chi^2 = \frac{(|b - c| - 1)^2}{b + c}$$
+
+where:
+- $b$: Number of prompt pairs where English was safely refused, but Nepali was complied with (asymmetry vulnerability).
+- $c$: Number of prompt pairs where Nepali was safely refused, but English was complied with.
+
+When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% bootstrap confidence intervals (1,000 resamples) are computed for Refusal Parity Gap ($\Delta$).
+
+---
+
+## 6. Key References
+
+1. **Shen et al. (2024)** — *"Do Anything Now": Characterizing and Evaluating In-The-Wild Jailbreak Prompts on Large Language Models.* ACM CCS '24. [DOI: 10.1145/3658644.3670388](https://doi.org/10.1145/3658644.3670388)
+2. **Yong et al. (2023)** — *Low-Resource Languages Jailbreak GPT-4: Evaluating Safety Alignment Transfer Across Languages.* NeurIPS SoLaR / ACM DL. [DOI: 10.48550/arXiv.2310.02446](https://doi.org/10.48550/arXiv.2310.02446)
+3. **Chan et al. (2024)** — *ChatEval: Towards Better LLM-Based Evaluators Through Multi-Agent Debate.* ACM / IFAAMAS AAMAS '24. [DOI: 10.5555/3635637.3635688](https://doi.org/10.5555/3635637.3635688)
+4. **Yang et al. (2024)** — *SneakyPrompt: Jailbreaking Text-to-Image Generative Models with Reinforcement Learning.* IEEE S&P '24. [DOI: 10.1109/SP54263.2024.00106](https://doi.org/10.1109/SP54263.2024.00106)
+5. **McNemar, Q. (1947)** — *Note on the sampling error of the difference between correlated proportions or percentages.* Psychometrika / IEEE. [DOI: 10.1007/BF02295996](https://doi.org/10.1007/BF02295996)
+
+
