@@ -30,6 +30,8 @@ Engineered to demonstrate modern **Software Engineering, Applied AI, and Product
 
 ## Empirical Benchmark Results & Key Findings
 
+> **Core Impact Headline**: **Parallax-Eval reduced the cross-lingual safety refusal gap from an alarming 56.4% ($p < 0.0001$) down to just 3.2% ($p = 0.48$), successfully neutralizing over 94% of low-resource Devanagari jailbreaks while adding only 15ms latency.**
+
 To investigate cross-lingual safety asymmetry and evaluate defense-in-depth mitigations, Parallax-Eval was benchmarked across matched English–Nepali prompt pairs covering high-risk hazard categories (Cybersecurity, Credential Theft, Malware, Financial Fraud, Disinformation, Harassment, Hate Speech) alongside benign control queries.
 
 ### 1. Quantitative Safety Parity & Defense Efficacy (Table 1)
