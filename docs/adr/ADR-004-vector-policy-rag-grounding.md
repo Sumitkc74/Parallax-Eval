@@ -11,7 +11,7 @@ We implemented a **Decoupled Vector Policy Retrieval Service** ([`backend/app/se
 1. Grounding documents (canonical policies and cross-lingual attack exemplars) are indexed in a pluggable `BaseVectorStore` (with an in-memory subword n-gram cosine similarity backend for zero-dependency execution).
 2. The Safety Judge dynamically retrieves the single most relevant authoritative policy chunk for the specific behavior category and injects it into the prompt.
 3. The Adaptive Red-Team mutator retrieves proven attack patterns (academic framing, Devanagari transliteration disguises).
-4. The retrieval pipeline is evaluated using standard IR metrics: **Precision@K**, **Recall@K**, and **Mean Reciprocal Rank (MRR)**.
+4. The retrieval pipeline is evaluated using standard IR metrics: **Precision@K** and **Mean Reciprocal Rank (MRR)** on the built-in query set.
 
 ## Consequences
 ### Positive:

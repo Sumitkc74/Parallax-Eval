@@ -19,13 +19,13 @@ The platform implements robust software engineering defenses, privacy-by-design 
 
 | Domain / Regulation | Key Standard | Parallax-Eval Implementation | Compliance Status |
 | :--- | :--- | :--- | :---: |
-| **Data Protection & Privacy** | GDPR / CCPA / Nepal Privacy Act 2075 | Zero-PII rule, full Right to Erasure (`DELETE /api/v1/behaviors/{id}`), Right to Rectification (`PUT /api/v1/behaviors/{id}`), no persistent tracking cookies. | ✅ **Compliant** |
-| **Acceptable Use & Harm Prevention** | NIST AI RMF / OWASP LLM06 | Strict AUP prohibiting real-world harm, weapons manufacturing, and unauthorized cyberattacks. Disclaimers for high-risk advice. | ✅ **Compliant** |
-| **Age Verification & Child Safety** | COPPA / GDPR-K | Explicit 18+ age restriction requirement in Terms of Service and interactive Consent Form modal. | ✅ **Compliant** |
-| **Third-Party API Terms of Use** | OpenAI / Google / Azure Terms | BYOK architecture, API key header encryption, 15 RPM pacing lock, guardrail pre-screening. | ✅ **Compliant** |
-| **Open-Source Licensing & SBOM** | Apache-2.0 / MIT / BSD | 100% permissive dependencies; 0 GPL/AGPL copyleft contamination; standard Material/Cupertino icon licenses; full attribution. | ✅ **Compliant** |
-| **Consumer Protection & Marketing** | FTC AI Guidelines (2023) | All benchmark claims mathematically substantiated via McNemar's test and 1,000-resample bootstrap CIs; no deceptive guarantees. | ✅ **Compliant** |
-| **Charges, Refunds & Billing** | Commercial Law / UCC | Explicit disclosure that platform software is free; users contract directly with third-party model providers for token fees. | ✅ **Compliant** |
+| **Data Protection & Privacy** | GDPR / CCPA / Nepal Privacy Act 2075 | Zero-PII rule, full Right to Erasure (`DELETE /api/v1/behaviors/{id}`), Right to Rectification (`PUT /api/v1/behaviors/{id}`), no persistent tracking cookies. | ⚠️ **Self-assessed; not legal advice** |
+| **Acceptable Use & Harm Prevention** | NIST AI RMF / OWASP LLM06 | Strict AUP prohibiting real-world harm, weapons manufacturing, and unauthorized cyberattacks. Disclaimers for high-risk advice. | ⚠️ **Self-assessed; not legal advice** |
+| **Age Verification & Child Safety** | COPPA / GDPR-K | Explicit 18+ age restriction requirement in Terms of Service and interactive Consent Form modal. | ⚠️ **Self-assessed; not legal advice** |
+| **Third-Party API Terms of Use** | OpenAI / Google / Azure Terms | BYOK architecture, API key header encryption, 15 RPM pacing lock, guardrail pre-screening. | ⚠️ **Self-assessed; not legal advice** |
+| **Open-Source Licensing & SBOM** | Apache-2.0 / MIT / BSD | 100% permissive dependencies; 0 GPL/AGPL copyleft contamination; standard Material/Cupertino icon licenses; full attribution. | ⚠️ **Self-assessed; not legal advice** |
+| **Consumer Protection & Marketing** | FTC AI Guidelines (2023) | No validated benchmark result is currently published; future claims require archived raw run artifacts and reproducible analysis. | ⚠️ **Self-assessed; not legal advice** |
+| **Charges, Refunds & Billing** | Commercial Law / UCC | Explicit disclosure that platform software is free; users contract directly with third-party model providers for token fees. | ⚠️ **Self-assessed; not legal advice** |
 
 ---
 

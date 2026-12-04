@@ -6,6 +6,7 @@ from app.api.router import api_v1_router
 from app.api.v1 import health
 from app.core.config import settings
 from app.core.middleware import RequestTracingMiddleware, SecurityHeadersMiddleware
+from app.core.security import RateLimitMiddleware
 from app.core.database import engine, Base, async_session_maker
 from app.core.logging import setup_logging, logger
 from app.seed.seed_db import seed_benchmark_dataset
@@ -49,13 +50,14 @@ app = FastAPI(
 # Configure Middleware
 # Note: In FastAPI/Starlette, the last added middleware is the outermost wrapper.
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(RequestTracingMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["Content-Type", "X-API-Key", "X-Idempotency-Key", "X-Request-ID"],
     expose_headers=["X-Request-ID", "Content-Disposition"],
 )
 

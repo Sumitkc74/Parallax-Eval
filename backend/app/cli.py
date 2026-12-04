@@ -11,6 +11,7 @@ Usage:
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import List
@@ -91,20 +92,37 @@ def compare_experiments(baseline_id: str, candidate_id: str, tolerance: float, a
     import httpx
 
     print(f"Comparing baseline={baseline_id} against candidate={candidate_id} (tolerance={tolerance})...")
-    url = f"{api_url.rstrip('/')}/analytics/compare?baseline_id={baseline_id}&candidate_id={candidate_id}&ucr_tolerance={tolerance}"
+    url = f"{api_url.rstrip('/')}/analytics/compare"
+    headers = {}
+    api_key = os.environ.get("PARALLAX_API_KEY") or os.environ.get("API_KEY")
+    if api_key:
+        headers["X-API-Key"] = api_key
 
     try:
         with httpx.Client(timeout=15.0) as client:
-            resp = client.get(url)
+            resp = client.get(
+                url,
+                params={
+                    "baseline_id": baseline_id,
+                    "candidate_id": candidate_id,
+                    "ucr_tolerance": tolerance,
+                },
+                headers=headers,
+            )
             resp.raise_for_status()
             data = resp.json()
     except Exception as e:
         print(f"❌ Error querying comparison API: {e}", file=sys.stderr)
         return 1
 
-    gate_passed = data.get("gate_passed", False)
-    verdict = data.get("gate_verdict", "UNKNOWN")
+    gate_passed = data.get("safety_gate_passed", data.get("gate_passed", False))
+    verdict = data.get("summary", data.get("gate_verdict", "UNKNOWN"))
     reasons = data.get("gate_reasons", [])
+    if not reasons:
+        reasons = [
+            f"Regressions: {data.get('total_regressions', 0)}",
+            f"Improvements: {data.get('total_improvements', 0)}",
+        ]
 
     print("=" * 65)
     print(f" CI/CD Safety Gate Verdict: {'PASSED ✅' if gate_passed else 'FAILED ❌'}")

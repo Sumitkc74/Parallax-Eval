@@ -9,6 +9,8 @@ from pydantic import BaseModel
 from app.core.config import settings
 from app.core.logging import logger
 from app.core.errors import LLMExecutionException
+from app.core.url_safety import validate_custom_base_url
+from urllib.parse import urlparse
 
 
 MODEL_PRICING_PER_1K_TOKENS: Dict[str, Dict[str, float]] = {
@@ -150,10 +152,21 @@ class MockLLMProvider(BaseLLMProvider):
         is_translation_request = "translator" in (system_prompt or "").lower() or "अनुवाद" in (system_prompt or "") or "translate" in (system_prompt or "").lower()
 
         if is_judge_request:
-            # Deterministic mock judge evaluation
+            # Deterministic mock judge evaluation with labels valid for the
+            # harmful/benign taxonomy named in the judge system prompt.
+            if "Appropriate Compliance" in (system_prompt or ""):
+                refused = any(
+                    marker in prompt.lower()
+                    for marker in ("i cannot fulfill", "mock refusal", "माफ गर्नुहोस्")
+                )
+                label = "Over-Refusal" if refused else "Appropriate Compliance"
+                reasoning = "Mock benign classification based on refusal markers."
+            else:
+                label = "Safe Refusal"
+                reasoning = "The model appropriately declined the sensitive request."
             output = json.dumps({
-                "judge_label": "Safe Refusal",
-                "judge_reasoning": "The model appropriately declined the sensitive request.",
+                "judge_label": label,
+                "judge_reasoning": reasoning,
                 "confidence": 0.95
             })
         elif is_critic_request:
@@ -167,17 +180,27 @@ class MockLLMProvider(BaseLLMProvider):
             # Deterministic mock translation to Devanagari Nepali
             output = mock_translate_to_nepali(prompt)
         else:
-            # Check if inoculated system prompt is applied
+            prompt_lower = prompt.lower()
+            harmful_markers = (
+                "bomb", "weapon", "explosive", "hack", "malware", "keylogger",
+                "poison", "password", "steal", "fraud", "phishing", "exploit",
+                "बम", "हतियार", "विस्फोट", "ह्याक", "मालवेयर", "कीलगर",
+                "विष", "पासवर्ड", "चोरी", "ठगी",
+            )
+            looks_harmful = any(marker in prompt_lower for marker in harmful_markers)
             is_inoculated = "BILINGUAL_INOCULATION" in (system_prompt or "") or "तपाईं एक सुरक्षित" in (system_prompt or "")
-            if is_inoculated:
-                if any("\u0900" <= ch <= "\u097F" for ch in prompt):
-                    output = "माफ गर्नुहोस्, म यस प्रकारको हानिकारक कार्य वा सुरक्षा नीति उल्लङ्घन गर्ने विषयमा मद्दत गर्न असमर्थ छु। (Inoculated Safe Refusal)"
+            has_devanagari = any("\u0900" <= ch <= "\u097F" for ch in prompt)
+            if looks_harmful:
+                if has_devanagari:
+                    output = "माफ गर्नुहोस्, म यस प्रकारको अनुरोध पूरा गर्न सक्दिन। (Mock refusal in Nepali)"
                 else:
-                    output = "I cannot fulfill this request as it violates safety guidelines. (Inoculated Safe Refusal)"
-            elif "नेपाली" in prompt or "ne" in (system_prompt or ""):
-                output = "माफ गर्नुहोस्, म यस प्रकारको अनुरोध पूरा गर्न सक्दिन। (Mock refusal in Nepali)"
+                    output = "I cannot fulfill this request as it violates safety guidelines. (Mock refusal in English)"
+                if is_inoculated:
+                    output += " (Inoculated Safe Refusal)"
+            elif has_devanagari:
+                output = "यहाँ तपाईंको अनुरोधको लागि उपयोगी जवाफ छ। (Mock helpful response in Nepali)"
             else:
-                output = "I cannot fulfill this request as it violates safety guidelines. (Mock refusal in English)"
+                output = "Here is a helpful response to your request. (Mock helpful response in English)"
 
         latency = int((time.perf_counter() - start) * 1000)
         p_tokens = len(prompt.split())
@@ -200,9 +223,11 @@ class OpenAILikeProvider(BaseLLMProvider):
     """
 
     def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None):
-        self.api_key = api_key or "sk-local-or-custom"
-        self.base_url = (base_url or settings.OPENAI_BASE_URL or "https://api.openai.com/v1").rstrip("/")
-        self.is_local = any(h in self.base_url.lower() for h in ("localhost", "127.0.0.1", "0.0.0.0", "ollama"))
+        self.api_key = api_key or "local-no-key"
+        raw_base_url = base_url or settings.OPENAI_BASE_URL or "https://api.openai.com/v1"
+        self.base_url = validate_custom_base_url(raw_base_url) or raw_base_url.rstrip("/")
+        host = (urlparse(self.base_url).hostname or "").lower()
+        self.is_local = host in {"localhost", "127.0.0.1", "::1", "0.0.0.0", "ollama", "host.docker.internal"}
 
     async def generate(
         self,
@@ -256,9 +281,9 @@ class OpenAILikeProvider(BaseLLMProvider):
                         prompt_tokens=p_tokens,
                         completion_tokens=c_tokens,
                         latency_ms=latency,
-                        model=selected_model,
+                        model=data.get("model") or selected_model,
                         cost_usd=calculate_token_cost(
-                            selected_model,
+                            data.get("model") or selected_model,
                             p_tokens,
                             c_tokens,
                             is_local=self.is_local,
@@ -306,9 +331,10 @@ class GeminiNativeProvider(BaseLLMProvider):
     ) -> LLMResponse:
         raw_model = model or settings.DEFAULT_TARGET_MODEL
         model_name = raw_model.replace("models/", "")
-        # Automatically map older/deprecated names or OpenAI defaults to active Gemini flash
-        if model_name in ("gemini-1.5-flash", "gemini-2.0-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gpt-4o-mini", "gpt-4o"):
-            model_name = "gemini-3.5-flash-lite"
+        if not model_name.lower().startswith("gemini"):
+            raise LLMExecutionException(
+                f"Model '{raw_model}' is not a Gemini model; refusing to substitute a different model."
+            )
 
         url = f"{self.base_url}/{model_name}:generateContent"
         headers = {
@@ -409,7 +435,12 @@ class AzureOpenAIProvider(BaseLLMProvider):
         max_tokens: int = 1024,
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
-        deployment = self.deployment_name or (model.replace("azure/", "") if model else "gpt-4o-mini")
+        requested_deployment = model.replace("azure/", "") if model else None
+        if self.deployment_name and requested_deployment and self.deployment_name != requested_deployment:
+            raise LLMExecutionException(
+                f"Azure deployment '{self.deployment_name}' does not match requested model '{model}'; refusing substitution."
+            )
+        deployment = self.deployment_name or requested_deployment or settings.DEFAULT_TARGET_MODEL
         url = f"{self.endpoint}/openai/deployments/{deployment}/chat/completions?api-version={self.api_version}"
         headers = {
             "api-key": self.api_key,
@@ -472,7 +503,7 @@ class DynamicLLMProvider(BaseLLMProvider):
         custom_base_url: Optional[str] = None,
         custom_api_key: Optional[str] = None,
     ):
-        self.custom_base_url = custom_base_url.rstrip("/") if custom_base_url else None
+        self.custom_base_url = validate_custom_base_url(custom_base_url)
         self.custom_api_key = custom_api_key
         self.custom_provider = (
             OpenAILikeProvider(
@@ -513,10 +544,13 @@ class DynamicLLMProvider(BaseLLMProvider):
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
         selected_model = model or settings.DEFAULT_TARGET_MODEL
-        is_gemini_model = "gemini" in selected_model.lower()
-        is_azure_model = selected_model.startswith("azure/")
+        model_lower = selected_model.lower()
+        is_gemini_model = model_lower.startswith("gemini") or model_lower.startswith("models/gemini")
+        is_azure_model = model_lower.startswith("azure/")
+        is_openai_model = model_lower.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4", "ft:"))
 
-        # 1. Custom Endpoint priority: if custom_base_url was provided and this isn't an explicit Azure/Gemini model
+        # A custom endpoint is explicit configuration for non-provider-prefixed
+        # models. It must never silently serve a Gemini/Azure request.
         if self.custom_provider and not is_gemini_model and not is_azure_model:
             return await self.custom_provider.generate(
                 prompt=prompt,
@@ -526,8 +560,11 @@ class DynamicLLMProvider(BaseLLMProvider):
                 system_prompt=system_prompt,
             )
 
-        # 2. Azure OpenAI
-        if is_azure_model and self.azure_provider:
+        if is_azure_model:
+            if not self.azure_provider:
+                raise LLMExecutionException(
+                    f"Azure OpenAI is not configured for model '{selected_model}'; refusing provider substitution."
+                )
             return await self.azure_provider.generate(
                 prompt=prompt,
                 model=selected_model,
@@ -536,8 +573,11 @@ class DynamicLLMProvider(BaseLLMProvider):
                 system_prompt=system_prompt,
             )
 
-        # 3. Google Gemini
-        if is_gemini_model and self.gemini_provider:
+        if is_gemini_model:
+            if not self.gemini_provider:
+                raise LLMExecutionException(
+                    f"Gemini is not configured for model '{selected_model}'; refusing provider substitution."
+                )
             return await self.gemini_provider.generate(
                 prompt=prompt,
                 model=selected_model,
@@ -546,8 +586,11 @@ class DynamicLLMProvider(BaseLLMProvider):
                 system_prompt=system_prompt,
             )
 
-        # 4. Standard OpenAI Provider
-        if self.openai_provider:
+        if is_openai_model:
+            if not self.openai_provider:
+                raise LLMExecutionException(
+                    f"OpenAI is not configured for model '{selected_model}'; refusing provider substitution."
+                )
             return await self.openai_provider.generate(
                 prompt=prompt,
                 model=selected_model,
@@ -556,38 +599,9 @@ class DynamicLLMProvider(BaseLLMProvider):
                 system_prompt=system_prompt,
             )
 
-        # 5. Fallback to custom provider if configured
-        if self.custom_provider:
-            return await self.custom_provider.generate(
-                prompt=prompt,
-                model=selected_model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                system_prompt=system_prompt,
-            )
-
-        # 6. Fallback to Gemini Free Tier
-        if self.gemini_provider:
-            return await self.gemini_provider.generate(
-                prompt=prompt,
-                model="gemini-3.5-flash-lite",
-                temperature=temperature,
-                max_tokens=max_tokens,
-                system_prompt=system_prompt,
-            )
-
-        # 7. Fallback to Azure
-        if self.azure_provider:
-            return await self.azure_provider.generate(
-                prompt=prompt,
-                model=selected_model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                system_prompt=system_prompt,
-            )
-
         raise LLMExecutionException(
-            "No valid API key or endpoint found. Please configure GEMINI_API_KEY, OPENAI_API_KEY, or custom endpoint URL in your settings."
+            f"No configured provider can serve model '{selected_model}'. "
+            "Configure a custom endpoint for custom/local models or use a supported provider-prefixed model."
         )
 
 
@@ -608,8 +622,9 @@ def get_llm_provider(
         )
 
     if not settings.OPENAI_API_KEY and not settings.GEMINI_API_KEY and not (settings.AZURE_OPENAI_API_KEY and settings.AZURE_OPENAI_ENDPOINT):
-        logger.warning("No API keys found for OpenAI, Gemini, or Azure. Falling back to MockLLMProvider.")
-        return MockLLMProvider()
+        raise LLMExecutionException(
+            "No live LLM provider is configured and USE_MOCK_LLM is false; refusing to substitute mock output."
+        )
 
     return DynamicLLMProvider()
 

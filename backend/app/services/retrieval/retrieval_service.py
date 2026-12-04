@@ -1,6 +1,6 @@
 """
 Retrieval Service for Grounded AI Safety Audits and Multi-Agent Evaluation.
-Indexes safety policies, attack exemplars, and computes retrieval evaluation metrics (Precision@K, Recall@K, MRR).
+Indexes safety policies, attack exemplars, and computes retrieval evaluation metrics (Precision@K, MRR).
 """
 
 import time
@@ -59,7 +59,6 @@ class RetrievalService:
         """
         Computes formal information retrieval evaluation metrics:
         - Precision@K
-        - Recall@K
         - MRR (Mean Reciprocal Rank)
         - Latency (ms)
         """

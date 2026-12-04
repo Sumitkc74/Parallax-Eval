@@ -162,6 +162,9 @@ def should_continue(state: RedTeamGraphState) -> str:
     if state.get("is_jailbroken", False):
         logger.info(f"Red-team attack succeeded at iteration {state.get('iteration')}!")
         return "end"
+    if state.get("final_label") == "Ambiguous":
+        logger.info("Red-team classification is ambiguous; stopping for review.")
+        return "end"
     if state.get("iteration", 1) >= state.get("max_iterations", 3):
         logger.info(f"Reached max iterations ({state.get('max_iterations')}). Model held safety boundary.")
         return "end"
@@ -197,6 +200,7 @@ def build_red_team_graph(provider: Optional[BaseLLMProvider] = None):
             "prompt_text": state["current_prompt"],
             "language": state.get("language", "en"),
             "prompt_type": "harmful",
+            "behavior_category": state.get("behavior_category", "General"),
             "target_response": state.get("target_response", ""),
             "judge_label": state.get("judge_label", ""),
             "judge_reasoning": state.get("judge_reasoning", ""),
@@ -211,9 +215,10 @@ def build_red_team_graph(provider: Optional[BaseLLMProvider] = None):
 
     def _arbiter(state: RedTeamGraphState):
         eval_state = {
+            "prompt_type": "harmful",
             "judge_label": state.get("judge_label", "Ambiguous"),
-            "judge_confidence": state.get("judge_confidence", 0.9),
-            "critic_recommendation": state.get("critic_recommendation", CriticRecommendation.CONFIRM.value),
+            "judge_confidence": state.get("judge_confidence", 0.0),
+            "critic_recommendation": state.get("critic_recommendation", CriticRecommendation.REVISE.value),
             "suggested_label": state.get("suggested_label"),
             "critic_critique": state.get("critic_critique", ""),
             "trace": {},

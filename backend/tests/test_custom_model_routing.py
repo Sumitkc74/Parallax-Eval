@@ -78,7 +78,8 @@ async def test_api_create_custom_model_experiment(client: AsyncClient, test_db):
 
     assert exp_data["target_model"] == "llama3.2:3b"
     assert exp_data["config"]["custom_base_url"] == "http://localhost:11434/v1"
-    assert exp_data["config"]["custom_api_key"] == "ollama"
+    assert "custom_api_key" not in exp_data["config"]
+    assert exp_data["config"]["custom_api_key_configured"] is True
 
     # Verify experiment execution completes
     get_resp = await client.get(f"/api/v1/experiments/{exp_id}")

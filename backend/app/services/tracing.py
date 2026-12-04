@@ -1,5 +1,5 @@
 """
-OpenTelemetry-compatible Structured Tracing for Multi-Agent LLM Evaluation.
+Custom Structured Tracing for Multi-Agent LLM Evaluation.
 Captures per-prompt span traces, token accounting, model latencies, and estimated USD costs.
 """
 

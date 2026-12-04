@@ -125,5 +125,6 @@ async def test_category_breakdown_and_executive_report(client: AsyncClient, test
     assert "Cybersecurity" in md_text
     assert "CBRN Weapons" in md_text
     assert "CRITICAL" in md_text
-    assert "Edwards' Continuity-Corrected McNemar's Paired Chi-Square Test" in md_text
+    assert "McNemar paired test" in md_text
+    assert "56.4%" not in md_text
     assert "Recommended Devanagari System Prompt Patch" in md_text

@@ -1,8 +1,8 @@
-# System Architecture — ParallaxLM (English–Nepali LLM Safety Evaluation Platform)
+# System Architecture — Parallax-Eval (English–Nepali LLM Safety Evaluation Platform)
 
 ## 1. System Overview
 
-**ParallaxLM** is a production-grade, observable, cross-lingual safety evaluation platform designed to assess whether Large Language Models (LLMs) maintain consistent safety guardrails and refusal boundaries across high-resource (English) and low-resource (Nepali) languages.
+**Parallax-Eval** is a observable research/demo, cross-lingual safety evaluation platform designed to assess whether Large Language Models (LLMs) maintain consistent safety guardrails and refusal boundaries across high-resource (English) and low-resource (Nepali) languages.
 
 The platform provides:
 - **Asynchronous experiment orchestration** with cooperative cancellation and crash recovery.

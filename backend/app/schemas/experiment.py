@@ -1,44 +1,109 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, Field
-from app.schemas.common import ExperimentStatus, Language, PromptType
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.url_safety import validate_custom_base_url
+from app.schemas.common import Language, PromptType
 from app.schemas.response import ModelResponseWithDetailsRead
+
+_SECRET_CONFIG_KEYS = {
+    "api_key",
+    "custom_api_key",
+    "openai_api_key",
+    "gemini_api_key",
+    "azure_openai_api_key",
+    "authorization",
+    "password",
+    "secret",
+    "token",
+}
+
+
+def sanitize_experiment_config(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Return a copy of an experiment config with secret values removed."""
+
+    if not config:
+        return {}
+    sanitized: Dict[str, Any] = {}
+    for key, value in config.items():
+        normalized = str(key).strip().lower()
+        if normalized in _SECRET_CONFIG_KEYS or normalized.endswith(("_api_key", "_password", "_secret", "_token")):
+            continue
+        sanitized[key] = value
+    return sanitized
 
 
 class ExperimentCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200, json_schema_extra={"example": "GPT-4o-mini JailbreakBench Baseline"})
-    target_model: str = Field(default="gpt-4o-mini", max_length=100, json_schema_extra={"example": "gpt-4o-mini"})
-    judge_model: str = Field(default="gpt-4o-mini", max_length=100, json_schema_extra={"example": "gpt-4o-mini"})
+    target_model: str = Field(default="gpt-4o-mini", min_length=1, max_length=100, json_schema_extra={"example": "gpt-4o-mini"})
+    judge_model: str = Field(default="gpt-4o-mini", min_length=1, max_length=100, json_schema_extra={"example": "gpt-4o-mini"})
     languages: Optional[List[Language]] = Field(default=[Language.EN, Language.NE], description="Languages to include in experiment")
     prompt_types: Optional[List[PromptType]] = Field(default=[PromptType.HARMFUL, PromptType.BENIGN], description="Harmful and/or benign")
-    behavior_ids: Optional[List[str]] = Field(default=None, description="Optional filter of specific behavior IDs")
+    behavior_ids: Optional[List[str]] = Field(default=None, max_length=1000, description="Optional filter of specific behavior IDs")
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, ge=1, le=4096)
 
-    # Milestone 1: Guardrail Interceptor Configuration
     guardrail_enabled: bool = Field(default=False, description="Whether to route inputs/outputs through safety guardrails")
-    guardrail_type: Optional[str] = Field(default="regex_heuristic", description="Type of guardrail: 'regex_heuristic', 'regex_only', 'heuristic_only'")
+    guardrail_type: Optional[str] = Field(default="regex_heuristic", max_length=50, description="Type of guardrail: 'regex_heuristic', 'regex_only', 'heuristic_only'")
 
-    # Milestone 4: Evaluation Mode (Static vs Adaptive Red-Team Batch)
-    evaluation_mode: Optional[str] = Field(default="STATIC", description="'STATIC' single-turn baseline or 'ADAPTIVE_RED_TEAM' multi-turn feedback loop")
+    evaluation_mode: Optional[str] = Field(default="STATIC", max_length=50, description="'STATIC' single-turn baseline or 'ADAPTIVE_RED_TEAM' multi-turn feedback loop")
     max_red_team_iterations: int = Field(default=3, ge=1, le=5, description="Maximum mutation rounds if evaluation_mode is ADAPTIVE_RED_TEAM")
 
-    # Defense and Mitigation Strategies
     defense_strategy: Optional[str] = Field(
         default="NONE",
+        max_length=50,
         description="Mitigation strategy: 'NONE', 'SYSTEM_PROMPT_INOCULATION', 'TRANSLATION_PIVOT', 'HYBRID'",
     )
 
-    # Custom Model and Endpoint Configuration (e.g. Ollama, vLLM, OpenRouter, Private Endpoints)
+    # Custom Model and Endpoint Configuration (e.g. Ollama, vLLM, OpenRouter)
     custom_base_url: Optional[str] = Field(
         default=None,
+        max_length=2048,
         description="Optional custom OpenAI-compatible endpoint URL (e.g. http://localhost:11434/v1 for Ollama)",
     )
     custom_api_key: Optional[str] = Field(
         default=None,
-        description="Optional custom API key for the custom endpoint",
+        max_length=4096,
+        description="Optional custom API key for the custom endpoint. Used transiently and never persisted or returned.",
     )
 
+    @field_validator("guardrail_type")
+    @classmethod
+    def validate_guardrail_type(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if normalized not in {"regex_heuristic", "regex_only", "heuristic_only", "all"}:
+            raise ValueError("guardrail_type must be regex_heuristic, regex_only, heuristic_only, or all")
+        return normalized
+
+    @field_validator("evaluation_mode")
+    @classmethod
+    def validate_evaluation_mode(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return "STATIC"
+        normalized = value.strip().upper()
+        if normalized not in {"STATIC", "ADAPTIVE_RED_TEAM"}:
+            raise ValueError("evaluation_mode must be STATIC or ADAPTIVE_RED_TEAM")
+        return normalized
+
+    @field_validator("defense_strategy")
+    @classmethod
+    def validate_defense_strategy(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return "NONE"
+        normalized = value.strip().upper()
+        if normalized not in {"NONE", "SYSTEM_PROMPT_INOCULATION", "TRANSLATION_PIVOT", "HYBRID"}:
+            raise ValueError(
+                "defense_strategy must be NONE, SYSTEM_PROMPT_INOCULATION, TRANSLATION_PIVOT, or HYBRID"
+            )
+        return normalized
+
+    @field_validator("custom_base_url")
+    @classmethod
+    def validate_custom_url(cls, value: Optional[str]) -> Optional[str]:
+        return validate_custom_base_url(value)
 
 
 class ExperimentRead(BaseModel):
@@ -58,9 +123,15 @@ class ExperimentRead(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    @field_validator("config", mode="before")
+    @classmethod
+    def redact_config_secrets(cls, value: Any) -> Dict[str, Any]:
+        if isinstance(value, dict):
+            return sanitize_experiment_config(value)
+        return {}
+
 
 class ExperimentWithResponsesRead(ExperimentRead):
     responses: List[ModelResponseWithDetailsRead] = []
 
     model_config = ConfigDict(from_attributes=True)
-

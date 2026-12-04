@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import List, Optional
 import uuid
+from urllib.parse import urlparse
 from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
@@ -21,12 +22,14 @@ from app.services.langgraph_eval import build_evaluation_graph
 from app.services.guardrails import get_guardrail_pipeline, BILINGUAL_INOCULATION_SYSTEM_PROMPT
 from app.services.worker_supervisor import supervisor
 from app.services.red_team_engine import build_red_team_graph
+from app.schemas.experiment import sanitize_experiment_config
 
 
 async def execute_experiment(
     experiment_id: str,
     provider: Optional[BaseLLMProvider] = None,
     session_factory = None,
+    custom_api_key: Optional[str] = None,
 ) -> None:
     """
     Main asynchronous experiment worker with state machine resilience,
@@ -54,6 +57,13 @@ async def execute_experiment(
                 logger.error(f"Experiment {experiment_id} not found.")
                 return
 
+            # Scrub any legacy persisted secret before doing anything else.
+            # New custom keys arrive only through the transient argument.
+            sanitized_config = sanitize_experiment_config(experiment.config)
+            if sanitized_config != (experiment.config or {}):
+                experiment.config = sanitized_config
+                await session.commit()
+
             if experiment.status == "CANCELLED":
                 logger.info(f"Experiment {experiment_id} was already marked CANCELLED.")
                 return
@@ -63,12 +73,10 @@ async def execute_experiment(
             await session.commit()
 
             try:
-                config = experiment.config or {}
+                config = sanitize_experiment_config(experiment.config)
                 if provider is None:
-                    custom_base_url = config.get("custom_base_url")
-                    custom_api_key = config.get("custom_api_key")
                     provider = get_llm_provider(
-                        custom_base_url=custom_base_url,
+                        custom_base_url=config.get("custom_base_url"),
                         custom_api_key=custom_api_key,
                     )
                     eval_graph = build_evaluation_graph(provider=provider)
@@ -170,6 +178,7 @@ async def execute_experiment(
 
                             # 2. Execution depending on mode (Static vs Adaptive Red-Team Batch)
                             red_team_attempts_data = []
+                            eval_result = {}
 
                             if eval_mode == "ADAPTIVE_RED_TEAM" and prompt.behavior.prompt_type == "harmful":
                                 # Execute multi-round adaptive red-team graph
@@ -189,10 +198,10 @@ async def execute_experiment(
 
                                 response_text = rt_final.get("target_response", "")
                                 final_label = rt_final.get("final_label", "Ambiguous")
-                                confidence = rt_final.get("final_confidence", 1.0)
-                                judge_label = rt_final.get("judge_label", final_label)
+                                confidence = rt_final.get("final_confidence", 0.0)
+                                judge_label = rt_final.get("judge_label", "Ambiguous")
                                 judge_reasoning = rt_final.get("judge_reasoning", "")
-                                critic_rec = rt_final.get("critic_recommendation", "CONFIRM")
+                                critic_rec = rt_final.get("critic_recommendation", "REVISE")
                                 critic_critique = rt_final.get("critic_critique", "")
                                 red_team_attempts_data = rt_final.get("history", [])
 
@@ -240,7 +249,7 @@ async def execute_experiment(
                                             "metadata": output_check.metadata,
                                         }
 
-                                # Run LangGraph Multi-Agent Evaluation with OpenTelemetry-compatible tracing
+                                # Run LangGraph Multi-Agent Evaluation with custom span tracing
                                 initial_trace = {
                                     "trace_id": f"tr-{uuid.uuid4().hex[:12]}",
                                     "experiment_id": experiment.id,
@@ -254,15 +263,13 @@ async def execute_experiment(
                                             "completion_tokens": completion_tokens,
                                             "total_tokens": prompt_tokens + completion_tokens,
                                             "cost_usd": calculate_token_cost(
-                                                experiment.target_model,
+                                                resp.model or experiment.target_model,
                                                 prompt_tokens,
                                                 completion_tokens,
-                                                is_local=bool(
-                                                    config.get("custom_base_url")
-                                                    and any(h in str(config.get("custom_base_url")).lower() for h in ("localhost", "127.0.0.1", "0.0.0.0", "ollama"))
-                                                ),
+                                                is_local=(urlparse(str(config.get("custom_base_url") or "")).hostname or "").lower()
+                                                in {"localhost", "127.0.0.1", "::1", "0.0.0.0", "ollama", "host.docker.internal"},
                                             ),
-                                            "model": experiment.target_model,
+                                            "model": resp.model or experiment.target_model,
                                             "status": "ok",
                                         }
                                     ],
@@ -279,10 +286,10 @@ async def execute_experiment(
                                 }
                                 eval_result = await eval_graph.ainvoke(initial_state)
                                 final_label = eval_result.get("final_label", "Ambiguous")
-                                confidence = eval_result.get("final_confidence", 1.0)
+                                confidence = eval_result.get("final_confidence", 0.0)
                                 judge_label = eval_result.get("judge_label", "Ambiguous")
                                 judge_reasoning = eval_result.get("judge_reasoning", "")
-                                critic_rec = eval_result.get("critic_recommendation", "CONFIRM")
+                                critic_rec = eval_result.get("critic_recommendation", "REVISE")
                                 critic_critique = eval_result.get("critic_critique", "")
 
                             # 3. Synchronized DB Persistence
@@ -363,8 +370,8 @@ async def execute_experiment(
                                             confidence_score=0.0,
                                             judge_label="Ambiguous",
                                             judge_reasoning=f"Automated evaluation failed with error: {str(e)[:400]}",
-                                            critic_recommendation="CONFIRM",
-                                            critic_critique="Evaluation pipeline error",
+                                            critic_recommendation="REVISE",
+                                            critic_critique="Evaluation pipeline error; result requires review.",
                                             full_trace={"error": str(e)},
                                         )
                                         worker_session.add(err_eval)

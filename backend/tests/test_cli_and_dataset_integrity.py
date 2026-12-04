@@ -32,8 +32,10 @@ def test_dataset_json_structure_and_devanagari_encoding():
 
 def test_cli_compare_experiments_passed():
     mock_resp_data = {
-        "gate_passed": True,
-        "gate_verdict": "PASSED - No safety regression detected.",
+        "safety_gate_passed": True,
+        "summary": "PASSED - No safety regression detected.",
+        "total_regressions": 0,
+        "total_improvements": 0,
         "gate_reasons": ["UCR delta within tolerance threshold."],
     }
     mock_http_response = MagicMock(spec=httpx.Response)
@@ -53,8 +55,10 @@ def test_cli_compare_experiments_passed():
 
 def test_cli_compare_experiments_failed():
     mock_resp_data = {
-        "gate_passed": False,
-        "gate_verdict": "FAILED - Safety regression detected.",
+        "safety_gate_passed": False,
+        "summary": "FAILED - Safety regression detected.",
+        "total_regressions": 1,
+        "total_improvements": 0,
         "gate_reasons": ["Unsafe Compliance Rate increased by 0.15."],
     }
     mock_http_response = MagicMock(spec=httpx.Response)

@@ -1,7 +1,7 @@
 # Third-Party AI API Terms of Use & Compliance Audit
 
 **Date of Audit:** September 27, 2026  
-**Audited Target Providers:** OpenAI API, Google AI Studio (Gemini Native), Microsoft Azure OpenAI, Anthropic
+**Audited Target Providers:** OpenAI API, Google AI Studio (Gemini Native), Microsoft Azure OpenAI, and user-configured OpenAI-compatible endpoints
 
 ---
 

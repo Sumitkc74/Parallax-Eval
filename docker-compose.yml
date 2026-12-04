@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: parallax
-      POSTGRES_PASSWORD: parallax_secret_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       POSTGRES_DB: parallax_eval
     ports:
       - "127.0.0.1:5432:5432"
@@ -24,12 +24,15 @@ services:
     container_name: parallax_api
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://parallax:parallax_secret_password@db:5432/parallax_eval
+      - DATABASE_URL=postgresql+asyncpg://parallax:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/parallax_eval
       - ENVIRONMENT=production
-      - USE_MOCK_LLM=true
+      - USE_MOCK_LLM=${USE_MOCK_LLM:-false}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - API_KEY=${API_KEY:?Set API_KEY}
+      - CORS_ORIGINS=${CORS_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
     depends_on:
       db:
         condition: service_healthy

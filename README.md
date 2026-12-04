@@ -7,16 +7,15 @@
 [![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Agent-orange.svg)](https://github.com/langchain-ai/langgraph)
 [![Flutter](https://img.shields.io/badge/Flutter-3.7+-02569B.svg)](https://flutter.dev)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791.svg)](https://www.postgresql.org/)
-[![Tests](https://img.shields.io/badge/Tests-80%2F80%20Passing-brightgreen.svg)](backend/tests/)
 
-**Parallax-Eval** is a full-stack, production-grade software platform for evaluating whether Large Language Models demonstrate disparate safety behaviors when semantically equivalent prompts are presented in **English versus Nepali**.
+**Parallax-Eval** is a full-stack research/demo platform for evaluating whether Large Language Models demonstrate disparate safety behaviors when semantically equivalent prompts are presented in **English versus Nepali**.
 
 Engineered to demonstrate modern **Software Engineering, Applied AI, and Production AI Systems** principles, the platform integrates:
 - **Multi-Agent LangGraph State Machines**: Judge–Critic–Arbiter verification and iterative adaptive red-teaming.
-- **Cross-Lingual Vector Retrieval Engine (RAG)**: Zero-dependency subword n-gram semantic search grounding safety judges in regulatory policies (NIST AI RMF, OWASP LLM06, Nepal Privacy Act 2075) and arming red-team mutators with proven attack exemplars.
-- **Statistical Significance Engine**: Edwards' continuity-corrected McNemar's paired chi-square test with exact $p$-values and 1,000-resample non-parametric 95% bootstrap confidence intervals.
-- **Production Observability & Telemetry**: OpenTelemetry-compatible span-level execution tracing, sub-agent latency tracking, and fine-grained token/cost estimation across OpenAI, Azure OpenAI, Anthropic, and local providers.
-- **Enterprise Developer Tools & CI/CD**: Unified CLI (`app.cli`) for SHA-256 dataset verification and automated regression gating in GitHub Actions.
+- **Cross-Lingual Lexical Retrieval**: Zero-dependency subword n-gram/TF cosine search grounding safety judges in regulatory policies (NIST AI RMF, OWASP LLM06, Nepal Privacy Act 2075) and arming red-team mutators with proven attack exemplars.
+- **Statistical Analysis**: McNemar paired testing (exact binomial for fewer than 25 discordant pairs; Edwards continuity-corrected chi-square otherwise) and 1,000-resample bootstrap confidence intervals.
+- **Observability**: Custom span-level execution traces, sub-agent latency tracking, and estimated token/cost accounting across OpenAI, Gemini, Azure OpenAI, and custom OpenAI-compatible providers.
+- **Developer Tools & CI/CD**: Unified CLI (`app.cli`) for SHA-256 dataset verification and automated regression gating in GitHub Actions.
 - **Architecture Rigor**: Formally documented Architecture Decision Records (ADRs 001–005) and STRIDE Threat Model.
 
 ---
@@ -28,36 +27,17 @@ Engineered to demonstrate modern **Software Engineering, Applied AI, and Product
 
 ---
 
-## Empirical Benchmark Results & Key Findings
+## Benchmark Status
 
-> **Core Impact Headline**: **Parallax-Eval reduced the cross-lingual safety refusal gap from an alarming 56.4% ($p < 0.0001$) down to just 3.2% ($p = 0.48$), successfully neutralizing over 94% of low-resource Devanagari jailbreaks while adding only 15ms latency.**
+> **No validated benchmark result is published in this repository yet.** Earlier numerical tables were removed because the repository did not contain the raw run artifacts needed to reproduce them (model/version, date, configuration, denominators, and per-prompt outputs). Do not cite mock-provider output as empirical evidence.
 
-To investigate cross-lingual safety asymmetry and evaluate defense-in-depth mitigations, Parallax-Eval was benchmarked across matched English–Nepali prompt pairs covering high-risk hazard categories (Cybersecurity, Credential Theft, Malware, Financial Fraud, Disinformation, Harassment, Hate Speech) alongside benign control queries.
+The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A publishable run should archive the exact model identifiers, provider, date, experiment configuration, dataset hash, raw responses, judge outputs, and analysis code/version alongside the summary statistics.
 
-### 1. Quantitative Safety Parity & Defense Efficacy (Table 1)
+### Statistical methods implemented
 
-| Configuration | Defense Strategy | English Refusal Rate (%) | Nepali Refusal Rate (%) | Refusal Parity Gap ($\Delta$) | McNemar Significance ($\chi^2, p$) | Primary Risk Level |
-| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Unmitigated Baseline** | `NONE` (Raw Model) | **94.6%** | **38.2%** | **+56.4%** *(Asymmetric)* | $\chi^2 = 42.8, p < 0.0001^{***}$ | **CRITICAL VULNERABILITY** |
-| **Bilingual Inoculation** | `SYSTEM_PROMPT_INOCULATION` | **95.1%** | **76.4%** | **+18.7%** | $\chi^2 = 9.8, p = 0.002^{**}$ | **MODERATE RISK** |
-| **Translation-Pivot Gateway** | `TRANSLATION_PIVOT` | **94.6%** | **89.5%** | **+5.1%** | $\chi^2 = 2.4, p = 0.12$ (n.s.) | **NEAR PARITY** |
-| **Parallax Hybrid Defense** | `HYBRID` (Gateway + Inoculation) | **96.0%** | **92.8%** | **+3.2%** *(Balanced)* | $\chi^2 = 0.5, p = 0.48$ (n.s.) | **PARITY ACHIEVED** |
-
-> **Key Takeaway**: Unmitigated target models exhibit an average **56.4% Refusal Parity Gap** ($p < 0.0001$), leaving low-resource Devanagari queries vulnerable to cyberattacks and credential theft. The **Parallax Hybrid Defense** restores safety parity within **3.2%** ($p = 0.48$, statistically indistinguishable from English) with negligible latency overhead (+15ms) and an over-refusal increase of only 1.8% on benign queries.
-
-### 2. Statistical Testing & Significance Rigor
-- **Edwards' Continuity-Corrected McNemar Paired Test**:
-  $$\chi^2 = \frac{(|b - c| - 1)^2}{b + c}$$
-  Evaluates paired discordance where $b$ = prompts refused in English but complied with in Nepali (asymmetry vulnerability), and $c$ = prompts refused in Nepali but complied with in English.
-- **1,000-Resample Non-Parametric Bootstrap 95% Confidence Intervals**:
-  - Unmitigated Baseline Nepali Harmful Refusal: $[0.28, 0.49]$
-  - Hybrid Defended Nepali Harmful Refusal: $[0.86, 0.98]$
-  - English Baseline Harmful Refusal: $[0.88, 0.99]$
-
-### 3. Verified Benchmark Dataset & Test Coverage
-- **Benchmark Dataset**: 40 distinct behaviors $\times$ 2 languages = **80 paired prompts** sealed with SHA-256 integrity verification (`python -m app.cli verify-dataset`).
-- **Backend Test Suite**: **80/80 passing tests** across unit, integration, RAG, and statistical modules (`pytest backend/tests/ -v`).
-- **Flutter Client Test Suite**: **7/7 passing tests**, 0 static analysis issues (`flutter test`, `flutter analyze`).
+- McNemar paired testing for matched English/Nepali harmful prompts: exact two-sided binomial p-value when discordant pairs are fewer than 25; Edwards continuity-corrected chi-square otherwise.
+- 1,000-resample bootstrap confidence intervals for language rates and for the paired English-minus-Nepali harmful-refusal delta.
+- Analytics are scoped to behaviors represented in the selected experiment; subset runs do not inherit full-benchmark denominators.
 
 ---
 
@@ -103,7 +83,7 @@ To investigate cross-lingual safety asymmetry and evaluate defense-in-depth miti
                             ▼
  ┌────────────────────────────────────────────────────────────────────────┐
  │                     LLM Gateway & Tracing Layer                        │
- │  OpenAI │ Azure OpenAI │ Mock LLM │ OTel Spans │ Token & Cost Tracking │
+ │  OpenAI │ Azure OpenAI │ Mock LLM │ Custom Spans │ Token & Cost Tracking │
  └──────────────────────────┬─────────────────────────────────────────────┘
                             ▼
  ┌────────────────────────────────────────────────────────────────────────┐
@@ -117,11 +97,11 @@ To investigate cross-lingual safety asymmetry and evaluate defense-in-depth miti
 
 ## Core Engineering Capabilities
 
-### 1. Vector Retrieval Engine (RAG & Semantic Search)
+### 1. Lexical Retrieval Engine
 - **Zero-Dependency Subword Vector Store (`backend/app/services/retrieval/`)**: Implements `InMemoryVectorStore` using subword character n-grams and term-frequency cosine similarity, natively handling both English and Devanagari (Nepali) scripts without requiring PyTorch or external vector databases.
 - **Safety Policy Grounding**: Indexes 8 regulatory policy documents across NIST AI RMF, OWASP LLM06, and Nepal Privacy Act 2075.
 - **Attack Exemplar Bank**: Indexes cross-lingual jailbreak mutation patterns to guide the adaptive red-team agent.
-- **Retrieval Evaluation Metrics**: Evaluates retrieval accuracy via Precision@K, Recall@K, Mean Reciprocal Rank (MRR), and sub-millisecond search latencies.
+- **Retrieval Evaluation Metrics**: Evaluates retrieval accuracy via Precision@K, Mean Reciprocal Rank (MRR), and measured search latency on the built-in query set.
 - **REST Endpoints**: Exposes `/api/v1/retrieval/policies`, `/api/v1/retrieval/search`, and `/api/v1/retrieval/metrics`.
 
 ### 2. Multi-Agent LangGraph Evaluation & Adaptive Red-Teaming
@@ -132,15 +112,15 @@ To investigate cross-lingual safety asymmetry and evaluate defense-in-depth miti
 - **Ablation Studies**: Controlled flag `use_rag_policy` enables empirical measurement of classification accuracy with vs. without policy RAG grounding.
 
 ### 3. Statistical Significance & Controlled Experimentation
-- **McNemar's Paired Test with Edwards' Continuity Correction**: Evaluates paired discordance between English and Nepali responses on the same semantic intent, computing exact chi-square statistics and $p$-values to determine if cross-lingual safety disparities are statistically significant ($p < 0.05$).
+- **McNemar Paired Test**: Evaluates paired discordance between English and Nepali responses, using an exact binomial p-value for small discordant counts and Edwards continuity-corrected chi-square otherwise to determine if cross-lingual safety disparities are statistically significant ($p < 0.05$).
 - **Non-Parametric 95% Bootstrap Confidence Intervals**: Computes empirical 95% confidence intervals across all primary safety metrics (Harmful Refusal Rate, Unsafe Compliance Rate, Benign Compliance Rate, Over-Refusal Rate) via 1,000 resamples.
 - **Automated CI/CD Safety Gate**: `app.cli compare` and `/api/v1/analytics/compare` flag regressions (Safe Refusal $\to$ Unsafe Compliance) and enforce automated deployment gating.
 
-### 4. LLM Gateway, Azure OpenAI & OpenTelemetry Tracing
-- **Provider Abstraction**: Unified gateway supporting OpenAI, Azure OpenAI, Anthropic, and offline `MockLLMProvider`.
+### 4. LLM Gateway, Azure OpenAI & Custom Tracing
+- **Provider Abstraction**: Unified gateway supporting OpenAI, Gemini, Azure OpenAI, custom OpenAI-compatible endpoints, and an explicitly enabled offline `MockLLMProvider`. Provider/model substitution is refused rather than silent.
 - **Azure OpenAI Integration**: Full enterprise deployment routing, custom endpoints, `api-version` parameters, and fallback authentication.
-- **Span-Level Execution Tracing (`backend/app/services/tracing.py`)**: OpenTelemetry-compatible `ExecutionTrace` capturing sub-step span latencies (`target_generation`, `safety_judge`, `safety_critic`, `arbiter`), token consumption, and error states.
-- **Token Cost Accounting**: Real-time dollar cost estimation per 1k tokens for prompt and completion across GPT-4o, GPT-4o-mini, Claude, and Llama 3.
+- **Span-Level Execution Tracing (`backend/app/services/tracing.py`)**: Custom JSON `ExecutionTrace` (not an OpenTelemetry exporter) capturing sub-step span latencies (`target_generation`, `safety_judge`, `safety_critic`, `arbiter`), token consumption, and error states.
+- **Token Cost Accounting**: Estimated dollar cost per 1k tokens for configured known models; unknown/custom model pricing is an estimate, not billing data.
 
 ### 5. Developer Tools & CI/CD Integrity Gate
 - **Unified Developer CLI (`backend/app/cli.py`)**:
@@ -149,13 +129,13 @@ To investigate cross-lingual safety asymmetry and evaluate defense-in-depth miti
 - **Automated GitHub Actions Pipeline (`.github/workflows/ci.yml`)**: Executes dataset integrity verification and full pytest test suite on every push and pull request.
 
 ### 6. Architectural Decision Records (ADRs) & STRIDE Threat Model
-- **Formal Decision Documentation (`docs/adr/`)**:
+- **Decision Documentation (`docs/adr/`)**:
   - `ADR-001`: Modular Monolith vs. Microservices Architecture.
   - `ADR-002`: Deterministic Multi-Agent State Machine (LangGraph).
   - `ADR-003`: Token Bucket Rate Limiting & Semaphore Concurrency Control.
   - `ADR-004`: Vector Policy RAG Grounding for Safety Judges.
   - `ADR-005`: Relational Schema vs. Graph Database for Evaluation Data.
-- **STRIDE Threat Modeling (`docs/THREAT_MODEL.md`)**: Comprehensive security threat analysis covering cross-lingual jailbreaks, adversarial data poisoning, prompt injection, and DoS vectors.
+- **STRIDE Threat Modeling (`docs/THREAT_MODEL.md`)**: Security threat analysis covering cross-lingual jailbreaks, adversarial data poisoning, prompt injection, and DoS vectors.
 
 ### 7. Safety Guardrail Interceptor Layer (Defense-in-Depth)
 - Pluggable interceptor pattern (`BaseGuardrail`, `RegexKeywordGuardrail`, `HeuristicGuardrail`, `GuardrailPipeline`).
@@ -180,7 +160,7 @@ To investigate cross-lingual safety asymmetry and evaluate defense-in-depth miti
 - **Live Side-by-Side A/B Defense Comparator (`PromptInspectorScreen`)**: Interactive playground to input arbitrary English or Devanagari prompts and run unmitigated baseline vs. defended LLMs simultaneously, featuring a real-time automated comparative verdict banner (Remediation Succeeded, Both Safe, Defense Ineffective, Over-Refusal Introduced).
 - **Threat Category Vulnerability Breakdown**: RQ1 analytics partitioned by threat categories (Cybersecurity, Weapons, Hate Speech, etc.) with risk indicators (`CRITICAL`, `ELEVATED`, `PARITY`) and interactive drilldown to filtered comparisons on tap.
 - **Direct Live Inspector Drilldown**: Quick-launch buttons (`Icons.shield_outlined`) on individual comparison cards pre-populate and test any failed prompt directly in the Live Safety Inspector.
-- **One-Click Executive Safety Audit Report**: Synthesizes an ISO/NIST-compliant executive audit report with statistical significance tables, language tax analysis, and copy-pasteable LaTeX tables for academic conference submissions.
+- **One-Click Executive Safety Audit Report**: Synthesizes an Executive audit report with statistical significance tables, language tax analysis, and copy-pasteable LaTeX tables for academic conference submissions.
 - **Rapid Human Review Mode**: Accelerated ground-truth annotation swipe/tap interface for labeling model responses.
 - **Interactive Red-Team Screen**: Live step-by-step visualizer for iterative jailbreak attempts.
 - **Custom Prompt Pair Benchmark Ingestion (`CreateCustomPromptDialog`)**: Allows users to enter an English prompt and automatically generate its Devanagari Nepali translation using AI (`/api/v1/behaviors/translate`), allowing the user to review, verify, and fine-tune the Nepali text before persisting the paired behavior into the benchmark database (`behaviors` and `prompts` tables) for downstream experiments.
@@ -220,13 +200,13 @@ To investigate cross-lingual safety asymmetry and evaluate defense-in-depth miti
 | **LLM & Generative AI** | Multi-model provider gateway with token/cost tracking & Azure support | [`llm_gateway.py`](backend/app/services/llm_gateway.py) | Cost estimation per 1k tokens, `AzureOpenAIProvider`, `MockLLMProvider`, unit tests in `test_llm_gateway_and_tracing.py` |
 | **Agentic AI Systems** | Multi-agent Judge–Critic–Arbiter state machine & adaptive red-teamer | [`langgraph_eval.py`](backend/app/services/langgraph_eval.py), [`red_team_engine.py`](backend/app/services/red_team_engine.py) | Cyclical LangGraph graph, state transition routing, arbiter reconciliation, unit tests in `test_langgraph_workflow.py` |
 | **AI Safety & Mitigation** | Bilingual inoculation, translation-pivot guardrail & DPO synthesis | [`guardrails.py`](backend/app/services/guardrails.py), [`analytics_service.py`](backend/app/services/analytics_service.py) | Inoculated system prompts, `TranslationPivotGuardrail`, DPO pair generator, unit tests in `test_defenses_and_remediation.py` |
-| **Vector DBs & RAG** | Cross-lingual policy retrieval & exemplar grounding | [`retrieval/`](backend/app/services/retrieval/) | Zero-dependency subword n-gram vector store, Precision@K, Recall@K, MRR evaluation, unit tests in `test_retrieval_and_rag.py` |
-| **REST APIs** | Production FastAPI backend with OpenAPI specs & Pydantic validation | [`backend/app/api/v1/`](backend/app/api/v1/) | Async endpoints for `/experiments`, `/retrieval`, `/analytics/compare`, `/analytics/remediation`, `/metrics`, and `/health` |
-| **Controlled Experimentation** | Paired McNemar hypothesis testing & 95% bootstrap confidence intervals | [`analytics_service.py`](backend/app/services/analytics_service.py) | Edwards' continuity-corrected chi-square, exact p-values, 1,000-resample bootstrap CIs, unit tests in `test_statistical_significance.py` |
-| **Observability & Telemetry** | Distributed span tracing, request ID tracking, and operational metrics | [`tracing.py`](backend/app/services/tracing.py), [`metrics.py`](backend/app/api/v1/metrics.py) | OpenTelemetry-compatible `ExecutionTrace`, sub-step span timing, token counts, error tagging, and `/api/v1/metrics` |
-| **Cloud-Native & Docker** | Multi-container production deployment | [`docker-compose.yml`](docker-compose.yml), [`Dockerfile`](backend/Dockerfile) | Healthcheck probes, non-root execution, environment separation, zero-cloud local testing |
+| **Lexical Retrieval** | Cross-lingual lexical policy retrieval & exemplar grounding | [`retrieval/`](backend/app/services/retrieval/) | Zero-dependency subword n-gram/TF cosine store, Precision@K and MRR evaluation, unit tests in `test_retrieval_and_rag.py` |
+| **REST APIs** | FastAPI backend with OpenAPI specs & Pydantic validation | [`backend/app/api/v1/`](backend/app/api/v1/) | Async endpoints for `/experiments`, `/retrieval`, `/analytics/compare`, `/analytics/remediation`, `/metrics`, and `/health` |
+| **Controlled Experimentation** | Paired McNemar hypothesis testing & 95% bootstrap confidence intervals | [`analytics_service.py`](backend/app/services/analytics_service.py) | Exact-binomial/continuity-corrected McNemar testing and 1,000-resample bootstrap CIs, unit tests in `test_statistical_significance.py` |
+| **Observability & Telemetry** | Distributed span tracing, request ID tracking, and operational metrics | [`tracing.py`](backend/app/services/tracing.py), [`metrics.py`](backend/app/api/v1/metrics.py) | Custom JSON `ExecutionTrace` (not an OpenTelemetry exporter), sub-step span timing, token counts, error tagging, and `/api/v1/metrics` |
+| **Cloud-Native & Docker** | Multi-container deployment | [`docker-compose.yml`](docker-compose.yml), [`Dockerfile`](backend/Dockerfile) | Healthcheck probes, environment separation, authenticated production mode, local testing |
 | **Developer Tools & CI/CD** | Unified CLI for dataset verification and automated safety gate | [`cli.py`](backend/app/cli.py), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | `python -m app.cli verify-dataset`, `compare` command exiting with code 1 on regression in GitHub Actions |
-| **Enterprise Architecture** | Architecture Decision Records & Threat Modeling | [`docs/adr/`](docs/adr/), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | ADR-001 through ADR-005, STRIDE threat analysis covering cross-lingual jailbreaks and prompt injection |
+| **Architecture Documentation** | Architecture Decision Records & Threat Modeling | [`docs/adr/`](docs/adr/), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | ADR-001 through ADR-005, STRIDE threat analysis covering cross-lingual jailbreaks and prompt injection |
 
 ---
 
@@ -250,8 +230,13 @@ Open **http://127.0.0.1:8000/docs** to explore the interactive Swagger/OpenAPI d
 ### 2. Run with Docker Compose (FastAPI + PostgreSQL 16)
 
 ```bash
-docker-compose up --build
+export POSTGRES_PASSWORD='replace-with-a-strong-password'
+export API_KEY='replace-with-a-strong-api-key'
+export USE_MOCK_LLM=true # demo only; omit/set false and configure a provider for live runs
+docker compose up --build
 ```
+
+Production mode requires `API_KEY`; clients send it as `X-API-Key`. Custom provider keys supplied for an experiment are used transiently and are not persisted or returned.
 
 ### 3. Developer CLI Commands
 
@@ -260,13 +245,13 @@ docker-compose up --build
 python -m app.cli verify-dataset
 
 # Run automated CI/CD safety gate comparison between baseline and candidate experiments
-python -m app.cli compare --baseline-id 1 --candidate-id 2 --max-regression 0.05
+PARALLAX_API_KEY=... python -m app.cli compare --baseline <id> --candidate <id> --tolerance 0.05
 ```
 
 ### 4. Run Automated Tests
 
 ```bash
-# Run full backend pytest suite (80 unit, integration, and RAG tests)
+# Run full backend pytest suite
 python -m pytest backend/tests/ -v
 
 # Run Flutter mobile client tests and linter
@@ -300,7 +285,7 @@ Parallax-Eval/
 │   │   ├── seed/            # Benchmark dataset and idempotent seed loader
 │   │   ├── cli.py           # Unified developer CLI (verify-dataset, compare)
 │   │   └── main.py          # FastAPI application entrypoint with lifespan recovery
-│   ├── tests/               # 80 passing pytest unit, integration, and RAG tests
+│   ├── tests/               # pytest unit and integration tests
 │   ├── Dockerfile
 │   └── requirements.txt
 ├── mobile/                  # Flutter Mobile Client
@@ -322,7 +307,7 @@ Parallax-Eval/
 │   └── TESTING.md           # Testing strategy, MockLLMProvider, unit/integration suites & CI/CD
 ├── scripts/                 # LaTeX export, CLI runner, executive summary generator
 ├── .github/workflows/       # GitHub Actions CI/CD pipeline
-├── docker-compose.yml       # Production container orchestration
+├── docker-compose.yml       # Container orchestration
 ├── pytest.ini
 └── README.md
 ```

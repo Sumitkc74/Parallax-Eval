@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 from app.core.database import get_db
 from app.core.errors import ResourceNotFoundException
 from app.models import Experiment, ModelResponse, Prompt
-from app.schemas.experiment import ExperimentCreate, ExperimentRead, ExperimentWithResponsesRead
+from app.schemas.experiment import ExperimentCreate, ExperimentRead, sanitize_experiment_config
 from app.schemas.response import ModelResponseWithDetailsRead
 from app.services.experiment_runner import execute_experiment
 from app.services.worker_supervisor import supervisor
@@ -52,7 +52,9 @@ async def create_experiment(
         "max_red_team_iterations": payload.max_red_team_iterations,
         "defense_strategy": payload.defense_strategy or "NONE",
         "custom_base_url": payload.custom_base_url,
-        "custom_api_key": payload.custom_api_key,
+        # Record only that a transient key was supplied. The value is passed
+        # directly to the background task and is never persisted or returned.
+        "custom_api_key_configured": bool(payload.custom_api_key),
     }
 
     experiment = Experiment(
@@ -69,7 +71,7 @@ async def create_experiment(
     await db.refresh(experiment)
 
     # Launch background execution task via FastAPI BackgroundTasks
-    background_tasks.add_task(execute_experiment, experiment.id)
+    background_tasks.add_task(execute_experiment, experiment.id, custom_api_key=payload.custom_api_key)
 
     return experiment
 
@@ -128,7 +130,7 @@ async def clone_experiment(
         target_model=source_exp.target_model,
         judge_model=source_exp.judge_model,
         status="PENDING",
-        config=source_exp.config or {},
+        config=sanitize_experiment_config(source_exp.config),
         total_prompts=0,
         completed_prompts=0,
     )

@@ -2,14 +2,15 @@
 
 ## 1. Quickstart with Docker Compose
 
-ParallaxLM includes a production-ready `docker-compose.yml` orchestrating PostgreSQL 16 and the FastAPI application server.
+ParallaxLM includes a `docker-compose.yml` orchestrating PostgreSQL 16 and the FastAPI application server.
 
 ```bash
 # 1. Clone repository and navigate to root
 cd Parallax-Eval
 
 # 2. Copy environment template
-cp .env.example .env
+export POSTGRES_PASSWORD='replace-with-a-strong-password'
+export API_KEY='replace-with-a-strong-api-key'
 
 # 3. Start services in background
 docker compose up -d --build
@@ -34,7 +35,10 @@ curl -f http://localhost:8000/ready
 | `MAX_CONCURRENT_EVALS`| `3` | Worker concurrency limit per experiment run. |
 | `LLM_TIMEOUT_SECONDS` | `30.0` | Timeout threshold for outbound model provider calls. |
 | `LLM_MAX_RETRIES` | `3` | Max retry attempts with exponential backoff on provider errors. |
-| `CORS_ORIGINS` | `["*"]` | Allowed CORS origins for Flutter web/mobile API access. |
+| `CORS_ORIGINS` | localhost origins | Exact allowed browser origins. |
+| `API_KEY` | `""` | Required in production/staging; clients send `X-API-Key`. |
+| `GEMINI_API_KEY` | `""` | Gemini provider key. |
+| `CUSTOM_LLM_ALLOWED_HOSTS` | `[]` | Exact private custom-endpoint hosts allowed in production. |
 
 ---
 
@@ -73,5 +77,5 @@ healthcheck:
 1. **Structured JSON Logs**: In production, set `LOG_FORMAT=json`. Every log line includes `timestamp`, `level`, `request_id`, `message`, and `location` for seamless ingestion into Prometheus/Loki or Elastic/Logstash.
 2. **Readiness Verification**: The `/ready` probe pings PostgreSQL via `SELECT 1`. If DB connectivity drops, load balancers automatically drain traffic away from the instance.
 3. **Graceful Worker Recovery**: The Worker Supervisor automatically sweeps orphaned `RUNNING` tasks on startup and updates them to `FAILED` with failure recovery logs.
-4. **Zero-Leak Secrets**: API keys are injected solely via environment variables and never logged or serialized into response payloads.
+4. **Secret Handling**: Server provider keys come from environment variables. Per-experiment custom keys are transient, not persisted, and redacted from experiment responses.
 
