@@ -19,7 +19,7 @@ jobs:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: parallax_user
-          POSTGRES_PASSWORD: test_password
+          POSTGRES_PASSWORD: "ci-${{ github.run_id }}-${{ github.run_attempt }}"
           POSTGRES_DB: parallax_test_db
         ports:
           - 5432:5432
@@ -79,7 +79,9 @@ jobs:
       - name: Run Flutter Analyzer
         run: |
           cd mobile
-          flutter analyze
+          # Info-level deprecations (e.g. material.dart import migration)
+          # should not fail CI; errors and warnings still do.
+          flutter analyze --no-fatal-infos
 
       - name: Run Flutter Widget Tests
         run: |
