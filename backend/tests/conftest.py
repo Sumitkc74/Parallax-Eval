@@ -22,9 +22,11 @@ _is_sqlite = TEST_DATABASE_URL.startswith("sqlite")
 test_engine = create_async_engine(
     TEST_DATABASE_URL,
     connect_args={"check_same_thread": False} if _is_sqlite else {},
-    # StaticPool keeps one shared connection for in-memory SQLite; Postgres
-    # uses the default pool.
-    poolclass=pool.StaticPool if _is_sqlite else None,
+    # StaticPool keeps one shared connection for in-memory SQLite. Postgres
+    # uses NullPool: pytest-asyncio gives each test a fresh event loop, and
+    # asyncpg connections pooled across loops fail ("attached to a different
+    # loop" / "another operation is in progress").
+    poolclass=pool.StaticPool if _is_sqlite else pool.NullPool,
 )
 
 TestSessionLocal = async_sessionmaker(
