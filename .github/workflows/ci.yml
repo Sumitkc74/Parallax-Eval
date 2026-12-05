@@ -11,23 +11,8 @@ permissions:
 
 jobs:
   test:
-    name: Run Pytest & Code Quality
+    name: Run Pytest (SQLite)
     runs-on: ubuntu-24.04
-
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: parallax_user
-          POSTGRES_PASSWORD: "ci-${{ github.run_id }}-${{ github.run_attempt }}"
-          POSTGRES_DB: parallax_test_db
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
 
     steps:
       - name: Checkout Code
@@ -44,10 +29,25 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
-      - name: Verify Benchmark Dataset Integrity & Hash
+      # verify-dataset validates schema/encoding and PRINTS the SHA-256;
+      # it does not compare against an expected hash itself. CI pins the
+      # expected value here: update it in the same change as any
+      # intentional seed_dataset.json edit.
+      - name: Verify Benchmark Dataset Schema & Pinned SHA-256
+        env:
+          EXPECTED_DATASET_SHA256: "c0bec60ffe0f3245c033c10b303a865f5864baa56d031bfa24a7f0c8f77a34f0"
         run: |
-          python -m app.cli verify-dataset
+          output="$(python -m app.cli verify-dataset)"
+          echo "$output"
+          echo "$output" | grep -q "$EXPECTED_DATASET_SHA256"
         working-directory: ./backend
+
+      - name: Check Docs Mirror & Script Syntax
+        run: |
+          # docs/ is canonical; backend/docs/ is a synced mirror (the
+          # container/legal endpoints serve backend/docs). Fail on drift.
+          diff -r docs backend/docs
+          python -m py_compile scripts/*.py generate_research_doc.py
 
       - name: Alembic upgrade + check (SQLite)
         env:
@@ -171,6 +171,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install "pip-audit>=2.7,<3.0"
           pip-audit -r backend/requirements.txt
+          pip-audit -r backend/requirements-redis.txt
+          pip-audit -r backend/requirements-otel.txt
 
   secret-scan:
     name: Secret Scan (gitleaks)
@@ -186,3 +188,45 @@ jobs:
         uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  docker-compose:
+    name: Docker Image & Compose Smoke Test
+    runs-on: ubuntu-24.04
+    env:
+      POSTGRES_PASSWORD: ci-url-safe-password
+      API_KEY: ci-api-key
+      USE_MOCK_LLM: "true"
+      # Prove the optional-dependency build args install cleanly; the
+      # smoke run itself keeps QUEUE_BACKEND=db and OTEL off.
+      INSTALL_REDIS: "true"
+      INSTALL_OTEL: "true"
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Validate Compose Configuration
+        run: docker compose config -q
+
+      - name: Build & Start Stack (fresh volume)
+        run: docker compose up -d --build
+
+      - name: Wait For Readiness (entrypoint migrations included)
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fs http://127.0.0.1:8000/ready; then exit 0; fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Verify Migrations Applied & Auth Enforced
+        run: |
+          docker compose exec -T api python -m alembic current
+          # Protected route without X-API-Key must be rejected in
+          # production mode; with the key it must succeed.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/v1/behaviors)" = "401"
+          curl -fs -H "X-API-Key: $API_KEY" http://127.0.0.1:8000/api/v1/behaviors > /dev/null
+
+      - name: Tear Down
+        if: always()
+        run: docker compose down -v
