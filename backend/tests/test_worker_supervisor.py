@@ -33,9 +33,9 @@ async def test_supervisor_zombie_recovery(test_db):
     assert recovered == 1
 
     await test_db.refresh(zombie)
-    assert zombie.status == "FAILED"
-    assert "recovered by startup supervisor" in zombie.error_message
-    assert zombie.completed_at is not None
+    # Restart-safe recovery requeues instead of failing the experiment.
+    assert zombie.status == "PENDING"
+    assert zombie.lease_owner is None
 
 
 @pytest.mark.asyncio

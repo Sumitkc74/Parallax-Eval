@@ -190,7 +190,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                     ),
 
                     if (_isLoading)
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.symmetric(vertical: 24.0),
                         child: SkeletonCard(),
                       ),

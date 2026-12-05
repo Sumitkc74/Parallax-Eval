@@ -105,7 +105,7 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
         ),
       ),
       body: _isLoading
-          ? const SkeletonLoader(
+          ? SkeletonLoader(
               child: Padding(
                 padding: EdgeInsets.all(16.0),
                 child: Column(

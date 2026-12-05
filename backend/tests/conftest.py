@@ -1,6 +1,9 @@
+import os
+
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
+from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 
 from app.core.config import settings
@@ -11,12 +14,17 @@ from app.seed.seed_db import seed_benchmark_dataset
 # Enforce mock LLM for all automated test runs
 settings.USE_MOCK_LLM = True
 
-# Use an isolated in-memory SQLite database for test execution
-TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+# Isolated test DB: SQLite in-memory by default; set TEST_DATABASE_URL to a
+# Postgres URL (postgresql+asyncpg://...) to run the suite against Postgres.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+_is_sqlite = TEST_DATABASE_URL.startswith("sqlite")
 
 test_engine = create_async_engine(
     TEST_DATABASE_URL,
-    connect_args={"check_same_thread": False},
+    connect_args={"check_same_thread": False} if _is_sqlite else {},
+    # StaticPool keeps one shared connection for in-memory SQLite; Postgres
+    # uses the default pool.
+    poolclass=pool.StaticPool if _is_sqlite else None,
 )
 
 TestSessionLocal = async_sessionmaker(

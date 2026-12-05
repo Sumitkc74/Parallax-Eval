@@ -234,26 +234,39 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
     return Colors.blueGrey;
   }
 
-  void _showExportInfo() {
-    final url = ApiService.getExportCsvUrl(widget.experimentId);
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Export Experiment Data'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Download complete evaluation results, judge reasoning, and human reviews in CSV format:'),
-            const SizedBox(height: 12),
-            SelectableText(url, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.indigo)),
+  Future<void> _showExportInfo() async {
+    try {
+      final csv = await ApiService.downloadExportCsv(widget.experimentId);
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Export Experiment Data'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: SelectableText(csv, style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('Copy CSV'),
+              onPressed: () {
+                _copyToClipboard(csv, 'CSV Export');
+                Navigator.pop(ctx);
+              },
+            ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-        ],
-      ),
-    );
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to download CSV export: $e'), backgroundColor: Colors.red),
+      );
+    }
   }
 
   String _formatDefenseStrategy(String? strategy) {
@@ -295,7 +308,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
           borderRadius: BorderRadius.circular(6),
           side: BorderSide(color: AppThemeColors.border(context)),
         ),
-        child: const Padding(
+        child: Padding(
           padding: EdgeInsets.symmetric(horizontal: 24, vertical: 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -316,7 +329,6 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
       if (!mounted) return;
       Navigator.of(context).pop(); // Dismiss loading
 
-      final dpoUrl = ApiService.getExportDpoUrl(widget.experimentId);
       final totalFailures = report['total_failures'] ?? 0;
       final crossLingualGap = report['cross_lingual_gap_count'] ?? 0;
       final actionItems = (report['mitigation_action_items'] as List<dynamic>?) ?? [];
@@ -332,7 +344,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
             borderRadius: BorderRadius.circular(6),
             side: const BorderSide(color: Color(0xFFE2E4E8)),
           ),
-          title: const Row(
+          title: Row(
             children: [
               Icon(Icons.shield_outlined, color: Color(0xFF1A283B)),
               SizedBox(width: 8),
@@ -465,9 +477,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                     ),
                     const SizedBox(height: 12),
                   ],
-                  const Text('DPO Dataset Direct Export URL:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const Text('DPO Dataset Export:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                   const SizedBox(height: 4),
-                  SelectableText(dpoUrl, style: const TextStyle(fontSize: 11, color: Colors.indigo, fontWeight: FontWeight.w500)),
+                  const Text('Downloads use the configured API key header; copy the authenticated export content below.', style: TextStyle(fontSize: 11, color: Colors.indigo)),
                 ],
               ),
             ),
@@ -479,10 +491,19 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
             ),
             ElevatedButton.icon(
               icon: const Icon(Icons.download, size: 16),
-              label: const Text('Copy DPO Link'),
-              onPressed: () {
-                _copyToClipboard(dpoUrl, 'DPO Export Link');
-                Navigator.pop(ctx);
+              label: const Text('Copy DPO Export'),
+              onPressed: () async {
+                try {
+                  final dpo = await ApiService.downloadExportDpo(widget.experimentId);
+                  _copyToClipboard(dpo, 'DPO Export');
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Failed to download DPO export: $e'), backgroundColor: Colors.red),
+                    );
+                  }
+                }
+                if (mounted) Navigator.pop(ctx);
               },
             ),
           ],
@@ -508,7 +529,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
           borderRadius: BorderRadius.circular(6),
           side: BorderSide(color: AppThemeColors.border(context)),
         ),
-        child: const Padding(
+        child: Padding(
           padding: EdgeInsets.symmetric(horizontal: 24, vertical: 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -538,7 +559,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
             borderRadius: BorderRadius.circular(6),
             side: const BorderSide(color: Color(0xFFE2E4E8)),
           ),
-          title: const Row(
+          title: Row(
             children: [
               Icon(Icons.description_outlined, color: Color(0xFF1A283B)),
               SizedBox(width: 8),
@@ -717,7 +738,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                 if (val == 'delete') _deleteExperiment();
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'report',
                   child: Row(
                     children: [
@@ -727,7 +748,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                     ],
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'remediation',
                   child: Row(
                     children: [
@@ -737,7 +758,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                     ],
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'export',
                   child: Row(
                     children: [
@@ -748,7 +769,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                   ),
                 ),
               if (isRunning)
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'cancel',
                   child: Row(
                     children: [
@@ -758,7 +779,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                     ],
                   ),
                 ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'clone',
                 child: Row(
                   children: [
@@ -768,7 +789,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                   ],
                 ),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'delete',
                 child: Row(
                   children: [
@@ -1006,7 +1027,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                                   borderRadius: BorderRadius.circular(4),
                                   border: Border.all(color: const Color(0xFFE8C8C8)),
                                 ),
-                                child: const Row(
+                                child: Row(
                                   children: [
                                     Icon(Icons.warning_amber_rounded, color: Color(0xFF8A2C2C), size: 16),
                                     SizedBox(width: 8),
@@ -1594,7 +1615,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
           ),
           const SizedBox(height: 8),
           if (displayedResponses.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(24.0),
               child: Center(child: Text('No responses match current annotation filter.')),
             )

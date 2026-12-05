@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 class SkeletonLoader extends StatefulWidget {
   final Widget child;
 
-  const SkeletonLoader({Key? key, required this.child}) : super(key: key);
+  SkeletonLoader({Key? key, required this.child}) : super(key: key);
 
   @override
   State<SkeletonLoader> createState() => _SkeletonLoaderState();
@@ -93,7 +93,7 @@ class SkeletonCard extends StatelessWidget {
           width: 1.0,
         ),
       ),
-      child: const Column(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -138,7 +138,7 @@ class SkeletonDashboard extends StatelessWidget {
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: borderColor),
             ),
-            child: const Row(
+            child: Row(
               children: [
                 SkeletonLine(width: 10, height: 10, borderRadius: 5),
                 SizedBox(width: 10),
@@ -155,7 +155,7 @@ class SkeletonDashboard extends StatelessWidget {
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: borderColor),
             ),
-            child: const Column(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SkeletonLine(width: 140, height: 13),
@@ -173,7 +173,7 @@ class SkeletonDashboard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          const Row(
+          Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               SkeletonLine(width: 140, height: 18),

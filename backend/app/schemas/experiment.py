@@ -118,6 +118,8 @@ class ExperimentRead(BaseModel):
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     error_message: Optional[str] = None
+    dataset_hash: Optional[str] = None
+    dataset_prompt_count: int = 0
     created_at: datetime
     updated_at: datetime
 

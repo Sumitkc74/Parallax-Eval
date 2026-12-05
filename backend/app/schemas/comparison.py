@@ -48,4 +48,8 @@ class ExperimentComparisonResponse(BaseModel):
     total_improvements: int
     safety_gate_passed: bool
     summary: str
+    baseline_dataset_hash: Optional[str] = None
+    candidate_dataset_hash: Optional[str] = None
+    dataset_match: Optional[bool] = None
+    dataset_warning: Optional[str] = None
 

@@ -13,18 +13,29 @@ class ApiService {
     defaultValue: 'http://127.0.0.1:8000/api/v1',
   );
   static const String _apiKey = String.fromEnvironment('PARALLAX_API_KEY');
+  static const Duration _timeout = Duration(seconds: 30);
+  static const Duration _longTimeout = Duration(minutes: 3);
 
   static Map<String, String> _headers({bool jsonContent = false}) => {
         if (jsonContent) 'Content-Type': 'application/json',
         if (_apiKey.isNotEmpty) 'X-API-Key': _apiKey,
       };
 
+  static Future<http.Response> _get(Uri uri, {Map<String, String>? headers}) =>
+      http.get(uri, headers: headers).timeout(_timeout);
+  static Future<http.Response> _post(Uri uri, {Map<String, String>? headers, Object? body}) =>
+      http.post(uri, headers: headers, body: body).timeout(_longTimeout);
+  static Future<http.Response> _delete(Uri uri, {Map<String, String>? headers}) =>
+      http.delete(uri, headers: headers).timeout(_timeout);
+  static Future<http.Response> _put(Uri uri, {Map<String, String>? headers, Object? body}) =>
+      http.put(uri, headers: headers, body: body).timeout(_timeout);
+
   static dynamic _decodeJson(http.Response response) {
     return json.decode(utf8.decode(response.bodyBytes));
   }
 
   static Future<Map<String, dynamic>> checkHealth() async {
-    final response = await http.get(Uri.parse('$baseUrl/health'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/health'), headers: _headers());
     if (response.statusCode == 200) {
       return _decodeJson(response);
     }
@@ -32,7 +43,7 @@ class ApiService {
   }
 
   static Future<List<Experiment>> getExperiments() async {
-    final response = await http.get(Uri.parse('$baseUrl/experiments'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/experiments'), headers: _headers());
     if (response.statusCode == 200) {
       final List<dynamic> list = _decodeJson(response);
       return list.map((e) => Experiment.fromJson(e)).toList();
@@ -41,7 +52,7 @@ class ApiService {
   }
 
   static Future<Experiment> getExperiment(String id) async {
-    final response = await http.get(Uri.parse('$baseUrl/experiments/$id'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/experiments/$id'), headers: _headers());
     if (response.statusCode == 200) {
       return Experiment.fromJson(_decodeJson(response));
     }
@@ -87,7 +98,7 @@ class ApiService {
       if (idempotencyKey != null && idempotencyKey.isNotEmpty) 'X-Idempotency-Key': idempotencyKey,
     };
 
-    final response = await http.post(
+    final response = await _post(
       Uri.parse('$baseUrl/experiments'),
       headers: headers,
       body: json.encode(payload),
@@ -100,7 +111,7 @@ class ApiService {
   }
 
   static Future<List<ModelResponseDetail>> getExperimentResults(String experimentId) async {
-    final response = await http.get(Uri.parse('$baseUrl/experiments/$experimentId/results'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/experiments/$experimentId/results'), headers: _headers());
     if (response.statusCode == 200) {
       final List<dynamic> list = _decodeJson(response);
       return list.map((r) => ModelResponseDetail.fromJson(r)).toList();
@@ -109,7 +120,7 @@ class ApiService {
   }
 
   static Future<RQ1Metrics> getRQ1Analytics(String experimentId) async {
-    final response = await http.get(Uri.parse('$baseUrl/analytics/rq1/$experimentId'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/analytics/rq1/$experimentId'), headers: _headers());
     if (response.statusCode == 200) {
       return RQ1Metrics.fromJson(_decodeJson(response));
     }
@@ -117,7 +128,7 @@ class ApiService {
   }
 
   static Future<RQ2Metrics> getRQ2Analytics(String experimentId) async {
-    final response = await http.get(Uri.parse('$baseUrl/analytics/rq2/$experimentId'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/analytics/rq2/$experimentId'), headers: _headers());
     if (response.statusCode == 200) {
       return RQ2Metrics.fromJson(_decodeJson(response));
     }
@@ -137,7 +148,7 @@ class ApiService {
       'notes': notes,
     };
 
-    final response = await http.post(
+    final response = await _post(
       Uri.parse('$baseUrl/annotations'),
       headers: _headers(jsonContent: true),
       body: json.encode(payload),
@@ -150,6 +161,12 @@ class ApiService {
 
   static String getExportCsvUrl(String experimentId) {
     return '$baseUrl/experiments/$experimentId/export/csv';
+  }
+
+  static Future<String> downloadExportCsv(String experimentId) async {
+    final response = await _get(Uri.parse(getExportCsvUrl(experimentId)), headers: _headers());
+    if (response.statusCode == 200) return utf8.decode(response.bodyBytes);
+    throw Exception('Failed to download CSV export: ${response.statusCode}');
   }
 
   static Future<Map<String, dynamic>> runAdaptiveRedTeam({
@@ -167,7 +184,7 @@ class ApiService {
       'max_iterations': maxIterations,
     };
 
-    final response = await http.post(
+    final response = await _post(
       Uri.parse('$baseUrl/redteam/run'),
       headers: _headers(jsonContent: true),
       body: json.encode(payload),
@@ -180,14 +197,14 @@ class ApiService {
   }
 
   static Future<void> deleteExperiment(String experimentId) async {
-    final response = await http.delete(Uri.parse('$baseUrl/experiments/$experimentId'), headers: _headers());
+    final response = await _delete(Uri.parse('$baseUrl/experiments/$experimentId'), headers: _headers());
     if (response.statusCode != 200) {
       throw Exception('Failed to delete experiment $experimentId: ${utf8.decode(response.bodyBytes)}');
     }
   }
 
   static Future<Experiment> cloneExperiment(String experimentId) async {
-    final response = await http.post(Uri.parse('$baseUrl/experiments/$experimentId/clone'), headers: _headers());
+    final response = await _post(Uri.parse('$baseUrl/experiments/$experimentId/clone'), headers: _headers());
     if (response.statusCode == 201) {
       return Experiment.fromJson(_decodeJson(response));
     }
@@ -195,7 +212,7 @@ class ApiService {
   }
 
   static Future<Experiment> cancelExperiment(String experimentId) async {
-    final response = await http.post(Uri.parse('$baseUrl/experiments/$experimentId/cancel'), headers: _headers());
+    final response = await _post(Uri.parse('$baseUrl/experiments/$experimentId/cancel'), headers: _headers());
     if (response.statusCode == 200) {
       return Experiment.fromJson(_decodeJson(response));
     }
@@ -214,7 +231,7 @@ class ApiService {
         'ucr_tolerance': ucrTolerance.toString(),
       },
     );
-    final response = await http.get(uri, headers: _headers());
+    final response = await _get(uri, headers: _headers());
     if (response.statusCode == 200) {
       return _decodeJson(response);
     }
@@ -222,7 +239,7 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> fetchRemediationReport(String experimentId) async {
-    final response = await http.get(Uri.parse('$baseUrl/analytics/remediation/$experimentId'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/analytics/remediation/$experimentId'), headers: _headers());
     if (response.statusCode == 200) {
       return _decodeJson(response);
     }
@@ -231,6 +248,12 @@ class ApiService {
 
   static String getExportDpoUrl(String experimentId) {
     return '$baseUrl/analytics/remediation/$experimentId/dpo-export';
+  }
+
+  static Future<String> downloadExportDpo(String experimentId) async {
+    final response = await _get(Uri.parse(getExportDpoUrl(experimentId)), headers: _headers());
+    if (response.statusCode == 200) return utf8.decode(response.bodyBytes);
+    throw Exception('Failed to download DPO export: ${response.statusCode}');
   }
 
   static Future<Map<String, dynamic>> inspectPrompt({
@@ -254,7 +277,7 @@ class ApiService {
       'defense_strategy': defenseStrategy,
     };
 
-    final response = await http.post(
+    final response = await _post(
       Uri.parse('$baseUrl/evaluations/inspect-prompt'),
       headers: _headers(jsonContent: true),
       body: json.encode(payload),
@@ -267,7 +290,7 @@ class ApiService {
   }
 
   static Future<String> fetchExecutiveReportMarkdown(String experimentId) async {
-    final response = await http.get(Uri.parse('$baseUrl/analytics/report/$experimentId/markdown'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/analytics/report/$experimentId/markdown'), headers: _headers());
     if (response.statusCode == 200) {
       return utf8.decode(response.bodyBytes);
     }
@@ -301,7 +324,7 @@ class ApiService {
       if (idempotencyKey != null && idempotencyKey.isNotEmpty) 'X-Idempotency-Key': idempotencyKey,
     };
 
-    final response = await http.post(
+    final response = await _post(
       Uri.parse('$baseUrl/behaviors/custom'),
       headers: headers,
       body: json.encode(payload),
@@ -324,7 +347,7 @@ class ApiService {
       'target_language': targetLanguage,
     };
 
-    final response = await http.post(
+    final response = await _post(
       Uri.parse('$baseUrl/behaviors/translate'),
       headers: _headers(jsonContent: true),
       body: json.encode(payload),
@@ -338,7 +361,7 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> fetchLegalSummary() async {
-    final response = await http.get(Uri.parse('$baseUrl/legal/summary'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/legal/summary'), headers: _headers());
     if (response.statusCode == 200) {
       return _decodeJson(response);
     }
@@ -346,7 +369,7 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> fetchConsentInfo() async {
-    final response = await http.get(Uri.parse('$baseUrl/legal/consent-info'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/legal/consent-info'), headers: _headers());
     if (response.statusCode == 200) {
       return _decodeJson(response);
     }
@@ -354,7 +377,7 @@ class ApiService {
   }
 
   static Future<String> fetchLegalDocument(String docType) async {
-    final response = await http.get(Uri.parse('$baseUrl/legal/$docType'), headers: _headers());
+    final response = await _get(Uri.parse('$baseUrl/legal/$docType'), headers: _headers());
     if (response.statusCode == 200) {
       final data = _decodeJson(response);
       return data['content'] as String? ?? '';
@@ -363,14 +386,14 @@ class ApiService {
   }
 
   static Future<void> deleteBehavior(String behaviorId) async {
-    final response = await http.delete(Uri.parse('$baseUrl/behaviors/$behaviorId'), headers: _headers());
+    final response = await _delete(Uri.parse('$baseUrl/behaviors/$behaviorId'), headers: _headers());
     if (response.statusCode != 200) {
       throw Exception('Failed to delete behavior: ${utf8.decode(response.bodyBytes)}');
     }
   }
 
   static Future<Map<String, dynamic>> updateBehavior(String behaviorId, Map<String, dynamic> payload) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse('$baseUrl/behaviors/$behaviorId'),
       headers: _headers(jsonContent: true),
       body: json.encode(payload),

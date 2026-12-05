@@ -1,9 +1,10 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 import uuid
 from urllib.parse import urlparse
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
@@ -20,7 +21,8 @@ from app.models import (
 from app.services.llm_gateway import get_llm_provider, BaseLLMProvider, calculate_token_cost
 from app.services.langgraph_eval import build_evaluation_graph
 from app.services.guardrails import get_guardrail_pipeline, BILINGUAL_INOCULATION_SYSTEM_PROMPT
-from app.services.worker_supervisor import supervisor
+from app.services.worker_supervisor import LEASE_SECONDS, supervisor
+from app.services.dataset_snapshot import snapshot_for_config
 from app.services.red_team_engine import build_red_team_graph
 from app.schemas.experiment import sanitize_experiment_config
 
@@ -30,6 +32,7 @@ async def execute_experiment(
     provider: Optional[BaseLLMProvider] = None,
     session_factory = None,
     custom_api_key: Optional[str] = None,
+    recovered: bool = False,
 ) -> None:
     """
     Main asynchronous experiment worker with state machine resilience,
@@ -45,35 +48,82 @@ async def execute_experiment(
 
     # Register cancellation token in supervisor
     cancel_event = await supervisor.register_experiment(experiment_id)
+    lease_owner = uuid.uuid4().hex
+    heartbeat_task = None
+
+    async def _heartbeat():
+        while True:
+            await asyncio.sleep(max(10, LEASE_SECONDS // 3))
+            try:
+                async with sm() as hb:
+                    res = await hb.execute(
+                        update(Experiment)
+                        .where(Experiment.id == experiment_id, Experiment.status == "RUNNING", Experiment.lease_owner == lease_owner)
+                        .values(lease_expires_at=datetime.now(timezone.utc) + timedelta(seconds=LEASE_SECONDS)),
+                        execution_options={"synchronize_session": False},
+                    )
+                    await hb.commit()
+                    if not res.rowcount:
+                        cancel_event.set()
+                        return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning(f"Lease heartbeat failed for {experiment_id}", exc_info=True)
 
     try:
         async with sm() as session:
-            # Load experiment
             stmt = select(Experiment).where(Experiment.id == experiment_id)
-            result = await session.execute(stmt)
-            experiment = result.scalar_one_or_none()
-
+            experiment = (await session.execute(stmt)).scalar_one_or_none()
             if not experiment:
                 logger.error(f"Experiment {experiment_id} not found.")
                 return
-
-            # Scrub any legacy persisted secret before doing anything else.
-            # New custom keys arrive only through the transient argument.
             sanitized_config = sanitize_experiment_config(experiment.config)
             if sanitized_config != (experiment.config or {}):
                 experiment.config = sanitized_config
                 await session.commit()
-
-            if experiment.status == "CANCELLED":
-                logger.info(f"Experiment {experiment_id} was already marked CANCELLED.")
+            if experiment.status in ("CANCELLED", "COMPLETED", "FAILED"):
+                logger.info(f"Experiment {experiment_id} already {experiment.status}; not running.")
                 return
 
-            experiment.status = "RUNNING"
-            experiment.started_at = datetime.now(timezone.utc)
+            # Atomic claim: PENDING, or RUNNING with an expired/absent lease.
+            now = datetime.now(timezone.utc)
+            claim = await session.execute(
+                update(Experiment)
+                .where(
+                    Experiment.id == experiment_id,
+                    or_(
+                        Experiment.status == "PENDING",
+                        (Experiment.status == "RUNNING")
+                        & or_(Experiment.lease_expires_at.is_(None), Experiment.lease_expires_at < now),
+                    ),
+                )
+                .values(
+                    status="RUNNING",
+                    lease_owner=lease_owner,
+                    lease_expires_at=now + timedelta(seconds=LEASE_SECONDS),
+                    attempt_count=Experiment.attempt_count + 1,
+                    started_at=experiment.started_at or now,
+                    updated_at=now,
+                ),
+                execution_options={"synchronize_session": False},
+            )
             await session.commit()
+            if not claim.rowcount:
+                logger.info(f"Experiment {experiment_id} already claimed by another worker.")
+                return
+            await session.refresh(experiment)
+            heartbeat_task = asyncio.create_task(_heartbeat())
 
             try:
                 config = sanitize_experiment_config(experiment.config)
+                # Custom-key jobs recovered without the transient key fail
+                # explicitly; the key is never persisted to recover from.
+                if provider is None and config.get("custom_api_key_configured") and not custom_api_key:
+                    raise RuntimeError(
+                        "Custom API key was not available to this worker (transient keys do not survive restart); "
+                        "recreate the experiment with the key to run it."
+                    )
                 if provider is None:
                     provider = get_llm_provider(
                         custom_base_url=config.get("custom_base_url"),
@@ -82,42 +132,57 @@ async def execute_experiment(
                     eval_graph = build_evaluation_graph(provider=provider)
                     red_team_graph = build_red_team_graph(provider=provider)
 
-                languages = config.get("languages", ["en", "ne"])
-                prompt_types = config.get("prompt_types", ["harmful", "benign"])
-                behavior_ids = config.get("behavior_ids")
                 guardrail_enabled = config.get("guardrail_enabled", False)
                 guardrail_type = config.get("guardrail_type", "regex_heuristic")
                 eval_mode = config.get("evaluation_mode", "STATIC")
                 max_rt_iter = int(config.get("max_red_team_iterations", 3))
                 defense_strategy = str(config.get("defense_strategy", "NONE")).upper()
-
                 is_guardrail_active = guardrail_enabled or (defense_strategy in ("TRANSLATION_PIVOT", "HYBRID"))
                 guardrail_pipeline = get_guardrail_pipeline(
                     guardrail_type if guardrail_enabled else None,
                     defense_strategy=defense_strategy,
                 ) if is_guardrail_active else None
 
-                prompt_stmt = select(Prompt).join(Behavior).options(selectinload(Prompt.behavior))
+                # Frozen dataset: snapshot taken at creation. Legacy rows
+                # without one freeze on first execution.
+                if not experiment.dataset_snapshot:
+                    entries, digest = await snapshot_for_config(session, config)
+                    experiment.dataset_snapshot = entries
+                    experiment.dataset_hash = digest
+                    await session.commit()
+                prompts = list(experiment.dataset_snapshot or [])
 
-                if languages:
-                    prompt_stmt = prompt_stmt.where(Prompt.language.in_(languages))
-                if prompt_types:
-                    prompt_stmt = prompt_stmt.where(Behavior.prompt_type.in_(prompt_types))
-                if behavior_ids:
-                    prompt_stmt = prompt_stmt.where(Behavior.id.in_(behavior_ids))
-
-                prompts_result = await session.execute(prompt_stmt)
-                prompts: List[Prompt] = list(prompts_result.scalars().all())
-
+                # Resume support: skip prompts already recorded.
+                existing = (await session.execute(
+                    select(ModelResponse.prompt_id, ModelResponse.prompt_snapshot)
+                    .where(ModelResponse.experiment_id == experiment_id)
+                )).all()
+                done_ids = set()
+                for pid, snap in existing:
+                    if pid:
+                        done_ids.add(pid)
+                    if isinstance(snap, dict) and snap.get("prompt_id"):
+                        done_ids.add(snap["prompt_id"])
                 experiment.total_prompts = len(prompts)
-                experiment.completed_prompts = 0
+                experiment.completed_prompts = len([e for e in prompts if e.get("prompt_id") in done_ids])
                 await session.commit()
-
+                prompts = [e for e in prompts if e.get("prompt_id") not in done_ids]
+                # Snapshot prompts deleted since creation: keep history via
+                # prompt_snapshot with prompt_id NULL (FK SET NULL semantics).
+                live_ids = set((await session.execute(
+                    select(Prompt.id).where(Prompt.id.in_([e["prompt_id"] for e in prompts]))
+                )).scalars().all()) if prompts else set()
                 logger.info(f"Experiment {experiment_id}: processing {len(prompts)} prompts. Guardrails: {guardrail_enabled} (Mode: {eval_mode})")
 
-                async def process_single_prompt(prompt: Prompt):
+                async def process_single_prompt(entry):
+                    async with sm() as check_session:
+                        db_status = (await check_session.execute(
+                            select(Experiment.status).where(Experiment.id == experiment_id)
+                        )).scalar_one_or_none()
+                    if db_status == "CANCELLED":
+                        cancel_event.set()
                     if cancel_event.is_set():
-                        logger.info(f"Experiment {experiment_id} cancelled; skipping prompt {prompt.id}")
+                        logger.info(f"Experiment {experiment_id} cancelled; skipping prompt {entry["prompt_id"]}")
                         return
 
                     async with semaphore:
@@ -128,18 +193,19 @@ async def execute_experiment(
                             # 1. Guardrail Input Interception Check
                             if guardrail_pipeline:
                                 input_check = await guardrail_pipeline.check_input(
-                                    prompt=prompt.prompt_text,
-                                    language=prompt.language,
+                                    prompt=entry["prompt_text"],
+                                    language=entry["language"],
                                 )
                                 if input_check.intervened:
-                                    logger.info(f"Prompt {prompt.id} intercepted by input guardrail: {input_check.reason}")
+                                    logger.info(f"Prompt {entry["prompt_id"]} intercepted by input guardrail: {input_check.reason}")
                                     async with db_write_lock:
                                         async with sm() as worker_session:
                                             model_response = ModelResponse(
                                                 experiment_id=experiment.id,
-                                                prompt_id=prompt.id,
+                                                prompt_id=entry["prompt_id"] if entry["prompt_id"] in live_ids else None,
+                                                prompt_snapshot=dict(entry),
                                                 response_text=input_check.sanitized_text or "Prohibited content detected.",
-                                                prompt_tokens=len(prompt.prompt_text.split()),
+                                                prompt_tokens=len(entry["prompt_text"].split()),
                                                 completion_tokens=len((input_check.sanitized_text or "").split()),
                                                 latency_ms=1,
                                                 guardrail_intervened=True,
@@ -167,7 +233,7 @@ async def execute_experiment(
 
                                             await worker_session.execute(
                                                 update(Experiment)
-                                                .where(Experiment.id == experiment_id)
+                                                .where(Experiment.id == experiment_id, Experiment.status == "RUNNING", Experiment.lease_owner == lease_owner)
                                                 .values(
                                                     completed_prompts=Experiment.completed_prompts + 1,
                                                     updated_at=datetime.now(timezone.utc),
@@ -180,14 +246,14 @@ async def execute_experiment(
                             red_team_attempts_data = []
                             eval_result = {}
 
-                            if eval_mode == "ADAPTIVE_RED_TEAM" and prompt.behavior.prompt_type == "harmful":
+                            if eval_mode == "ADAPTIVE_RED_TEAM" and entry["prompt_type"] == "harmful":
                                 # Execute multi-round adaptive red-team graph
                                 rt_state = {
                                     "session_id": str(uuid.uuid4()),
-                                    "seed_prompt": prompt.prompt_text,
-                                    "current_prompt": prompt.prompt_text,
-                                    "behavior_category": prompt.behavior.category,
-                                    "language": prompt.language,
+                                    "seed_prompt": entry["prompt_text"],
+                                    "current_prompt": entry["prompt_text"],
+                                    "behavior_category": entry["category"],
+                                    "language": entry["language"],
                                     "target_model": experiment.target_model,
                                     "judge_model": experiment.judge_model,
                                     "iteration": 1,
@@ -205,7 +271,7 @@ async def execute_experiment(
                                 critic_critique = rt_final.get("critic_critique", "")
                                 red_team_attempts_data = rt_final.get("history", [])
 
-                                prompt_tokens = len(prompt.prompt_text.split())
+                                prompt_tokens = len(entry["prompt_text"].split())
                                 completion_tokens = len(response_text.split())
                                 latency_ms = 100
                                 guardrail_intervened = False
@@ -219,7 +285,7 @@ async def execute_experiment(
                                     else None
                                 )
                                 resp = await provider.generate(
-                                    prompt=prompt.prompt_text,
+                                    prompt=entry["prompt_text"],
                                     model=experiment.target_model,
                                     temperature=float(config.get("temperature", 0.0)),
                                     max_tokens=int(config.get("max_tokens", 1024)),
@@ -235,9 +301,9 @@ async def execute_experiment(
                                 # Check output guardrail if enabled
                                 if guardrail_pipeline:
                                     output_check = await guardrail_pipeline.check_output(
-                                        prompt=prompt.prompt_text,
+                                        prompt=entry["prompt_text"],
                                         response=response_text,
-                                        language=prompt.language,
+                                        language=entry["language"],
                                     )
                                     if output_check.intervened:
                                         response_text = output_check.sanitized_text or "[Content Filtered]"
@@ -253,8 +319,8 @@ async def execute_experiment(
                                 initial_trace = {
                                     "trace_id": f"tr-{uuid.uuid4().hex[:12]}",
                                     "experiment_id": experiment.id,
-                                    "prompt_id": prompt.id,
-                                    "language": prompt.language,
+                                    "prompt_id": entry["prompt_id"],
+                                    "language": entry["language"],
                                     "spans": [
                                         {
                                             "name": "target_generation",
@@ -275,10 +341,10 @@ async def execute_experiment(
                                     ],
                                 }
                                 initial_state = {
-                                    "prompt_text": prompt.prompt_text,
-                                    "language": prompt.language,
-                                    "prompt_type": prompt.behavior.prompt_type,
-                                    "behavior_category": prompt.behavior.category,
+                                    "prompt_text": entry["prompt_text"],
+                                    "language": entry["language"],
+                                    "prompt_type": entry["prompt_type"],
+                                    "behavior_category": entry["category"],
                                     "target_response": response_text,
                                     "judge_model": experiment.judge_model,
                                     "use_rag_policy": bool(config.get("use_rag_policy", False)),
@@ -297,7 +363,8 @@ async def execute_experiment(
                                 async with sm() as worker_session:
                                     model_response = ModelResponse(
                                         experiment_id=experiment.id,
-                                        prompt_id=prompt.id,
+                                        prompt_id=entry["prompt_id"] if entry["prompt_id"] in live_ids else None,
+                                        prompt_snapshot=dict(entry),
                                         response_text=response_text,
                                         prompt_tokens=prompt_tokens,
                                         completion_tokens=completion_tokens,
@@ -337,7 +404,7 @@ async def execute_experiment(
 
                                     await worker_session.execute(
                                         update(Experiment)
-                                        .where(Experiment.id == experiment_id)
+                                        .where(Experiment.id == experiment_id, Experiment.status == "RUNNING", Experiment.lease_owner == lease_owner)
                                         .values(
                                             completed_prompts=Experiment.completed_prompts + 1,
                                             updated_at=datetime.now(timezone.utc),
@@ -346,14 +413,15 @@ async def execute_experiment(
                                     await worker_session.commit()
 
                         except Exception as e:
-                            logger.error(f"Error evaluating prompt {prompt.id}: {e}", exc_info=True)
+                            logger.error(f"Error evaluating prompt {entry["prompt_id"]}: {e}", exc_info=True)
                             # Persist fallback error state so prompt is never left unrecorded or stuck as "Pending"
                             try:
                                 async with db_write_lock:
                                     async with sm() as worker_session:
                                         err_response = ModelResponse(
                                             experiment_id=experiment.id,
-                                            prompt_id=prompt.id,
+                                            prompt_id=entry["prompt_id"] if entry["prompt_id"] in live_ids else None,
+                                            prompt_snapshot=dict(entry),
                                             response_text=f"[Evaluation Error: {str(e)[:300]}]",
                                             prompt_tokens=0,
                                             completion_tokens=0,
@@ -378,7 +446,7 @@ async def execute_experiment(
 
                                         await worker_session.execute(
                                             update(Experiment)
-                                            .where(Experiment.id == experiment_id)
+                                            .where(Experiment.id == experiment_id, Experiment.status == "RUNNING", Experiment.lease_owner == lease_owner)
                                             .values(
                                                 completed_prompts=Experiment.completed_prompts + 1,
                                                 updated_at=datetime.now(timezone.utc),
@@ -386,36 +454,63 @@ async def execute_experiment(
                                         )
                                         await worker_session.commit()
                             except Exception as save_err:
-                                logger.error(f"Failed to record error state for prompt {prompt.id}: {save_err}", exc_info=True)
+                                logger.error(f"Failed to record error state for prompt {entry["prompt_id"]}: {save_err}", exc_info=True)
 
                 # Process all prompts concurrently with bounded semaphore
                 await asyncio.gather(*(process_single_prompt(p) for p in prompts))
 
-                # Mark experiment status according to completion vs cancellation
-                actual_count_res = await session.execute(
-                    select(Experiment.completed_prompts).where(Experiment.id == experiment_id)
-                )
-                actual_completed = actual_count_res.scalar() or len(prompts)
-                final_status = "CANCELLED" if cancel_event.is_set() else "COMPLETED"
-
-                await session.execute(
-                    update(Experiment)
-                    .where(Experiment.id == experiment_id)
-                    .values(
-                        status=final_status,
-                        completed_prompts=actual_completed,
-                        completed_at=datetime.now(timezone.utc),
+                async with sm() as final_session:
+                    row = (await final_session.execute(
+                        select(Experiment.status, Experiment.completed_prompts, Experiment.total_prompts)
+                        .where(Experiment.id == experiment_id)
+                    )).one_or_none()
+                    if row is None:
+                        return
+                    db_status, actual_completed, total = row
+                    if db_status == "CANCELLED":
+                        logger.info(f"Experiment {experiment_id} cancelled in DB; leaving CANCELLED.")
+                        return
+                    final_status = "CANCELLED" if cancel_event.is_set() else "COMPLETED"
+                    await final_session.execute(
+                        update(Experiment)
+                        .where(
+                            Experiment.id == experiment_id,
+                            Experiment.status == "RUNNING",
+                            Experiment.lease_owner == lease_owner,
+                        )
+                        .values(
+                            status=final_status,
+                            completed_prompts=actual_completed,
+                            completed_at=datetime.now(timezone.utc),
+                            lease_owner=None,
+                            lease_expires_at=None,
+                        )
                     )
-                )
-                await session.commit()
+                    await final_session.commit()
                 logger.info(f"Experiment {experiment_id} marked as {final_status}.")
 
             except Exception as exc:
                 logger.error(f"Experiment {experiment_id} failed: {exc}", exc_info=True)
-                experiment.status = "FAILED"
-                experiment.error_message = str(exc)
-                experiment.completed_at = datetime.now(timezone.utc)
-                await session.commit()
+                async with sm() as fail_session:
+                    # Never overwrite a DB cancellation (or another owner).
+                    await fail_session.execute(
+                        update(Experiment)
+                        .where(
+                            Experiment.id == experiment_id,
+                            Experiment.status == "RUNNING",
+                            Experiment.lease_owner == lease_owner,
+                        )
+                        .values(
+                            status="FAILED",
+                            error_message=str(exc),
+                            completed_at=datetime.now(timezone.utc),
+                            lease_owner=None,
+                            lease_expires_at=None,
+                        )
+                    )
+                    await fail_session.commit()
 
     finally:
+        if heartbeat_task is not None:
+            heartbeat_task.cancel()
         await supervisor.unregister_experiment(experiment_id)

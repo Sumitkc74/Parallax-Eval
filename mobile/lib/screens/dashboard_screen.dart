@@ -418,7 +418,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   color: headerBg,
                   border: Border(bottom: BorderSide(color: dividerColor)),
                 ),
-                child: const Column(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
@@ -1223,15 +1223,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             },
                                             itemBuilder: (_) => [
                                               if (exp.status == 'RUNNING' || exp.status == 'PENDING')
-                                                const PopupMenuItem(
+                                                PopupMenuItem(
                                                   value: 'cancel',
                                                   child: Text('Cancel Run', style: TextStyle(color: Color(0xFF7D5518), fontSize: 13)),
                                                 ),
-                                              const PopupMenuItem(
+                                              PopupMenuItem(
                                                 value: 'clone',
                                                 child: Text('Clone and Re-run', style: TextStyle(fontSize: 13)),
                                               ),
-                                              const PopupMenuItem(
+                                              PopupMenuItem(
                                                 value: 'delete',
                                                 child: Text('Delete Run', style: TextStyle(color: Color(0xFF8A2C2C), fontSize: 13)),
                                               ),

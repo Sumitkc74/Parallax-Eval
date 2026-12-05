@@ -25,5 +25,5 @@ class Prompt(Base, UUIDMixin, TimestampMixin):
 
     # Relationships
     behavior: Mapped["Behavior"] = relationship("Behavior", back_populates="prompts")
-    responses: Mapped[List["ModelResponse"]] = relationship("ModelResponse", back_populates="prompt", cascade="all, delete-orphan")
+    responses: Mapped[List["ModelResponse"]] = relationship("ModelResponse", back_populates="prompt", passive_deletes=True)
 

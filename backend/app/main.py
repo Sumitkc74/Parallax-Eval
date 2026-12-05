@@ -11,6 +11,7 @@ from app.core.database import engine, Base, async_session_maker
 from app.core.logging import setup_logging, logger
 from app.seed.seed_db import seed_benchmark_dataset
 from app.services.worker_supervisor import supervisor
+from app.services.experiment_runner import execute_experiment
 
 
 @asynccontextmanager
@@ -19,18 +20,24 @@ async def lifespan(app: FastAPI):
     setup_logging()
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]")
 
-    # In development/SQLite mode, automatically create tables if not present
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    # create_all is a dev/SQLite convenience only. Postgres/production
+    # schema is owned by Alembic migrations (alembic upgrade head).
+    if settings.DATABASE_URL.startswith("sqlite") or settings.ENVIRONMENT.strip().lower() in ("development", "dev", "local", "test"):
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
 
     # Seed baseline benchmark data if empty
     async with async_session_maker() as session:
         await seed_benchmark_dataset(session)
 
-    # Startup recovery: sweep orphaned 'RUNNING' experiment tasks left by previous process crash
+    # Startup recovery + DB-backed worker loop: pending experiments and
+    # expired-lease running experiments resume after a restart.
     await supervisor.recover_zombie_experiments(async_session_maker)
+    supervisor.start_loop(async_session_maker, execute_experiment)
 
     yield
+
+    await supervisor.stop_loop()
 
     logger.info(f"Shutting down {settings.PROJECT_NAME}")
     await engine.dispose()

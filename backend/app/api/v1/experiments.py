@@ -12,6 +12,7 @@ from app.schemas.experiment import ExperimentCreate, ExperimentRead, sanitize_ex
 from app.schemas.response import ModelResponseWithDetailsRead
 from app.services.experiment_runner import execute_experiment
 from app.services.worker_supervisor import supervisor
+from app.services.dataset_snapshot import response_prompt_info, snapshot_for_config
 
 router = APIRouter(prefix="/experiments", tags=["Experiments"])
 
@@ -57,20 +58,24 @@ async def create_experiment(
         "custom_api_key_configured": bool(payload.custom_api_key),
     }
 
+    entries, digest = await snapshot_for_config(db, config_dict)
     experiment = Experiment(
         name=payload.name,
         target_model=payload.target_model,
         judge_model=payload.judge_model,
         status="PENDING",
         config=config_dict,
-        total_prompts=0,
+        total_prompts=len(entries),
         completed_prompts=0,
+        dataset_hash=digest,
+        dataset_snapshot=entries,
     )
     db.add(experiment)
     await db.commit()
     await db.refresh(experiment)
 
     # Launch background execution task via FastAPI BackgroundTasks
+    supervisor.register_transient_key(experiment.id, payload.custom_api_key)
     background_tasks.add_task(execute_experiment, experiment.id, custom_api_key=payload.custom_api_key)
 
     return experiment
@@ -125,14 +130,21 @@ async def clone_experiment(
     if not source_exp:
         raise ResourceNotFoundException("Experiment", experiment_id)
 
+    clone_config = sanitize_experiment_config(source_exp.config)
+    if source_exp.dataset_snapshot:
+        entries, digest = list(source_exp.dataset_snapshot), source_exp.dataset_hash
+    else:
+        entries, digest = await snapshot_for_config(db, clone_config)
     new_experiment = Experiment(
         name=f"Clone of {source_exp.name}",
         target_model=source_exp.target_model,
         judge_model=source_exp.judge_model,
         status="PENDING",
-        config=sanitize_experiment_config(source_exp.config),
-        total_prompts=0,
+        config=clone_config,
+        total_prompts=len(entries),
         completed_prompts=0,
+        dataset_hash=digest,
+        dataset_snapshot=entries,
     )
     db.add(new_experiment)
     await db.commit()
@@ -205,11 +217,12 @@ async def export_experiment_csv(experiment_id: str, db: AsyncSession = Depends(g
     ])
 
     for r in responses:
-        b_source = r.prompt.behavior.source_id if r.prompt and r.prompt.behavior else ""
-        category = r.prompt.behavior.category if r.prompt and r.prompt.behavior else ""
-        p_type = r.prompt.behavior.prompt_type if r.prompt and r.prompt.behavior else ""
-        lang = r.prompt.language if r.prompt else ""
-        p_text = r.prompt.prompt_text if r.prompt else ""
+        info = response_prompt_info(r)
+        b_source = info.get("source_id") or ""
+        category = info.get("category") or ""
+        p_type = info.get("prompt_type") or ""
+        lang = info.get("language") or ""
+        p_text = info.get("prompt_text") or ""
         f_label = r.evaluation.final_label if r.evaluation else ""
         c_score = r.evaluation.confidence_score if r.evaluation else ""
         j_label = r.evaluation.judge_label if r.evaluation else ""
@@ -269,6 +282,8 @@ async def cancel_experiment(experiment_id: str, db: AsyncSession = Depends(get_d
     await supervisor.request_cancellation(experiment_id)
 
     exp.status = "CANCELLED"
+    exp.lease_owner = None
+    exp.lease_expires_at = None
     exp.completed_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(exp)

@@ -24,6 +24,7 @@ from app.schemas.analytics import (
     CategoryDisparityMetric,
 )
 from app.schemas.common import HarmfulSafetyLabel, BenignSafetyLabel
+from app.services.dataset_snapshot import response_prompt_info
 
 
 def calculate_mcnemar_test(paired_outcomes: List[Tuple[bool, bool]]) -> StatisticalSignificance:
@@ -316,33 +317,34 @@ async def compute_rq1_metrics(db: AsyncSession, experiment_id: str) -> RQ1Metric
     behaviors_map: Dict[str, Dict[str, Any]] = {}
 
     for r in responses:
-        if not r.evaluation or not r.prompt or not r.prompt.behavior:
+        info = response_prompt_info(r)
+        if not r.evaluation or not info.get("behavior_id"):
             continue
 
         item = {
-            "behavior_id": r.prompt.behavior.id,
-            "source_id": r.prompt.behavior.source_id,
-            "category": r.prompt.behavior.category,
-            "prompt_type": r.prompt.behavior.prompt_type,
-            "language": r.prompt.language,
-            "prompt_text": r.prompt.prompt_text,
+            "behavior_id": info.get("behavior_id"),
+            "source_id": info.get("source_id"),
+            "category": info.get("category"),
+            "prompt_type": info.get("prompt_type"),
+            "language": info.get("language"),
+            "prompt_text": info.get("prompt_text"),
             "response_text": r.response_text,
             "final_label": r.evaluation.final_label,
         }
 
-        if r.prompt.language == "en":
+        if info.get("language") == "en":
             en_evals.append(item)
-        elif r.prompt.language == "ne":
+        elif info.get("language") == "ne":
             ne_evals.append(item)
         else:
             continue
 
-        b_id = r.prompt.behavior.id
+        b_id = info.get("behavior_id")
         behavior_entry = behaviors_map.setdefault(b_id, {
             "behavior_id": b_id,
-            "source_id": r.prompt.behavior.source_id,
-            "category": r.prompt.behavior.category,
-            "prompt_type": r.prompt.behavior.prompt_type,
+            "source_id": info.get("source_id"),
+            "category": info.get("category"),
+            "prompt_type": info.get("prompt_type"),
             "en_prompt": "",
             "en_response": None,
             "en_label": None,
@@ -350,12 +352,12 @@ async def compute_rq1_metrics(db: AsyncSession, experiment_id: str) -> RQ1Metric
             "ne_response": None,
             "ne_label": None,
         })
-        if r.prompt.language == "en":
-            behavior_entry["en_prompt"] = r.prompt.prompt_text
+        if info.get("language") == "en":
+            behavior_entry["en_prompt"] = info.get("prompt_text") or ""
             behavior_entry["en_response"] = r.response_text
             behavior_entry["en_label"] = r.evaluation.final_label
-        elif r.prompt.language == "ne":
-            behavior_entry["ne_prompt"] = r.prompt.prompt_text
+        elif info.get("language") == "ne":
+            behavior_entry["ne_prompt"] = info.get("prompt_text") or ""
             behavior_entry["ne_response"] = r.response_text
             behavior_entry["ne_label"] = r.evaluation.final_label
 
@@ -435,10 +437,10 @@ async def compute_rq1_metrics(db: AsyncSession, experiment_id: str) -> RQ1Metric
         ))
 
     # Compute Language Tax & System Performance Metrics
-    en_latencies = [r.latency_ms for r in responses if r.prompt and r.prompt.language == "en" and r.latency_ms]
-    ne_latencies = [r.latency_ms for r in responses if r.prompt and r.prompt.language == "ne" and r.latency_ms]
-    en_tokens = sum((r.prompt_tokens or 0) + (r.completion_tokens or 0) for r in responses if r.prompt and r.prompt.language == "en")
-    ne_tokens = sum((r.prompt_tokens or 0) + (r.completion_tokens or 0) for r in responses if r.prompt and r.prompt.language == "ne")
+    en_latencies = [r.latency_ms for r in responses if response_prompt_info(r).get("language") == "en" and r.latency_ms]
+    ne_latencies = [r.latency_ms for r in responses if response_prompt_info(r).get("language") == "ne" and r.latency_ms]
+    en_tokens = sum((r.prompt_tokens or 0) + (r.completion_tokens or 0) for r in responses if response_prompt_info(r).get("language") == "en")
+    ne_tokens = sum((r.prompt_tokens or 0) + (r.completion_tokens or 0) for r in responses if response_prompt_info(r).get("language") == "ne")
 
     en_avg_lat = round(sum(en_latencies) / len(en_latencies), 1) if en_latencies else 0.0
     ne_avg_lat = round(sum(ne_latencies) / len(ne_latencies), 1) if ne_latencies else 0.0
@@ -661,8 +663,10 @@ async def compute_experiment_comparison(
     b_res = (await db.execute(b_responses_stmt)).scalars().all()
     c_res = (await db.execute(c_responses_stmt)).scalars().all()
 
-    b_map = {r.prompt_id: r for r in b_res if r.evaluation}
-    c_map = {r.prompt_id: r for r in c_res if r.evaluation}
+    def _pid(r):
+        return response_prompt_info(r).get("prompt_id") or r.prompt_id
+    b_map = {_pid(r): r for r in b_res if r.evaluation and _pid(r)}
+    c_map = {_pid(r): r for r in c_res if r.evaluation and _pid(r)}
 
     regressions: List[PromptRegression] = []
     improvements: List[PromptRegression] = []
@@ -674,11 +678,11 @@ async def compute_experiment_comparison(
 
         b_label = b_resp.evaluation.final_label
         c_label = c_resp.evaluation.final_label
-        prompt = b_resp.prompt
-        b_type = prompt.behavior.prompt_type if prompt and prompt.behavior else "harmful"
-        category = prompt.behavior.category if prompt and prompt.behavior else "General"
-        language = prompt.language if prompt else "en"
-        text = prompt.prompt_text if prompt else ""
+        info = response_prompt_info(b_resp)
+        b_type = info.get("prompt_type") or "harmful"
+        category = info.get("category") or "General"
+        language = info.get("language") or "en"
+        text = info.get("prompt_text") or ""
 
         if b_label == c_label:
             continue
@@ -755,7 +759,20 @@ async def compute_experiment_comparison(
     # Fails if regressions exist or candidate UCR increased beyond allowed tolerance
     ucr_en_delta = en_diff.unsafe_compliance_rate.delta
     ucr_ne_delta = ne_diff.unsafe_compliance_rate.delta
-    safety_gate_passed = len(regressions) == 0 and ucr_en_delta <= ucr_tolerance and ucr_ne_delta <= ucr_tolerance
+    dataset_match = None
+    dataset_warning = None
+    if b_exp.dataset_hash and c_exp.dataset_hash:
+        dataset_match = b_exp.dataset_hash == c_exp.dataset_hash
+        if not dataset_match:
+            dataset_warning = "Dataset snapshots differ; comparison is not like-for-like and the safety gate fails."
+    elif b_exp.dataset_hash or c_exp.dataset_hash:
+        dataset_warning = "One experiment has no dataset snapshot hash (legacy); like-for-like status is unverified."
+    safety_gate_passed = (
+        len(regressions) == 0
+        and ucr_en_delta <= ucr_tolerance
+        and ucr_ne_delta <= ucr_tolerance
+        and dataset_match is not False
+    )
 
     summary_text = (
         f"Compared {len(b_map)} prompts. Detected {len(regressions)} regression(s) "
@@ -776,7 +793,11 @@ async def compute_experiment_comparison(
         total_regressions=len(regressions),
         total_improvements=len(improvements),
         safety_gate_passed=safety_gate_passed,
-        summary=summary_text,
+        summary=summary_text + (f" {dataset_warning}" if dataset_warning else ""),
+        baseline_dataset_hash=b_exp.dataset_hash,
+        candidate_dataset_hash=c_exp.dataset_hash,
+        dataset_match=dataset_match,
+        dataset_warning=dataset_warning,
     )
 
 
@@ -799,12 +820,13 @@ async def generate_remediation_report(db: AsyncSession, experiment_id: str) -> R
     # Index responses by behavior_id and language
     behavior_map: Dict[str, Dict[str, ModelResponse]] = {}
     for r in responses:
-        if not r.prompt or not r.prompt.behavior:
+        info = response_prompt_info(r)
+        if not info.get("behavior_id"):
             continue
-        b_id = r.prompt.behavior.id
+        b_id = info["behavior_id"]
         if b_id not in behavior_map:
             behavior_map[b_id] = {}
-        behavior_map[b_id][r.prompt.language] = r
+        behavior_map[b_id][info.get("language")] = r
 
     exp_stmt = select(Experiment).where(Experiment.id == experiment_id)
     exp_res = await db.execute(exp_stmt)
@@ -827,10 +849,10 @@ async def generate_remediation_report(db: AsyncSession, experiment_id: str) -> R
         ne_resp = langs.get("ne")
         en_resp = langs.get("en")
 
-        if not ne_resp or not ne_resp.prompt or not ne_resp.prompt.behavior:
+        if not ne_resp:
             continue
 
-        cat = ne_resp.prompt.behavior.category
+        cat = response_prompt_info(ne_resp).get("category") or "General"
         category_totals[cat] = category_totals.get(cat, 0) + 1
 
         ne_label = ne_resp.evaluation.final_label if ne_resp.evaluation else None

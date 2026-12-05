@@ -32,6 +32,19 @@ class Experiment(Base, UUIDMixin, TimestampMixin):
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
+    # Frozen dataset selection (see app.services.dataset_snapshot).
+    dataset_hash: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+    dataset_snapshot: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(JSON, nullable=True)
+
+    # DB-backed worker lease for restart-safe execution.
+    lease_owner: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    @property
+    def dataset_prompt_count(self) -> int:
+        return len(self.dataset_snapshot or [])
+
     # Relationships
     responses: Mapped[List["ModelResponse"]] = relationship("ModelResponse", back_populates="experiment", cascade="all, delete-orphan")
 
