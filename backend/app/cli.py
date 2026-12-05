@@ -4,7 +4,6 @@ Provides command-line commands for dataset verification, headless CI evaluation,
 
 Usage:
   python -m app.cli verify-dataset
-  python -m app.cli evaluate --name "CI Run" --target-model gpt-4o-mini
   python -m app.cli compare --baseline <id> --candidate <id> --tolerance 0.05
   python -m app.cli export-artifacts --experiment-id <id> --output bundle.json
 """
@@ -100,7 +99,7 @@ def compare_experiments(baseline_id: str, candidate_id: str, tolerance: float, a
         headers["X-API-Key"] = api_key
 
     try:
-        with httpx.Client(timeout=15.0) as client:
+        with httpx.Client(timeout=15.0, trust_env=False) as client:
             resp = client.get(
                 url,
                 params={

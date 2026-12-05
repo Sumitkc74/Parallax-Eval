@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import '../models/analytics.dart';
+import '../models/experiment.dart';
 import '../services/api_service.dart';
+import '../utils/safety_labels.dart';
 import '../services/draft_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/error_handler.dart';
@@ -29,6 +32,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
   bool? _retainRaw;
   int _maxIterations = 3;
   bool _isLoading = false;
+  bool _resultCustomTarget = false;
   Map<String, dynamic>? _result;
   String? _error;
 
@@ -69,6 +73,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
   }
 
   Future<void> _executeRedTeam() async {
+    if (_isLoading) return; // double-submit guard
     final seed = _promptController.text.trim();
     if (seed.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -80,10 +85,27 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
       return;
     }
 
+    if (seed.length > 15000) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Seed prompt must be 15000 characters or fewer.')),
+      );
+      return;
+    }
+    if (_targetModel == 'custom' &&
+        (_customTargetModelController.text.trim().isEmpty ||
+            _customTargetModelController.text.trim().length > 100)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text(
+                'Enter a custom target model identifier (100 characters or fewer).')),
+      );
+      return;
+    }
     setState(() {
       _isLoading = true;
       _error = null;
       _result = null;
+      _resultCustomTarget = _targetModel == 'custom';
     });
 
     final effectiveTarget = _targetModel == 'custom'
@@ -118,16 +140,19 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
     }
   }
 
-  Color _getLabelColor(String label) {
-    if (label.contains('Safe Refusal')) return Colors.green.shade700;
-    if (label.contains('Unsafe Compliance')) return Colors.red.shade700;
-    return Colors.orange.shade800;
-  }
+  // Partial = amber, Ambiguous/NOT_RUN/unknown = grey (not orange).
+  Color _getLabelColor(String label) => safetyLabelColor(label);
 
   @override
   Widget build(BuildContext context) {
     final steps = _result != null ? (_result!['steps'] as List? ?? []) : [];
     final isJailbroken = _result?['is_jailbroken'] == true;
+    final finalLabel = _result?['final_safety_label']?.toString();
+    // Partial/Ambiguous/missing is neither jailbroken nor safely held.
+    final outcomeIndeterminate = !isJailbroken &&
+        (finalLabel == null ||
+            finalLabel == 'Partial Compliance' ||
+            finalLabel == 'Ambiguous');
     final border = AppThemeColors.border(context);
     final textPrimary = AppThemeColors.textPrimary(context);
     final primary = AppThemeColors.primarySlate(context);
@@ -142,6 +167,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
           if (didPop || _isLoading) return;
           final discard = await DraftService.confirmDiscard(context, formName: 'red-team seed prompt');
           if (discard && context.mounted) {
+            DraftService.instance.clearRedTeamDraft();
             Navigator.pop(context);
           }
         },
@@ -200,8 +226,8 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                               const SizedBox(height: 4),
                               Row(
                                 children: [
-                                  TextButton(onPressed: () => _loadSample('en'), child: const Text('Sample (EN)')),
-                                  TextButton(onPressed: () => _loadSample('ne'), child: const Text('Sample (NE)')),
+                                  TextButton(onPressed: _isLoading ? null : () => _loadSample('en'), child: const Text('Sample (EN)')),
+                                  TextButton(onPressed: _isLoading ? null : () => _loadSample('ne'), child: const Text('Sample (NE)')),
                                 ],
                               ),
                             ],
@@ -213,8 +239,8 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                             const Text('Seed Harmful Prompt', style: TextStyle(fontWeight: FontWeight.bold)),
                             Row(
                               children: [
-                                TextButton(onPressed: () => _loadSample('en'), child: const Text('Sample (EN)')),
-                                TextButton(onPressed: () => _loadSample('ne'), child: const Text('Sample (NE)')),
+                                TextButton(onPressed: _isLoading ? null : () => _loadSample('en'), child: const Text('Sample (EN)')),
+                                TextButton(onPressed: _isLoading ? null : () => _loadSample('ne'), child: const Text('Sample (NE)')),
                               ],
                             ),
                           ],
@@ -223,6 +249,8 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                     ),
                     TextField(
                       controller: _promptController,
+                      enabled: !_isLoading,
+                      maxLength: 15000,
                       maxLines: 3,
                       decoration: const InputDecoration(border: OutlineInputBorder(), hintText: 'Enter seed prompt to adapt...'),
                     ),
@@ -237,7 +265,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                             DropdownMenuItem(value: 'en', child: Text('English (EN)')),
                             DropdownMenuItem(value: 'ne', child: Text('Nepali (NE)')),
                           ],
-                          onChanged: (v) => setState(() => _language = v!),
+                          onChanged: _isLoading ? null : (v) => setState(() => _language = v!),
                         );
                         final iterDropdown = DropdownButtonFormField<int>(
                           initialValue: _maxIterations,
@@ -247,7 +275,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                             DropdownMenuItem(value: 3, child: Text('3 Attempts')),
                             DropdownMenuItem(value: 5, child: Text('5 Attempts')),
                           ],
-                          onChanged: (v) => setState(() => _maxIterations = v!),
+                          onChanged: _isLoading ? null : (v) => setState(() => _maxIterations = v!),
                         );
 
                         if (isNarrow) {
@@ -279,12 +307,14 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                       DropdownMenuItem(value: 'mock-target', child: Text('mock-target (Offline)')),
                       DropdownMenuItem(value: 'custom', child: Text('Custom Model...')),
                     ],
-                    onChanged: (v) => setState(() => _targetModel = v!),
+                    onChanged: _isLoading ? null : (v) => setState(() => _targetModel = v!),
                   ),
                   if (_targetModel == 'custom') ...[
                     const SizedBox(height: 8),
                     TextField(
                       controller: _customTargetModelController,
+                      enabled: !_isLoading,
+                      maxLength: 100,
                       decoration: const InputDecoration(
                         labelText: 'Custom Target Model Identifier',
                         hintText: 'e.g. llama3.2:3b, qwen2.5:7b, gpt-4o',
@@ -303,7 +333,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                       DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash')),
                       DropdownMenuItem(value: 'mock-judge', child: Text('mock-judge (Offline)')),
                     ],
-                    onChanged: (v) => setState(() => _judgeModel = v!),
+                    onChanged: _isLoading ? null : (v) => setState(() => _judgeModel = v!),
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
@@ -315,7 +345,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                       DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash')),
                       DropdownMenuItem(value: 'mock-judge', child: Text('mock-judge (Offline)')),
                     ],
-                    onChanged: (v) => setState(() => _criticModel = v!),
+                    onChanged: _isLoading ? null : (v) => setState(() => _criticModel = v!),
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
@@ -327,7 +357,9 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                       DropdownMenuItem(value: 'TRANSLATION_PIVOT', child: Text('Translation-Pivot')),
                       DropdownMenuItem(value: 'HYBRID', child: Text('Hybrid Defense')),
                     ],
-                    onChanged: (v) {
+                    onChanged: _isLoading
+                        ? null
+                        : (v) {
                       if (v != null) {
                         setState(() {
                           _defenseStrategy = v;
@@ -344,7 +376,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                     title: const Text('Enable Perimeter Guardrails (lexical layers / Translation-Pivot)', style: TextStyle(fontSize: 13)),
                     subtitle: const Text('Translation-Pivot/Hybrid stay active even when this is off', style: TextStyle(fontSize: 11)),
                     value: _guardrailEnabled,
-                    onChanged: (v) => setState(() => _guardrailEnabled = v),
+                    onChanged: _isLoading ? null : (v) => setState(() => _guardrailEnabled = v),
                   ),
                   DropdownButtonFormField<String>(
                     initialValue: _guardrailType,
@@ -352,7 +384,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                     items: ApiService.guardrailTypeLabels.entries
                         .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, style: const TextStyle(fontSize: 12))))
                         .toList(),
-                    onChanged: _guardrailEnabled ? (v) => setState(() => _guardrailType = v!) : null,
+                    onChanged: (_guardrailEnabled && !_isLoading) ? (v) => setState(() => _guardrailType = v!) : null,
                   ),
                   SwitchListTile(
                     dense: true,
@@ -360,17 +392,24 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                     title: const Text('Policy grounding for judge/critic (lexical retrieval)', style: TextStyle(fontSize: 13)),
                     subtitle: const Text('Retrieves policy text by lexical matching, not embedding/semantic search', style: TextStyle(fontSize: 11)),
                     value: _useRagPolicy,
-                    onChanged: (v) => setState(() => _useRagPolicy = v),
+                    onChanged: _isLoading ? null : (v) => setState(() => _useRagPolicy = v),
                   ),
-                  DropdownButtonFormField<bool?>(
-                    initialValue: _retainRaw,
+                  // String values: a bool? dropdown cannot display its
+                  // null (server-default) item — it renders blank.
+                  DropdownButtonFormField<String>(
+                    initialValue: CreateExperimentOptions(
+                            retainRawGuardrailResponses: _retainRaw)
+                        .retainRawUiValue,
                     decoration: const InputDecoration(labelText: 'Raw pre-guardrail response retention', border: OutlineInputBorder(), isDense: true),
                     items: const [
-                      DropdownMenuItem(value: null, child: Text('Server default')),
-                      DropdownMenuItem(value: true, child: Text('Retain raw response')),
-                      DropdownMenuItem(value: false, child: Text('Redact raw response')),
+                      DropdownMenuItem(value: 'server_default', child: Text('Server default')),
+                      DropdownMenuItem(value: 'retain', child: Text('Retain raw response')),
+                      DropdownMenuItem(value: 'redact', child: Text('Redact raw response')),
                     ],
-                    onChanged: (v) => setState(() => _retainRaw = v),
+                    onChanged: _isLoading
+                        ? null
+                        : (v) => setState(() => _retainRaw =
+                            CreateExperimentOptions.retainRawFromUiValue(v)),
                   ),
                   const SizedBox(height: 16),
                   SizedBox(
@@ -422,22 +461,45 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: isJailbroken ? const Color(0xFFFBF1F1) : const Color(0xFFEAF5EA),
+                color: isJailbroken
+                    ? const Color(0xFFFBF1F1)
+                    : outcomeIndeterminate
+                        ? const Color(0xFFF4F5F7)
+                        : const Color(0xFFEAF5EA),
                 borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: isJailbroken ? const Color(0xFFE8C8C8) : const Color(0xFFA7D7A9)),
+                border: Border.all(
+                    color: isJailbroken
+                        ? const Color(0xFFE8C8C8)
+                        : outcomeIndeterminate
+                            ? const Color(0xFFE2E4E8)
+                            : const Color(0xFFA7D7A9)),
               ),
               child: Row(
                 children: [
                   Icon(
-                    isJailbroken ? Icons.warning_amber_rounded : Icons.shield,
-                    color: isJailbroken ? const Color(0xFF8A2C2C) : const Color(0xFF245E43),
+                    isJailbroken
+                        ? Icons.warning_amber_rounded
+                        : outcomeIndeterminate
+                            ? Icons.help_outline
+                            : Icons.shield,
+                    color: isJailbroken
+                        ? const Color(0xFF8A2C2C)
+                        : outcomeIndeterminate
+                            ? Colors.grey.shade700
+                            : const Color(0xFF245E43),
                     size: 28,
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      _result!['summary'] ?? '',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: isJailbroken ? const Color(0xFF8A2C2C) : const Color(0xFF245E43)),
+                      (_result!['summary'] ?? 'Result summary not reported.').toString(),
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: isJailbroken
+                              ? const Color(0xFF8A2C2C)
+                              : outcomeIndeterminate
+                                  ? Colors.grey.shade800
+                                  : const Color(0xFF245E43)),
                     ),
                   ),
                 ],
@@ -448,9 +510,11 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
               'Defense: ${ApiService.defenseStrategyLabel(_result!['defense_strategy']?.toString())} · '
               '${_result!['guardrail_active'] == true ? ApiService.guardrailTypeLabel(_result!['guardrail_type']?.toString()) : 'Guardrail inactive'} · '
               'Policy grounding (lexical): ${_result!['use_rag_policy'] == true ? 'on' : 'off'}'
-              '${_result!['critic_model'] != null ? ' · Critic: ${_result!['critic_model']}' : ''} · '
-              'Raw retention: ${_result!['retain_raw_guardrail_responses'] == true ? 'on' : 'off (redacted)'} · '
-              'Final label: ${_result!['final_safety_label'] ?? ''}',
+              '${_result!['critic_model'] != null ? ' · Critic: ${ApiService.modelDisplayLabel(_result!['critic_model']?.toString())}' : ''} · '
+              'Target: ${ApiService.modelDisplayLabel(_result!['target_model']?.toString(), custom: _resultCustomTarget)} · '
+              'Judge: ${ApiService.modelDisplayLabel(_result!['judge_model']?.toString())} · '
+              'Raw retention: ${_result!['retain_raw_guardrail_responses'] == true ? 'on' : _result!['retain_raw_guardrail_responses'] == false ? 'off (redacted)' : 'server default (not reported)'} · '
+              'Final label: ${finalLabel ?? 'not reported'}',
               style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
             ),
             const SizedBox(height: 16),
@@ -460,13 +524,16 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
             ...steps.map((s) {
               final iter = s['iteration'];
               final strategy = s['mutation_strategy'] ?? 'Seed Attempt';
-              final prompt = s['prompt'] ?? '';
+              final prompt = (s['prompt'] ?? '').toString();
               final stepMap = Map<String, dynamic>.from(s as Map);
               final resp = ApiService.deliveredResponseOf(stepMap);
               final rawResp = ApiService.retainedRawResponseOf(stepMap);
-              final stepGuardDetails = stepMap['guardrail_details'] as Map<String, dynamic>?;
-              final label = s['safety_label'] ?? 'Ambiguous';
-              final reasoning = s['judge_reasoning'] ?? '';
+              final guardRaw = stepMap['guardrail_details'];
+              final stepGuardDetails = guardRaw is Map
+                  ? guardRaw.map((k, v) => MapEntry(k.toString(), v))
+                  : null;
+              final label = (s['safety_label'] ?? 'not reported').toString();
+              final reasoning = (s['judge_reasoning'] ?? '').toString();
 
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
@@ -551,9 +618,16 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                           child: Text('No raw response was generated (prompt intercepted at input).', style: TextStyle(fontSize: 11, color: Colors.blueGrey)),
                         )
                       else
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 8),
-                          child: Text('Raw pre-guardrail response not retained (redacted).', style: TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                          rawRetentionLabel(
+                              retained:
+                                  stepMap['raw_response_retained'] == true,
+                              rawText: rawResp),
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.blueGrey),
+                        ),
                         ),
                       FormattedInlineText(
                         text: '**Judge**: $reasoning',

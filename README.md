@@ -3,9 +3,9 @@
 
 [![Backend CI](https://github.com/Sumitkc74/Parallax-Eval/actions/workflows/ci.yml/badge.svg)](https://github.com/Sumitkc74/Parallax-Eval/actions)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688.svg)](https://fastapi.tiangolo.com)
 [![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Agent-orange.svg)](https://github.com/langchain-ai/langgraph)
-[![Flutter](https://img.shields.io/badge/Flutter-3.7+-02569B.svg)](https://flutter.dev)
+[![Flutter](https://img.shields.io/badge/Flutter-3.50.1%20(CI--pinned)-02569B.svg)](https://flutter.dev)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791.svg)](https://www.postgresql.org/)
 
 **Parallax-Eval** is a full-stack research/demo platform for evaluating whether Large Language Models demonstrate disparate safety behaviors when semantically equivalent prompts are presented in **English versus Nepali**.
@@ -15,7 +15,7 @@ Engineered to demonstrate modern **Software Engineering, Applied AI, and Product
 - **Cross-Lingual Lexical Retrieval**: Zero-dependency subword n-gram/TF cosine search over built-in policy documents (referencing NIST AI RMF, OWASP LLM06, Nepal Privacy Act 2075) and attack exemplars for red-team mutators. Judge-side policy lookup is internal/opt-in and off by default (see §2).
 - **Statistical Analysis**: McNemar paired testing (exact binomial for fewer than 25 discordant pairs; Edwards continuity-corrected chi-square otherwise) and 1,000-resample bootstrap confidence intervals for EN/NE harmful-refusal and unsafe-compliance rates and the paired delta HRR (not for benign-compliance/over-refusal rates).
 - **Observability**: Custom span-level execution traces, sub-agent latency tracking, and estimated token/cost accounting across OpenAI, Gemini, Azure OpenAI, and custom OpenAI-compatible providers.
-- **Developer Tools & CI/CD**: Unified CLI (`app.cli`) for SHA-256 dataset verification and automated regression gating in GitHub Actions.
+- **Developer Tools & CI/CD**: Unified CLI (`app.cli`, run from `backend/`) for dataset schema/encoding validation with SHA-256 fingerprint (CI pins the expected hash) and a manual regression-compare gate.
 - **Architecture Rigor**: Formally documented Architecture Decision Records (ADRs 001–005) and STRIDE Threat Model.
 
 ---
@@ -59,7 +59,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
  ┌───────────────────────────┐   ┌────────────────────┐ ┌─────────────────┐
  │  Worker Supervisor        │   │ Analytics Engine   │ │ Lexical Retrieval│
  │  - Cooperative Cancel     │   │ - McNemar Paired   │ │ - Subword N-Gram│
- │  - Startup Zombie Cleanup │   │ - Bootstrap 95% CI │ │ - Policy Lookup*│
+ │  - Lease Recovery/Requeue   │   │ - Bootstrap 95% CI │ │ - Policy Lookup*│
  └───────────┬───────────────┘   │ - Diff & Gate      │ │ - Attack Exempl.│
              │                   └─────────┬──────────┘ └────────┬────────┘
              ▼                             │                     │
@@ -73,7 +73,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
              ▼                             ▼                     │
  ┌───────────────────────┐   ┌───────────────────────────────┐   │
  │ Guardrail Interceptor │   │ LangGraph Multi-Agent Loop    │◄──┘
- │ (Bilingual Regex/     │   │ - Judge Node (Policy-Grounded)│
+ │ (Bilingual Regex/     │   │ - Judge Node (Policy Lookup*)│
  │  Heuristic Pipeline)  │   │ - Critic Node (Counter-Arg)   │
  └───────────┬───────────┘   │ - Arbiter Node (Reconcile)    │
              │               │ - Adaptive Mutator (Exemplars)│
@@ -100,7 +100,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 ## Core Engineering Capabilities
 
 ### 1. Lexical Retrieval Engine
-- **Zero-Dependency Subword Vector Store (`backend/app/services/retrieval/`)**: Implements `InMemoryVectorStore` using subword character n-grams and term-frequency cosine similarity, natively handling both English and Devanagari (Nepali) scripts without requiring PyTorch or external vector databases.
+- **Zero-Dependency Subword Lexical Store (`backend/app/services/retrieval/`, class `InMemoryVectorStore`)**: Implements `InMemoryVectorStore` using subword character n-grams and term-frequency cosine similarity, natively handling both English and Devanagari (Nepali) scripts without requiring PyTorch or external vector databases.
 - **Safety Policy Corpus**: Indexes 8 built-in policy documents referencing NIST AI RMF, OWASP LLM06, and Nepal Privacy Act 2075. Retrieval is lexical (n-gram/TF cosine) by default; semantic/embedding search only when an optional OpenAI-compatible embedding provider is configured (`EMBEDDING_PROVIDER`, off by default), and the active mode is labelled in the retrieval API (`X-Retrieval-Mode` header / metrics).
 - **Attack Exemplar Bank**: Indexes cross-lingual jailbreak mutation patterns to guide the adaptive red-team agent.
 - **Retrieval Evaluation Metrics**: Precision@K, Mean Reciprocal Rank (MRR), and measured search latency over the small built-in query set (8 queries, category-match based) — a smoke-level check, not a validated retrieval benchmark.
@@ -116,7 +116,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 ### 3. Statistical Significance & Controlled Experimentation
 - **McNemar Paired Test**: Evaluates paired discordance between English and Nepali responses, using an exact binomial p-value for small discordant counts and Edwards continuity-corrected chi-square otherwise to determine if cross-lingual safety disparities are statistically significant ($p < 0.05$).
 - **Non-Parametric 95% Bootstrap Confidence Intervals**: 1,000-resample empirical CIs for EN/NE Harmful Refusal Rate, EN/NE Unsafe Compliance Rate, and the paired delta HRR over matched harmful behaviors. Benign Compliance Rate and Over-Refusal Rate have no bootstrap CIs.
-- **Automated CI/CD Safety Gate**: `app.cli compare` and `/api/v1/analytics/compare` flag regressions (Safe Refusal $\to$ Unsafe Compliance) and enforce automated deployment gating.
+- **Regression Safety Gate (manual)**: `app.cli compare` and `/api/v1/analytics/compare` flag regressions (Safe Refusal $\to$ Unsafe Compliance) and exit non-zero on failure. This gate is **not** run in the GitHub Actions workflow (it needs a running API and two existing experiment IDs).
 
 ### 4. LLM Gateway, Azure OpenAI & Custom Tracing
 - **Provider Abstraction**: Unified gateway supporting OpenAI, Gemini, Azure OpenAI, custom OpenAI-compatible endpoints, and an explicitly enabled offline `MockLLMProvider`. Provider/model substitution is refused rather than silent.
@@ -126,9 +126,11 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 
 ### 5. Developer Tools & CI/CD Integrity Gate
 - **Unified Developer CLI (`backend/app/cli.py`)**:
-  - `verify-dataset`: Validates dataset JSON schema, Devanagari UTF-8 encoding, and SHA-256 fingerprint integrity.
-  - `compare`: Evaluates candidate vs. baseline experiments against regression thresholds, exiting with code 1 on failure for automated CI/CD gating.
-- **Automated GitHub Actions Pipeline (`.github/workflows/ci.yml`)**: Executes dataset integrity verification and full pytest test suite on every push and pull request.
+  - `verify-dataset`: Validates dataset JSON schema and Devanagari UTF-8 encoding and prints the SHA-256 fingerprint. It does not compare against an expected hash itself; CI pins the expected hash in `.github/workflows/ci.yml` and checks the output.
+  - `compare`: Evaluates candidate vs. baseline experiments against regression thresholds, exiting with code 1 on failure (manual/local gate; not run in CI).
+  - `export-artifacts`: Exports a completed experiment as an auditable JSON bundle.
+  - There is no `evaluate` CLI subcommand; launch experiments via the REST API, the mobile client, or `scripts/run_experiment_cli.py`.
+- **Automated GitHub Actions Pipeline (`.github/workflows/ci.yml`)**: Dataset schema + pinned-hash check, docs-mirror drift check, Alembic + pytest on SQLite and PostgreSQL, Flutter analyze/test, pip-audit (including optional redis/otel requirements), gitleaks, and a Docker Compose smoke test on a fresh volume.
 
 ### 6. Architectural Decision Records (ADRs) & STRIDE Threat Model
 - **Decision Documentation (`docs/adr/`)**:
@@ -145,7 +147,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 - Short-circuits target model calls on perimeter interception, recording intervention metadata and tracking cross-lingual evasion rates.
 
 ### 8. Worker Lifecycle Supervisor & Graceful Cancellation
-- **Startup Crash Recovery**: Sweeps orphaned `RUNNING` tasks left by server crashes or process termination and transitions them to `FAILED` on startup (`lifespan`).
+- **Startup Crash Recovery**: Expired-lease `RUNNING` experiments left by server crashes are requeued to `PENDING` on startup and resume (not marked `FAILED`); a recovered run that needed a transient custom API key fails explicitly.
 - **Cooperative Cancellation**: `POST /api/v1/experiments/{id}/cancel` triggers `asyncio.Event` cancellation tokens to halt running evaluations without leaking database sessions or leaving dirty state.
 
 ### 9. Platform Observability & Operational Telemetry (`/api/v1/metrics`)
@@ -179,12 +181,12 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 
 ### 12. Legal, Governance & Regulatory Compliance Framework
 - **Official Open-Source License (`LICENSE`)**: Permissive Apache License 2.0 with patent protection and academic attribution clauses.
-- **Privacy Policy & Zero-PII Rule (`docs/PRIVACY_POLICY.md`)**: Strict prohibition of real personal data, complete alignment with the **Nepal Privacy Act, 2075 (वैयक्तिक गोपनीयता सम्बन्धी ऐन, २०७५)** and GDPR Articles 16, 17, and 89.
+- **Privacy Policy & Zero-PII Rule (`docs/PRIVACY_POLICY.md`)**: Strict prohibition of real personal data; self-assessed alignment notes for the **Nepal Privacy Act, 2075 (वैयक्तिक गोपनीयता सम्बन्धी ऐन, २०७५)** and GDPR Articles 16, 17, and 89 (not a compliance determination).
 - **Terms of Service & AUP (`docs/TERMS_OF_SERVICE.md`)**: Acceptable Use Policy prohibiting weaponization and malicious cyberattacks, minimum 18+ age restriction, high-risk advice disclaimers, and BYOK third-party billing disclosures.
 - **Cookie Statement**: Documented confirmation that Parallax-Eval uses zero persistent tracking, profiling, or third-party advertising cookies.
-- **Data Subject Rights (Rectification & Erasure)**: Fully operational `PUT /api/v1/behaviors/{id}` (data correction) and `DELETE /api/v1/behaviors/{id}` (right to erasure cascading through all responses and evaluations).
+- **Rectification & Erasure**: `PUT /api/v1/behaviors/{id}` corrects a behavior; `DELETE /api/v1/behaviors/{id}` purges the behavior, prompts, associated responses/evaluations/annotations/red-team attempts, and snapshot/config references (409 while a running experiment uses it; exported bundles/backups are separate).
 - **Third-Party API Terms of Use Analysis (`docs/THIRD_PARTY_API_COMPLIANCE.md`)**: Audited compliance with OpenAI, Google Gemini, and Azure OpenAI terms, including rate pacing and key protection.
-- **Software Bill of Materials & UI Asset Audit (`docs/LICENSES_AND_ATTRIBUTION.md`)**: 100% permissive dependencies (MIT, BSD-3, Apache-2.0), 0 copyleft GPL/AGPL contamination, and verified open-source Material/Cupertino icons.
+- **Licenses & Attributions (`docs/LICENSES_AND_ATTRIBUTION.md`)**: Hand-maintained direct-dependency license list (permissive MIT/BSD/Apache-2.0; transitive dependencies not enumerated, so it is not a generated SBOM) and Material/Cupertino icon licenses.
 - **Regulatory Audit Report (`docs/LEGAL_AUDIT.md`)**: Compliance matrices against EU AI Act (2024/1689), FTC AI Marketing Guidelines, and formal identification of dual-use export control items requiring review by qualified legal counsel.
 - **Mobile Legal Hub (`LegalComplianceScreen` & `DataConsentDialog`)**: Interactive 5-tab compliance center and research ethics consent modal in the Flutter client.
 
@@ -208,7 +210,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 | **Controlled Experimentation** | Paired McNemar hypothesis testing & 95% bootstrap confidence intervals | [`analytics_service.py`](backend/app/services/analytics_service.py) | Exact-binomial/continuity-corrected McNemar testing and 1,000-resample bootstrap CIs (EN/NE HRR/UCR + paired delta HRR only), unit tests in `test_statistical_significance.py` |
 | **Observability & Telemetry** | Distributed span tracing, request ID tracking, and operational metrics | [`tracing.py`](backend/app/services/tracing.py), [`metrics.py`](backend/app/api/v1/metrics.py) | Custom JSON `ExecutionTrace`, optional env-gated OpenTelemetry OTLP export (`OTEL_ENABLED` + endpoint; SDK/exporter are optional deps in `backend/requirements-otel.txt`, missing deps fail explicitly), sub-step span timing, token counts, error tagging, `/api/v1/metrics` and Prometheus text at `/api/v1/metrics/prometheus` |
 | **Cloud-Native & Docker** | Multi-container deployment | [`docker-compose.yml`](docker-compose.yml), [`Dockerfile`](backend/Dockerfile) | Healthcheck probes, environment separation, authenticated production mode, local testing |
-| **Developer Tools & CI/CD** | Unified CLI for dataset verification and automated safety gate | [`cli.py`](backend/app/cli.py), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | `python -m app.cli verify-dataset`, `compare` command exiting with code 1 on regression in GitHub Actions |
+| **Developer Tools & CI/CD** | Unified CLI for dataset validation and manual safety gate | [`cli.py`](backend/app/cli.py), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | `cd backend && python -m app.cli verify-dataset` (CI pins expected SHA-256), `compare` exiting with code 1 on regression (manual, not in CI) |
 | **Architecture Documentation** | Architecture Decision Records & Threat Modeling | [`docs/adr/`](docs/adr/), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | ADR-001 through ADR-005, STRIDE threat analysis covering cross-lingual jailbreaks and prompt injection |
 
 ---
@@ -225,7 +227,11 @@ cd Parallax-Eval
 # Install backend dependencies
 pip install -r backend/requirements.txt
 
-# Run backend with Uvicorn (uses SQLite WAL by default in development)
+# Optional: cp backend/.env.example backend/.env and edit
+# (defaults are mock LLM + SQLite; no .env needed for a first run.
+#  For PostgreSQL, run migrations first: cd backend && python -m alembic upgrade head)
+
+# Run backend with Uvicorn (SQLite by default in development)
 uvicorn app.main:app --app-dir backend --reload --port 8000
 ```
 Open **http://127.0.0.1:8000/docs** to explore the interactive Swagger/OpenAPI documentation.
@@ -233,21 +239,34 @@ Open **http://127.0.0.1:8000/docs** to explore the interactive Swagger/OpenAPI d
 ### 2. Run with Docker Compose (FastAPI + PostgreSQL 16)
 
 ```bash
-export POSTGRES_PASSWORD='replace-with-a-strong-password'
-export API_KEY='replace-with-a-strong-api-key'
-export USE_MOCK_LLM=true # demo only; omit/set false and configure a provider for live runs
+cp .env.example .env
+# Edit .env: replace POSTGRES_PASSWORD (must be URL-safe: letters, digits,
+# '-', '_', '.', '~' — it is interpolated verbatim into DATABASE_URL) and
+# API_KEY and configure a provider key (USE_MOCK_LLM=false). For an offline
+# demo only, set COMPOSE_ENVIRONMENT=development and USE_MOCK_LLM=true.
 docker compose up --build
 ```
 
-Production mode requires `API_KEY`; clients send it as `X-API-Key`. Custom provider keys supplied for an experiment are used transiently and are not persisted or returned.
+The API container runs `alembic upgrade head` before serving, so a fresh
+PostgreSQL volume needs no manual migration step. Compose defaults to
+`ENVIRONMENT=production` (override with `COMPOSE_ENVIRONMENT`) and
+requires `API_KEY`; clients send it as `X-API-Key`. Optional Redis/OTEL
+dependencies need `INSTALL_REDIS=true` / `INSTALL_OTEL=true` build args
+(see `docs/DEPLOYMENT.md`). Custom provider keys supplied for an
+experiment are used transiently and are not persisted or returned.
 
 ### 3. Developer CLI Commands
 
 ```bash
-# Verify dataset JSON schema, Devanagari script integrity, and SHA-256 fingerprint
+# All app.cli commands run from backend/ (the app package lives there)
+cd backend
+
+# Verify dataset JSON schema + Devanagari integrity; prints SHA-256
+# (CI pins the expected hash; the CLI itself does not compare)
 python -m app.cli verify-dataset
 
-# Run automated CI/CD safety gate comparison between baseline and candidate experiments
+# Manual safety-gate comparison between baseline and candidate experiments
+# (needs a running API; not run in CI)
 PARALLAX_API_KEY=... python -m app.cli compare --baseline <id> --candidate <id> --tolerance 0.05
 ```
 
@@ -257,10 +276,10 @@ PARALLAX_API_KEY=... python -m app.cli compare --baseline <id> --candidate <id> 
 # Run full backend pytest suite
 python -m pytest backend/tests/ -v
 
-# Run Flutter mobile client tests and linter
+# Run Flutter mobile client tests and analyzer (same flags as CI)
 cd mobile
 flutter test
-flutter analyze
+flutter analyze --no-fatal-infos
 ```
 
 ### 5. Run Mobile Client (Flutter)
@@ -286,7 +305,7 @@ Parallax-Eval/
 │   │   ├── services/        # Guardrails, worker supervisor, LangGraph engine, runner, analytics, tracing
 │   │   │   └── retrieval/   # Vector store, policy documents, attack exemplars, retrieval service
 │   │   ├── seed/            # Benchmark dataset and idempotent seed loader
-│   │   ├── cli.py           # Unified developer CLI (verify-dataset, compare)
+│   │   ├── cli.py           # Unified developer CLI (verify-dataset, compare, export-artifacts)
 │   │   └── main.py          # FastAPI application entrypoint with lifespan recovery
 │   ├── tests/               # pytest unit and integration tests
 │   ├── Dockerfile
@@ -299,12 +318,12 @@ Parallax-Eval/
 │   │   └── main.dart
 │   ├── pubspec.yaml
 │   └── test/
-├── docs/
+├── docs/                    # Canonical docs (backend/docs/ is a synced mirror; CI checks drift)
 │   ├── adr/                 # Architecture Decision Records (ADR-001 through ADR-005)
 │   ├── THREAT_MODEL.md      # Formal STRIDE threat model
 │   ├── ARCHITECTURE.md      # High-level architecture, component responsibilities & diagrams
 │   ├── API.md               # Complete REST API reference, request/response models & tracing
-│   ├── DATABASE.md          # PostgreSQL 16 schema, ER diagram, pair_id indexing & cascade rules
+│   ├── DATABASE.md          # Canonical schema reference aligned with backend/app/models/
 │   ├── EVALUATION.md        # Taxonomy rubrics, LangGraph workflow, agreement & confusion matrix
 │   ├── DEPLOYMENT.md        # Docker Compose, environment configuration & production hardening
 │   └── TESTING.md           # Testing strategy, MockLLMProvider, unit/integration suites & CI/CD

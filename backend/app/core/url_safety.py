@@ -114,14 +114,21 @@ def validate_custom_base_url(
             raise ValueError("custom_base_url hostname could not be resolved")
         if ips and not host_allowlisted:
             for ip in ips:
-                if (
-                    ip.is_private
-                    or ip.is_loopback
-                    or ip.is_link_local
-                    or ip.is_multicast
-                    or ip.is_reserved
-                    or ip.is_unspecified
-                ):
+                # Unwrap IPv4-mapped/6to4/Teredo forms so an embedded
+                # private IPv4 cannot hide inside an IPv6 literal.
+                candidates = [ip]
+                for attr in ("ipv4_mapped", "sixtofour", "teredo"):
+                    embedded = getattr(ip, attr, None)
+                    if embedded is not None:
+                        # teredo returns (server, client)
+                        if isinstance(embedded, tuple):
+                            candidates.extend(embedded)
+                        else:
+                            candidates.append(embedded)
+                # is_global is the authoritative check: it also covers
+                # CGNAT shared address space 100.64.0.0/10, which
+                # ipaddress does NOT flag as is_private.
+                if any(not candidate.is_global for candidate in candidates):
                     raise ValueError(
                         "custom_base_url resolves to a non-public address; "
                         "allowlist the exact host to use a private endpoint"

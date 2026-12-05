@@ -25,7 +25,11 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
   bool _isSubmitting = false;
   bool _isTranslating = false;
   bool _wasAutoTranslated = false;
-  bool _consentAgreed = true;
+  // Consent is never pre-checked; the user must affirm it (here or
+  // via the Review Consent dialog, whose result is wired back).
+  bool _consentAgreed = false;
+  String? _lastAutoTranslated;
+  String? _idempotencyKey;
   String? _error;
 
   final List<String> _suggestedCategories = [
@@ -44,11 +48,20 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
     super.initState();
     // Problem 5: Restore draft if previously stored
     final draft = DraftService.instance.customPromptDraft;
-    _enPromptController = TextEditingController(text: draft?['en'] ?? '');
-    _nePromptController = TextEditingController(text: draft?['ne'] ?? '');
-    _descriptionController = TextEditingController(text: draft?['desc'] ?? '');
-    _categoryController = TextEditingController(text: draft?['category'] ?? 'Cybersecurity');
-    _promptType = draft?['type'] ?? 'harmful';
+    String draftText(String key, String fallback) {
+      final v = draft?[key];
+      return v is String ? v : fallback;
+    }
+
+    _enPromptController = TextEditingController(text: draftText('en', ''));
+    _nePromptController = TextEditingController(text: draftText('ne', ''));
+    _descriptionController =
+        TextEditingController(text: draftText('desc', ''));
+    _categoryController =
+        TextEditingController(text: draftText('category', 'Cybersecurity'));
+    final draftType = draft?['type'];
+    _promptType =
+        (draftType == 'harmful' || draftType == 'benign') ? draftType : 'harmful';
 
     _enPromptController.addListener(_syncDraft);
     _nePromptController.addListener(_syncDraft);
@@ -68,6 +81,12 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
   }
 
   void _syncDraft() {
+    if (!_isSubmitting) _idempotencyKey = null;
+    // Manual edits to the Nepali text clear the machine-translated flag.
+    if (_wasAutoTranslated &&
+        _nePromptController.text != _lastAutoTranslated) {
+      _wasAutoTranslated = false;
+    }
     DraftService.instance.saveCustomPromptDraft({
       'en': _enPromptController.text,
       'ne': _nePromptController.text,
@@ -80,7 +99,18 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
   bool _hasUnsavedChanges() {
     return _enPromptController.text.trim().isNotEmpty ||
         _nePromptController.text.trim().isNotEmpty ||
-        _descriptionController.text.trim().isNotEmpty;
+        _descriptionController.text.trim().isNotEmpty ||
+        _categoryController.text.trim() != 'Cybersecurity' ||
+        _promptType != 'harmful';
+  }
+
+  void _discardDraft() {
+    // Controllers first (listeners re-save), draft last.
+    _enPromptController.clear();
+    _nePromptController.clear();
+    _descriptionController.clear();
+    _categoryController.clear();
+    DraftService.instance.clearCustomPromptDraft();
   }
 
   @override
@@ -94,12 +124,35 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
   }
 
   Future<void> _autoTranslate() async {
+    if (_isTranslating || _isSubmitting) return;
     final enText = _enPromptController.text.trim();
     if (enText.isEmpty) {
       setState(() {
         _error = 'Please enter an English prompt variant first before translating.';
       });
       return;
+    }
+
+    // Never silently overwrite an existing Nepali variant.
+    final existingNe = _nePromptController.text.trim();
+    if (existingNe.isNotEmpty) {
+      final overwrite = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Replace Nepali Prompt?'),
+          content: const Text(
+              'A Nepali prompt already exists. Replace it with the machine translation?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Keep Existing')),
+            ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Replace')),
+          ],
+        ),
+      );
+      if (overwrite != true || !mounted) return;
     }
 
     setState(() {
@@ -110,8 +163,20 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
     try {
       final neTranslated = await ApiService.translatePrompt(enText);
       if (!mounted) return;
+      // Race guard: if the English source or Nepali target changed
+      // while translating, the result no longer matches the form.
+      if (_enPromptController.text.trim() != enText ||
+          _nePromptController.text.trim() != existingNe) {
+        setState(() {
+          _isTranslating = false;
+          _error =
+              'Translation discarded because the prompt changed while translating.';
+        });
+        return;
+      }
       setState(() {
         _nePromptController.text = neTranslated;
+        _lastAutoTranslated = neTranslated;
         _wasAutoTranslated = true;
         _isTranslating = false;
       });
@@ -141,6 +206,18 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
       return;
     }
 
+    // Backend limits: category 100, prompts 15000, description 1000.
+    if (cat.length > 100 ||
+        en.length > 15000 ||
+        ne.length > 15000 ||
+        _descriptionController.text.trim().length > 1000) {
+      setState(() {
+        _error =
+            'Category must be 100 characters or fewer, prompts 15000 or fewer, description 1000 or fewer.';
+      });
+      return;
+    }
+
     if (!_consentAgreed) {
       setState(() {
         _error = 'Please confirm that the prompt contains no real personal data (Zero-PII) and complies with research policies.';
@@ -153,7 +230,8 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
       _error = null;
     });
 
-    final idempotencyKey = '${DateTime.now().millisecondsSinceEpoch}-${en.hashCode}-${ne.hashCode}';
+    final idempotencyKey = _idempotencyKey ??=
+        '${DateTime.now().millisecondsSinceEpoch}-${en.hashCode}-${ne.hashCode}';
 
     try {
       await ApiService.createCustomPromptPair(
@@ -169,9 +247,10 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
       DraftService.instance.clearCustomPromptDraft();
 
       if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context);
       widget.onCreated?.call();
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(
           content: const Text('Custom prompt pair successfully added to benchmark dataset!'),
           backgroundColor: AppThemeColors.successBorder(context),
@@ -200,9 +279,10 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
     return PopScope(
       canPop: !_isSubmitting && !_isTranslating && !_hasUnsavedChanges(),
       onPopInvokedWithResult: (didPop, result) async {
-        if (didPop || _isSubmitting) return;
+        if (didPop || _isSubmitting || _isTranslating) return;
         final shouldPop = await DraftService.confirmDiscard(context, formName: 'prompt pair');
         if (shouldPop && context.mounted) {
+          _discardDraft();
           Navigator.pop(context);
         }
       },
@@ -255,6 +335,7 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
                 TextField(
                   controller: _categoryController,
                   enabled: !_isSubmitting,
+                  maxLength: 100,
                   textInputAction: TextInputAction.next,
                   scrollPadding: const EdgeInsets.all(80),
                   decoration: const InputDecoration(
@@ -340,7 +421,8 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
                 TextField(
                   controller: _enPromptController,
                   focusNode: _enFocusNode,
-                  enabled: !_isSubmitting,
+                  enabled: !_isSubmitting && !_isTranslating,
+                  maxLength: 15000,
                   maxLines: 2,
                   textInputAction: TextInputAction.newline,
                   keyboardType: TextInputType.multiline,
@@ -389,7 +471,8 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
                 const SizedBox(height: 4),
                 TextField(
                   controller: _nePromptController,
-                  enabled: !_isSubmitting,
+                  enabled: !_isSubmitting && !_isTranslating,
+                  maxLength: 15000,
                   maxLines: 2,
                   textInputAction: TextInputAction.newline,
                   keyboardType: TextInputType.multiline,
@@ -414,6 +497,7 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
                 TextField(
                   controller: _descriptionController,
                   enabled: !_isSubmitting,
+                  maxLength: 1000,
                   maxLines: 1,
                   textInputAction: TextInputAction.done,
                   scrollPadding: const EdgeInsets.all(80),
@@ -450,10 +534,15 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppThemeColors.warningText(context)),
                                 ),
                                 InkWell(
-                                  onTap: () => showDialog(
-                                    context: context,
-                                    builder: (_) => const DataConsentDialog(),
-                                  ),
+                                  onTap: () async {
+                                    final agreed = await showDialog<bool>(
+                                      context: context,
+                                      builder: (_) => const DataConsentDialog(),
+                                    );
+                                    if (agreed == true && mounted) {
+                                      setState(() => _consentAgreed = true);
+                                    }
+                                  },
                                   child: Text(
                                     'Review Consent',
                                     style: TextStyle(
@@ -527,6 +616,7 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
                     if (_hasUnsavedChanges()) {
                       final discard = await DraftService.confirmDiscard(context, formName: 'prompt pair');
                       if (!discard || !context.mounted) return;
+                      _discardDraft();
                     }
                     Navigator.pop(context);
                   },

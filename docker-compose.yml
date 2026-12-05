@@ -1,3 +1,17 @@
+# Parallax-Eval Compose stack (PostgreSQL 16 + FastAPI API).
+#
+# Required (no defaults, Compose refuses to start without them):
+#   POSTGRES_PASSWORD  Must be URL-safe (letters, digits, '-', '_', '.', '~'):
+#                      it is interpolated verbatim into DATABASE_URL, so
+#                      '@', ':', '/', '#', '?' or '%' would corrupt the URL
+#                      (and '%' also breaks Alembic's config parser). Use a
+#                      generated hex/base64url password. The same applies to
+#                      a password embedded in REDIS_URL.
+#   API_KEY            Sent by clients as the X-API-Key header.
+# Copy .env.example to .env and replace the change-me placeholders, or
+# export the variables in your shell. Every other documented application
+# variable is forwarded below with the backend/app/core/config.py default
+# (exceptions noted inline), so setting it in .env/shell takes effect.
 services:
   db:
     image: postgres:16-alpine
@@ -5,7 +19,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: parallax
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD (URL-safe)}
       POSTGRES_DB: parallax_eval
     ports:
       - "127.0.0.1:5432:5432"
@@ -21,22 +35,79 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      args:
+        # Optional dependencies are NOT in the default image. Set
+        # INSTALL_REDIS=true (for QUEUE_BACKEND=redis) and/or
+        # INSTALL_OTEL=true (for OTEL_ENABLED=true) and rebuild.
+        INSTALL_REDIS: "${INSTALL_REDIS:-false}"
+        INSTALL_OTEL: "${INSTALL_OTEL:-false}"
     container_name: parallax_api
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://parallax:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/parallax_eval
-      - ENVIRONMENT=production
+      # Constructed from POSTGRES_PASSWORD; a DATABASE_URL in .env is for
+      # non-Compose runs and is intentionally not used here.
+      - DATABASE_URL=postgresql+asyncpg://parallax:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD (URL-safe)}@db:5432/parallax_eval
+      # Compose defaults to production even if .env says development for
+      # local runs; override with COMPOSE_ENVIRONMENT=staging etc. Only
+      # production/prod/staging enable production protections (see
+      # docs/DEPLOYMENT.md); there is no validation of other values.
+      - ENVIRONMENT=${COMPOSE_ENVIRONMENT:-production}
+      - PROJECT_NAME=${PROJECT_NAME:-Parallax-Eval}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - LOG_FORMAT=${LOG_FORMAT:-text}
+      # Container entrypoint runs `alembic upgrade head` before uvicorn
+      # (fresh-volume safe). Set RUN_MIGRATIONS=false only when migrations
+      # are run as a separate one-off step (e.g. multi-replica deploys).
+      - RUN_MIGRATIONS=${RUN_MIGRATIONS:-true}
+      # Compose default is live providers. Offline demo only with
+      # COMPOSE_ENVIRONMENT=development and USE_MOCK_LLM=true.
       - USE_MOCK_LLM=${USE_MOCK_LLM:-false}
+      - DEFAULT_TARGET_MODEL=${DEFAULT_TARGET_MODEL:-gpt-4o-mini}
+      - DEFAULT_JUDGE_MODEL=${DEFAULT_JUDGE_MODEL:-gpt-4o-mini}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY:-}
+      - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT:-}
+      - AZURE_OPENAI_API_VERSION=${AZURE_OPENAI_API_VERSION:-2024-02-15-preview}
+      - AZURE_OPENAI_DEPLOYMENT_NAME=${AZURE_OPENAI_DEPLOYMENT_NAME:-}
+      # Compose cannot forward "unset", so this defaults to false
+      # (redacted), matching the production env-dependent default.
+      # Set true explicitly to retain raw pre-guardrail responses.
+      - RETAIN_RAW_GUARDRAIL_RESPONSES=${RETAIN_RAW_GUARDRAIL_RESPONSES:-false}
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-none}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-}
+      - EMBEDDING_BASE_URL=${EMBEDDING_BASE_URL:-}
+      - EMBEDDING_API_KEY=${EMBEDDING_API_KEY:-}
+      - EMBEDDING_TIMEOUT_SECONDS=${EMBEDDING_TIMEOUT_SECONDS:-10.0}
+      - SEMANTIC_GUARDRAIL_ENABLED=${SEMANTIC_GUARDRAIL_ENABLED:-false}
+      - SEMANTIC_GUARDRAIL_MODEL=${SEMANTIC_GUARDRAIL_MODEL:-}
+      - SEMANTIC_GUARDRAIL_THRESHOLD=${SEMANTIC_GUARDRAIL_THRESHOLD:-0.82}
+      - MAX_CONCURRENT_EVALS=${MAX_CONCURRENT_EVALS:-3}
+      # QUEUE_BACKEND=redis additionally needs INSTALL_REDIS=true at build
+      # time and a reachable external REDIS_URL (no Redis service is
+      # bundled in this Compose file).
+      - QUEUE_BACKEND=${QUEUE_BACKEND:-db}
+      - REDIS_URL=${REDIS_URL:-}
+      - REDIS_QUEUE_KEY=${REDIS_QUEUE_KEY:-parallax:experiments}
+      - REDIS_BLOCK_TIMEOUT_SECONDS=${REDIS_BLOCK_TIMEOUT_SECONDS:-5.0}
+      # OTEL_ENABLED=true additionally needs INSTALL_OTEL=true at build
+      # time and a reachable OTLP collector endpoint.
+      - OTEL_ENABLED=${OTEL_ENABLED:-false}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      - OTEL_SERVICE_NAME=${OTEL_SERVICE_NAME:-parallax-eval}
+      - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-30.0}
+      - LLM_MAX_RETRIES=${LLM_MAX_RETRIES:-3}
       - API_KEY=${API_KEY:?Set API_KEY}
-      - CORS_ORIGINS=${CORS_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
+      - RATE_LIMIT_PER_MINUTE=${RATE_LIMIT_PER_MINUTE:-600}
+      - EXPENSIVE_RATE_LIMIT_PER_MINUTE=${EXPENSIVE_RATE_LIMIT_PER_MINUTE:-120}
+      - CUSTOM_LLM_ALLOWED_HOSTS=${CUSTOM_LLM_ALLOWED_HOSTS:-[]}
+      - CORS_ORIGINS=${CORS_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000","http://localhost:8080","http://127.0.0.1:8080"]}
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
   postgres_data:
-

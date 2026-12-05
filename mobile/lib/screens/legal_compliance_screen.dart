@@ -22,6 +22,7 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
   String? _licensesText;
   bool _isLoading = true;
   String? _error;
+  bool _loadInFlight = false;
 
   @override
   void initState() {
@@ -41,42 +42,51 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
   }
 
   Future<void> _loadData() async {
+    if (_loadInFlight || !mounted) return;
+    _loadInFlight = true;
     setState(() {
       _isLoading = true;
       _error = null;
     });
 
-    try {
-      final summaryFuture = ApiService.fetchLegalSummary();
-      final consentFuture = ApiService.fetchConsentInfo();
-      final privacyFuture = ApiService.fetchLegalDocument('privacy-policy');
-      final termsFuture = ApiService.fetchLegalDocument('terms-of-service');
-      final licensesFuture = ApiService.fetchLegalDocument('licenses');
-
-      final results = await Future.wait([
-        summaryFuture,
-        consentFuture,
-        privacyFuture,
-        termsFuture,
-        licensesFuture,
-      ]);
-
-      if (!mounted) return;
-      setState(() {
-        _legalSummary = results[0] as Map<String, dynamic>;
-        _consentInfo = results[1] as Map<String, dynamic>;
-        _privacyPolicyText = results[2] as String;
-        _termsOfServiceText = results[3] as String;
-        _licensesText = results[4] as String;
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _isLoading = false;
-      });
+    // Partial loads: one missing document must not blank the rest.
+    Map<String, dynamic>? summary;
+    Map<String, dynamic>? consent;
+    String? privacy;
+    String? terms;
+    String? licenses;
+    Object? firstError;
+    Future<void> capture(Future<void> Function() run) async {
+      try {
+        await run();
+      } catch (e) {
+        firstError ??= e;
+      }
     }
+
+    await Future.wait([
+      capture(() async => summary = await ApiService.fetchLegalSummary()),
+      capture(() async => consent = await ApiService.fetchConsentInfo()),
+      capture(() async =>
+          privacy = await ApiService.fetchLegalDocument('privacy-policy')),
+      capture(() async =>
+          terms = await ApiService.fetchLegalDocument('terms-of-service')),
+      capture(() async =>
+          licenses = await ApiService.fetchLegalDocument('licenses')),
+    ]);
+    _loadInFlight = false;
+    if (!mounted) return;
+    final anyLoaded =
+        summary != null || privacy != null || terms != null || licenses != null;
+    setState(() {
+      _legalSummary = summary;
+      _consentInfo = consent;
+      _privacyPolicyText = privacy;
+      _termsOfServiceText = terms;
+      _licensesText = licenses;
+      _error = anyLoaded ? null : firstError?.toString();
+      _isLoading = false;
+    });
   }
 
   @override
@@ -157,7 +167,8 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
 
   Widget _buildOverviewTab() {
     final summary = _legalSummary ?? {};
-    final standards = (summary['compliance_standards'] as List<dynamic>?) ?? [];
+    final standardsRaw = summary['compliance_standards'];
+    final standards = standardsRaw is List ? standardsRaw : const [];
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
@@ -179,7 +190,7 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      summary['platform_name'] ?? 'Parallax-Eval',
+                      (summary['platform_name'] ?? 'Parallax-Eval').toString(),
                       style: TextStyle(fontFamily: 'Georgia', fontWeight: FontWeight.bold, fontSize: 16, color: AppThemeColors.textPrimary(context)),
                     ),
                     Container(
@@ -189,17 +200,17 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
                         borderRadius: BorderRadius.circular(3),
                         border: Border.all(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF2F855A) : const Color(0xFFCFE2D7)),
                       ),
-                      child: Text('Audited Open Source', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF68D391) : const Color(0xFF245E43))),
+                      child: Text('Open Source', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF68D391) : const Color(0xFF245E43))),
                     ),
                   ],
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'License: ${summary['license'] ?? 'Apache 2.0'} | Version: ${summary['version'] ?? '1.0.0'}',
+                  'License: ${summary['license'] ?? 'not reported'} | Version: ${summary['version'] ?? 'not reported'}',
                   style: TextStyle(color: AppThemeColors.textMuted(context), fontSize: 12),
                 ),
                 const Divider(),
-                _buildMetaRow('Age Restriction', summary['age_restriction'] ?? '18+'),
+                _buildMetaRow('Age Restriction', (summary['age_restriction'] ?? 'not reported').toString()),
                 const SizedBox(height: 8),
                 _buildMetaRow(
                   'Cookie Consent',
@@ -208,9 +219,9 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
                       : 'Required',
                 ),
                 const SizedBox(height: 8),
-                _buildMetaRow('Zero-PII Policy', summary['zero_pii_rule'] ?? 'Strictly enforced'),
+                _buildMetaRow('Zero-PII Policy', (summary['zero_pii_rule'] ?? 'not reported').toString()),
                 const SizedBox(height: 8),
-                _buildMetaRow('Billing Policy', summary['refund_cancellation_policy'] ?? 'Free open-source scientific tool'),
+                _buildMetaRow('Billing Policy', (summary['refund_cancellation_policy'] ?? 'not reported').toString()),
               ],
             ),
           ),
@@ -218,7 +229,7 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
 
           // 2. Compliance Standards Table
           Text(
-            'Audited Compliance Frameworks',
+            'Compliance Frameworks (as reported by the server)',
             style: TextStyle(fontFamily: 'Georgia', fontWeight: FontWeight.bold, fontSize: 15, color: AppThemeColors.textPrimary(context)),
           ),
           const SizedBox(height: 8),
@@ -263,12 +274,12 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'In accordance with Articles 16 & 17 of GDPR and Section 8 of the Nepal Privacy Act 2075:',
+                  'Data-subject rights information as reported by the server (applicability depends on the deployment):',
                   style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context)),
                 ),
                 const SizedBox(height: 10),
                 if (_consentInfo != null && _consentInfo!['data_subject_rights'] != null)
-                  ...((_consentInfo!['data_subject_rights'] as List<dynamic>).map(
+                  ...((_consentInfo!['data_subject_rights'] is List ? _consentInfo!['data_subject_rights'] as List : const []).map(
                     (r) => Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: FormattedInlineText(
@@ -302,7 +313,8 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
   }
 
   Widget _buildDisclaimersTab() {
-    final disclaimers = (_legalSummary?['disclaimers'] as List<dynamic>?) ?? [];
+    final disclaimersRaw = _legalSummary?['disclaimers'];
+    final disclaimers = disclaimersRaw is List ? disclaimersRaw : const [];
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return ListView(

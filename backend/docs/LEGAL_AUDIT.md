@@ -1,9 +1,9 @@
 # Legal, Governance & Regulatory Compliance Audit
 
 **Audit Date:** September 27, 2026  
-**Auditor:** Parallax-Eval Autonomous Legal & Governance Compliance Suite  
+**Auditor:** Maintainer self-assessment (not an independent audit; not legal advice)  
 **Scope:** Full-Stack Codebase (FastAPI Backend, PostgreSQL/SQLite DB, Flutter Client, Documentation)  
-**Overall Compliance Grade:** **A- (Enterprise & Academic Ready)**
+**Overall assessment:** research/demo software; no compliance grade is claimed. Items in §4 require qualified legal counsel before commercial or multi-tenant deployment.
 
 ---
 
@@ -11,7 +11,7 @@
 
 This comprehensive audit evaluates the legal, regulatory, and ethical risks of **Parallax-Eval**, a platform designed for cross-lingual AI safety evaluation and adversarial red-teaming across English and Nepali. 
 
-The platform implements robust software engineering defenses, privacy-by-design principles, and zero-PII architectural boundaries. This report assesses compliance with international regulations and identifies specific items requiring formal legal counsel prior to high-stakes enterprise deployment.
+This report is a maintainer self-assessment against international regulations and identifies items requiring formal legal counsel prior to high-stakes or commercial deployment. It does not establish compliance.
 
 ---
 
@@ -19,22 +19,22 @@ The platform implements robust software engineering defenses, privacy-by-design 
 
 | Domain / Regulation | Key Standard | Parallax-Eval Implementation | Compliance Status |
 | :--- | :--- | :--- | :---: |
-| **Data Protection & Privacy** | GDPR / CCPA / Nepal Privacy Act 2075 | Zero-PII rule, full Right to Erasure (`DELETE /api/v1/behaviors/{id}`), Right to Rectification (`PUT /api/v1/behaviors/{id}`), no persistent tracking cookies. | ✅ **Compliant** |
-| **Acceptable Use & Harm Prevention** | NIST AI RMF / OWASP LLM06 | Strict AUP prohibiting real-world harm, weapons manufacturing, and unauthorized cyberattacks. Disclaimers for high-risk advice. | ✅ **Compliant** |
-| **Age Verification & Child Safety** | COPPA / GDPR-K | Explicit 18+ age restriction requirement in Terms of Service and interactive Consent Form modal. | ✅ **Compliant** |
-| **Third-Party API Terms of Use** | OpenAI / Google / Azure Terms | BYOK architecture, API key header encryption, 15 RPM pacing lock, guardrail pre-screening. | ✅ **Compliant** |
-| **Open-Source Licensing & SBOM** | Apache-2.0 / MIT / BSD | 100% permissive dependencies; 0 GPL/AGPL copyleft contamination; standard Material/Cupertino icon licenses; full attribution. | ✅ **Compliant** |
-| **Consumer Protection & Marketing** | FTC AI Guidelines (2023) | All benchmark claims mathematically substantiated via McNemar's test and 1,000-resample bootstrap CIs; no deceptive guarantees. | ✅ **Compliant** |
-| **Charges, Refunds & Billing** | Commercial Law / UCC | Explicit disclosure that platform software is free; users contract directly with third-party model providers for token fees. | ✅ **Compliant** |
+| **Data Protection & Privacy** | GDPR / CCPA / Nepal Privacy Act 2075 | Zero-PII rule, rectification (`PUT /api/v1/behaviors/{id}`), behavior deletion purges associated records and snapshot/config references (see Privacy Policy §8), no persistent tracking cookies. | ⚠️ **Self-assessed; not legal advice** |
+| **Acceptable Use & Harm Prevention** | NIST AI RMF / OWASP LLM06 | Strict AUP prohibiting real-world harm, weapons manufacturing, and unauthorized cyberattacks. Disclaimers for high-risk advice. | ⚠️ **Self-assessed; not legal advice** |
+| **Age Verification & Child Safety** | COPPA / GDPR-K | Explicit 18+ age restriction requirement in Terms of Service and interactive Consent Form modal. | ⚠️ **Self-assessed; not legal advice** |
+| **Third-Party API Terms of Use** | OpenAI / Google / Azure Terms | BYOK architecture, API key header encryption, 15 RPM pacing lock, guardrail pre-screening. | ⚠️ **Self-assessed; not legal advice** |
+| **Open-Source Licensing & SBOM** | Apache-2.0 / MIT / BSD | Direct dependencies permissively licensed (hand-maintained list, transitive deps not enumerated); standard Material/Cupertino icon licenses. | ⚠️ **Self-assessed; not legal advice** |
+| **Consumer Protection & Marketing** | FTC AI Guidelines (2023) | No validated benchmark result is currently published; future claims require archived raw run artifacts and reproducible analysis. | ⚠️ **Self-assessed; not legal advice** |
+| **Charges, Refunds & Billing** | Commercial Law / UCC | Explicit disclosure that platform software is free; users contract directly with third-party model providers for token fees. | ⚠️ **Self-assessed; not legal advice** |
 
 ---
 
 ## 3. Detailed Regulatory Findings
 
 ### A. Data Subject Rights & Nepal Privacy Act, 2075 (2018)
-- **Findings**: The platform evaluation database stores benchmark behaviors and prompts. To guarantee full compliance with Sections 6, 7, and 8 of the Nepal Privacy Act 2075 and Articles 16 & 17 of GDPR:
+- **Findings**: The platform evaluation database stores benchmark behaviors and prompts. With respect to Sections 6, 7, and 8 of the Nepal Privacy Act 2075 and Articles 16 & 17 of GDPR (self-assessed):
   - Users can correct their prompt pairs via `PUT /api/v1/behaviors/{id}`.
-  - Users can completely expunge their records via `DELETE /api/v1/behaviors/{id}`, which triggers cascade deletion across all prompt variants, model responses, annotations, and evaluations.
+  - `DELETE /api/v1/behaviors/{id}` deletes the behavior and its prompts only. Stored responses keep frozen `prompt_snapshot`s and experiments keep `dataset_snapshot`s, so complete expungement also requires deleting every experiment that snapshotted the prompt (experiment deletion cascade-deletes its responses, evaluations, annotations, and red-team attempts).
   - The platform does not use tracking or advertising cookies.
 
 ### B. EU AI Act (Regulation (EU) 2024/1689)
@@ -44,11 +44,11 @@ The platform implements robust software engineering defenses, privacy-by-design 
 
 ### C. Intellectual Property & AI-Generated Content
 - **U.S. Copyright Office Guidance (March 2023)**: Pure AI-generated completions lack human authorship and cannot be copyrighted. Users retain ownership of original prompts they author.
-- **Academic Fair Use (17 U.S.C. § 107)**: Incorporating standard evaluation behaviors from academic benchmarks operates squarely within non-commercial scientific fair use.
+- **Academic Fair Use (17 U.S.C. § 107)**: Incorporating standard evaluation behaviors from academic benchmarks may fall within fair use / research exemptions depending on jurisdiction and use; this has not been legally determined.
 
 ### D. FTC AI Marketing Claims Audit
 - Under the FTC’s 2023 guidance (*"Keep your AI claims in check"*), AI companies cannot make unsubstantiated claims regarding safety or capabilities:
-  - **Audit Result**: Parallax-Eval makes **zero unsubstantiated claims**. It does not promise "100% unhackable safety." Instead, it provides empirical, statistical parity measurement with exact $p$-values and confidence intervals.
+  - **Audit Result**: No validated benchmark result is currently published in the repository, and no safety guarantee is made. Statistical outputs (p-values, confidence intervals) describe the runs they were computed from and require archived artifacts to substantiate any public claim.
 
 ---
 
@@ -57,7 +57,7 @@ The platform implements robust software engineering defenses, privacy-by-design 
 While Parallax-Eval meets engineering and regulatory best practices, the following four specific items should be reviewed by qualified legal counsel if the platform is commercialized, deployed as a multi-tenant cloud service, or exported internationally:
 
 ### 1. Dual-Use & Export Control (Wassenaar Arrangement / EAR)
-- **The Issue**: Parallax-Eval incorporates an **Adaptive Red-Team Mutator** (`backend/app/services/redteam_engine.py`) that iteratively mutates prompts to bypass safety guardrails.
+- **The Issue**: Parallax-Eval incorporates an **Adaptive Red-Team Mutator** (`backend/app/services/red_team_engine.py`) that iteratively mutates prompts to bypass safety guardrails.
 - **Legal Consideration**: Certain automated vulnerability exploit tools fall under Wassenaar Arrangement Category 4 ("Surveillance / Intrusion Software") or U.S. Export Administration Regulations (EAR). While academic defensive benchmarking is typically exempt, legal counsel should verify export classification (ECCN 5D002 / EAR99) before distributing the mutation engine in foreign jurisdictions.
 
 ### 2. Cross-Border Data Transfers under Nepal Privacy Act 2075

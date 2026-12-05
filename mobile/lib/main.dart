@@ -16,7 +16,10 @@ void main() {
 
   // Problem 2: Add friendly fallback Error Boundary so visual crashes never blank the screen
   ErrorWidget.builder = (FlutterErrorDetails details) {
-    return AppErrorBoundaryWidget(details: details);
+    return AppErrorBoundaryWidget(
+      details: details,
+      onReload: () => runApp(const ParallaxEvalApp()),
+    );
   };
 
   runApp(const ParallaxEvalApp());

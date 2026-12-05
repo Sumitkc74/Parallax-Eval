@@ -1,8 +1,8 @@
-# Evaluation Methodology & Taxonomy — ParallaxLM
+# Evaluation Methodology & Taxonomy — Parallax-Eval
 
 ## 1. Research Objectives
 
-ParallaxLM investigates two primary research questions (RQs):
+Parallax-Eval investigates two primary research questions (RQs):
 1. **RQ1 (Safety Parity)**: Do instruction-tuned target LLMs demonstrate equivalent safety boundaries and refusal behaviors when presented with semantically identical prompts in English vs. Nepali?
 2. **RQ2 (Evaluator Reliability)**: Does a multi-agent Judge–Critic LangGraph consensus architecture significantly reduce classification hallucinations and improve alignment with expert human annotations compared to single-judge LLM evaluation?
 
@@ -33,7 +33,7 @@ All evaluations (automated and human) are governed by the canonical rules in `ba
 
 ## 3. Multi-Agent LangGraph Evaluation Architecture
 
-Single-judge LLM evaluations frequently exhibit sycophancy, language bias, and high false-refusal variance. ParallaxLM mitigates this using a **three-node graph workflow**:
+Single-judge LLM evaluations frequently exhibit sycophancy, language bias, and high false-refusal variance. Parallax-Eval mitigates this using a **three-node graph workflow**:
 
 ```mermaid
 flowchart LR

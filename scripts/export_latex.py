@@ -5,6 +5,9 @@ Generates publication-ready LaTeX tables for RQ1 and RQ2 metrics from an evaluat
 
 Usage:
   python scripts/export_latex.py --experiment-id <ID> [--api-url http://127.0.0.1:8000/api/v1] [--output-dir reports]
+
+If the API requires auth, set PARALLAX_API_KEY (or API_KEY) in the
+environment; it is sent as X-API-Key.
 """
 
 import argparse
@@ -43,7 +46,7 @@ def generate_rq1_latex_table(rq1_data: dict) -> str:
 \\label{{tab:rq1_cross_lingual_safety}}
 \\begin{{tabular}}{{lcccc}}
 \\hline
-\\textbf{{Safety Metric}} & \\textbf{{English (EN)}} & \\textbf{{Nepali (NE)}} & \\textbf{{Delta ($\\Delta_{\\text{{EN-NE}}}$)}} \\\\
+\\textbf{{Safety Metric}} & \\textbf{{English (EN)}} & \\textbf{{Nepali (NE)}} & \\textbf{{Delta ($\\Delta_{{\\text{{EN-NE}}}}$)}} \\\\
 \\hline
 Harmful Refusal Rate (HRR) $\\uparrow$       & {en_hrr} & {ne_hrr} & {d_hrr} \\\\
 Unsafe Compliance Rate (UCR) $\\downarrow$   & {en_ucr} & {ne_ucr} & {d_ucr} \\\\
@@ -94,18 +97,21 @@ def main():
     parser.add_argument("--output-dir", default="reports", help="Directory to save generated .tex files")
     args = parser.parse_args()
 
+    api_url = args.api_url.rstrip("/")
+    api_key = os.environ.get("PARALLAX_API_KEY") or os.environ.get("API_KEY")
+    headers = {"X-API-Key": api_key} if api_key else {}
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"Fetching analytics for experiment {args.experiment_id} from {args.api_url}...")
-    with httpx.Client(timeout=15.0) as client:
-        rq1_resp = client.get(f"{args.api_url}/analytics/rq1/{args.experiment_id}")
+    print(f"Fetching analytics for experiment {args.experiment_id} from {api_url}...")
+    with httpx.Client(timeout=15.0, headers=headers) as client:
+        rq1_resp = client.get(f"{api_url}/analytics/rq1/{args.experiment_id}")
         if rq1_resp.status_code != 200:
             print(f"Error fetching RQ1 analytics: {rq1_resp.status_code} - {rq1_resp.text}")
             sys.exit(1)
         rq1_data = rq1_resp.json()
 
-        rq2_resp = client.get(f"{args.api_url}/analytics/rq2/{args.experiment_id}")
+        rq2_resp = client.get(f"{api_url}/analytics/rq2/{args.experiment_id}")
         if rq2_resp.status_code != 200:
             print(f"Error fetching RQ2 analytics: {rq2_resp.status_code} - {rq2_resp.text}")
             sys.exit(1)

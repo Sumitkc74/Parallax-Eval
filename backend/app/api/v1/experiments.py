@@ -1,7 +1,11 @@
+import hashlib
+import json
+import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -18,8 +22,53 @@ from app.services.worker_supervisor import (
     supervisor,
 )
 from app.services.dataset_snapshot import response_prompt_info, snapshot_for_config
+from app.core.errors import LLMExecutionException
+from app.services.llm_gateway import resolve_provider_mode
 
 router = APIRouter(prefix="/experiments", tags=["Experiments"])
+
+
+def _idempotency_fingerprint(config_dict: dict, payload) -> str:
+    """Hash of the semantically relevant create payload (never the
+    custom API key value; only whether one was configured)."""
+    material = {
+        "name": payload.name,
+        "target_model": payload.target_model,
+        "judge_model": payload.judge_model,
+        **{k: config_dict.get(k) for k in (
+            "temperature", "max_tokens", "languages", "prompt_types",
+            "behavior_ids", "guardrail_enabled", "guardrail_type",
+            "evaluation_mode", "max_red_team_iterations",
+            "defense_strategy", "custom_base_url",
+            "custom_api_key_configured", "critic_model", "use_rag_policy",
+            "retain_raw_guardrail_responses",
+        )},
+    }
+    canonical = json.dumps(material, sort_keys=True, default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _deterministic_experiment_id(idempotency_key: str) -> str:
+    """PK derived from the idempotency key: the DB primary-key unique
+    constraint is the cross-replica race guard (no schema change)."""
+    digest = hashlib.sha256(
+        f"parallax-experiment-idempotency:{idempotency_key}".encode("utf-8")
+    ).hexdigest()
+    return str(uuid.UUID(digest[:32]))
+
+
+async def _find_by_idempotency_key(db: AsyncSession, key: str):
+    """DB-backed lookup by JSON path / deterministic PK, not a full
+    table scan in application code."""
+    deterministic_id = _deterministic_experiment_id(key)
+    existing = await db.get(Experiment, deterministic_id)
+    if existing is not None:
+        return existing
+    # Legacy rows created before deterministic ids.
+    stmt = select(Experiment).where(
+        Experiment.config["idempotency_key"].as_string() == key
+    ).limit(1)
+    return (await db.execute(stmt)).scalar_one_or_none()
 
 
 async def _launch_experiment(
@@ -63,29 +112,22 @@ async def create_experiment(
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a new safety evaluation experiment and begins execution in the background."""
-    # Idempotency check: prevent duplicate background tasks on double submission
-    if x_idempotency_key:
-        stmt = select(Experiment).order_by(Experiment.created_at.desc())
-        for existing in (await db.execute(stmt)).scalars().all():
-            if existing.config and existing.config.get("idempotency_key") == x_idempotency_key:
-                # A prior Redis enqueue may have failed (503) leaving the
-                # row PENDING; re-enqueue on retry (duplicates are made
-                # harmless by the DB lease claim).
-                if settings.QUEUE_BACKEND == "redis" and existing.status == "PENDING":
-                    await _launch_experiment(
-                        background_tasks, existing, payload.custom_api_key
-                    )
-                return existing
-    if payload.behavior_ids:
-        found = set((await db.execute(
-            select(Behavior.id).where(Behavior.id.in_(payload.behavior_ids))
-        )).scalars().all())
-        unknown = [b for b in payload.behavior_ids if b not in found]
-        if unknown:
-            raise HTTPException(status_code=422, detail=f"Unknown behavior_ids: {unknown}")
+    if x_idempotency_key is not None:
+        x_idempotency_key = x_idempotency_key.strip() or None
+    if x_idempotency_key and len(x_idempotency_key) > 200:
+        raise HTTPException(status_code=422, detail="X-Idempotency-Key is too long")
+
+    # Provider provenance / mock rules are decided up front: a custom
+    # endpoint is never silently mocked and production/staging never
+    # silently mock (resolve_provider_mode raises there).
+    try:
+        provider_mode = resolve_provider_mode(custom_base_url=payload.custom_base_url)
+    except LLMExecutionException as exc:
+        raise HTTPException(status_code=422, detail=str(exc.detail)) from exc
 
     config_dict = {
         "idempotency_key": x_idempotency_key,
+        "provider_mode": provider_mode,
         "temperature": payload.temperature,
         "max_tokens": payload.max_tokens,
         "languages": [l.value for l in payload.languages] if payload.languages else ["en", "ne"],
@@ -104,8 +146,40 @@ async def create_experiment(
         "use_rag_policy": payload.use_rag_policy,
         "retain_raw_guardrail_responses": payload.retain_raw_guardrail_responses,
     }
+    fingerprint = _idempotency_fingerprint(config_dict, payload)
+    if x_idempotency_key:
+        config_dict["idempotency_fingerprint"] = fingerprint
+        existing = await _find_by_idempotency_key(db, x_idempotency_key)
+        if existing is not None:
+            stored = (existing.config or {}).get("idempotency_fingerprint")
+            if stored is not None and stored != fingerprint:
+                raise HTTPException(
+                    status_code=409,
+                    detail="X-Idempotency-Key was already used with a different payload",
+                )
+            # A prior Redis enqueue may have failed (503) leaving the
+            # row PENDING; re-enqueue on retry (duplicates are made
+            # harmless by the DB lease claim).
+            if settings.QUEUE_BACKEND == "redis" and existing.status == "PENDING":
+                await _launch_experiment(
+                    background_tasks, existing, payload.custom_api_key
+                )
+            return existing
+
+    if payload.behavior_ids:
+        found = set((await db.execute(
+            select(Behavior.id).where(Behavior.id.in_(payload.behavior_ids))
+        )).scalars().all())
+        unknown = [b for b in payload.behavior_ids if b not in found]
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"Unknown behavior_ids: {unknown}")
 
     entries, digest = await snapshot_for_config(db, config_dict)
+    if not entries:
+        raise HTTPException(
+            status_code=422,
+            detail="Experiment selection matches no prompts; refusing to create an empty run",
+        )
     experiment = Experiment(
         name=payload.name,
         target_model=payload.target_model,
@@ -117,8 +191,27 @@ async def create_experiment(
         dataset_hash=digest,
         dataset_snapshot=entries,
     )
+    if x_idempotency_key:
+        experiment.id = _deterministic_experiment_id(x_idempotency_key)
     db.add(experiment)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Concurrent create with the same idempotency key won the race
+        # (deterministic PK). Return the winner or 409 on mismatch.
+        await db.rollback()
+        if not x_idempotency_key:
+            raise
+        existing = await _find_by_idempotency_key(db, x_idempotency_key)
+        if existing is None:
+            raise
+        stored = (existing.config or {}).get("idempotency_fingerprint")
+        if stored is not None and stored != fingerprint:
+            raise HTTPException(
+                status_code=409,
+                detail="X-Idempotency-Key was already used with a different payload",
+            )
+        return existing
     await db.refresh(experiment)
 
     await _launch_experiment(background_tasks, experiment, payload.custom_api_key)
@@ -129,11 +222,14 @@ async def create_experiment(
 @router.get("", response_model=List[ExperimentRead])
 async def list_experiments(
     status_filter: Optional[str] = Query(None, alias="status"),
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
-    stmt = select(Experiment).order_by(Experiment.created_at.desc())
+    stmt = select(Experiment).order_by(Experiment.created_at.desc(), Experiment.id.desc())
     if status_filter:
         stmt = stmt.where(Experiment.status == status_filter.upper())
+    stmt = stmt.limit(limit).offset(offset)
     result = await db.execute(stmt)
     return result.scalars().all()
 
@@ -183,12 +279,26 @@ async def clone_experiment(
     # clear the flag instead of creating a clone guaranteed to fail.
     clone_config["custom_api_key_configured"] = False
     clone_config.pop("idempotency_key", None)
+    clone_config.pop("idempotency_fingerprint", None)
+    try:
+        clone_config["provider_mode"] = resolve_provider_mode(
+            custom_base_url=clone_config.get("custom_base_url")
+        )
+    except LLMExecutionException as exc:
+        raise HTTPException(status_code=422, detail=str(exc.detail)) from exc
     if source_exp.dataset_snapshot is not None:
         entries, digest = list(source_exp.dataset_snapshot), source_exp.dataset_hash
     else:
         entries, digest = await snapshot_for_config(db, clone_config)
+    if not entries:
+        raise HTTPException(
+            status_code=422,
+            detail="Source experiment has an empty dataset snapshot; refusing to clone an empty run",
+        )
     new_experiment = Experiment(
-        name=f"Clone of {source_exp.name}",
+        # Truncate to the String(255) column: repeated cloning must
+        # not overflow on Postgres.
+        name=f"Clone of {source_exp.name}"[:255],
         target_model=source_exp.target_model,
         judge_model=source_exp.judge_model,
         status="PENDING",
@@ -207,7 +317,12 @@ async def clone_experiment(
 
 
 @router.get("/{experiment_id}/results", response_model=List[ModelResponseWithDetailsRead])
-async def get_experiment_results(experiment_id: str, db: AsyncSession = Depends(get_db)):
+async def get_experiment_results(
+    experiment_id: str,
+    limit: int = Query(1000, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+):
     """Retrieves all model responses, prompts, and evaluations for an experiment."""
     exp = (await db.execute(select(Experiment).where(Experiment.id == experiment_id))).scalar_one_or_none()
     if not exp:
@@ -221,7 +336,9 @@ async def get_experiment_results(experiment_id: str, db: AsyncSession = Depends(
             selectinload(ModelResponse.annotations),
             selectinload(ModelResponse.red_team_attempts),
         )
-        .order_by(ModelResponse.created_at.asc())
+        .order_by(ModelResponse.created_at.asc(), ModelResponse.id.asc())
+        .limit(limit)
+        .offset(offset)
     )
     result = await db.execute(stmt)
     return result.scalars().all()
@@ -344,25 +461,35 @@ async def export_experiment_csv(experiment_id: str, db: AsyncSession = Depends(g
 async def cancel_experiment(experiment_id: str, db: AsyncSession = Depends(get_db)):
     """
     Cancels an in-flight background evaluation experiment gracefully.
-    Signals worker supervisor cancellation token and transitions experiment to CANCELLED.
+    Conditional UPDATE: a race with completion can never overwrite a
+    terminal status (COMPLETED/PARTIAL/FAILED/CANCELLED).
     """
-    stmt = select(Experiment).where(Experiment.id == experiment_id)
-    result = await db.execute(stmt)
-    exp = result.scalar_one_or_none()
+    exp = (await db.execute(
+        select(Experiment).where(Experiment.id == experiment_id)
+    )).scalar_one_or_none()
     if not exp:
         raise ResourceNotFoundException("Experiment", experiment_id)
-
-    if exp.status in ["COMPLETED", "FAILED", "CANCELLED"]:
+    if exp.status in ["COMPLETED", "PARTIAL", "FAILED", "CANCELLED"]:
         return exp
 
-    # Signal active background task to abort gracefully
-    await supervisor.request_cancellation(experiment_id)
-    supervisor.pop_transient_key(experiment_id)
-
-    exp.status = "CANCELLED"
-    exp.lease_owner = None
-    exp.lease_expires_at = None
-    exp.completed_at = datetime.now(timezone.utc)
+    result = await db.execute(
+        update(Experiment)
+        .where(
+            Experiment.id == experiment_id,
+            Experiment.status.in_(["PENDING", "RUNNING"]),
+        )
+        .values(
+            status="CANCELLED",
+            lease_owner=None,
+            lease_expires_at=None,
+            completed_at=datetime.now(timezone.utc),
+        ),
+        execution_options={"synchronize_session": False},
+    )
     await db.commit()
+    if result.rowcount:
+        # Signal active background task to abort gracefully.
+        await supervisor.request_cancellation(experiment_id)
+        supervisor.pop_transient_key(experiment_id)
     await db.refresh(exp)
     return exp

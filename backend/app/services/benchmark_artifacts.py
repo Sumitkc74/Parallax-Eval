@@ -59,8 +59,10 @@ def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_res
                 "evaluated_at": _iso(ev.evaluated_at),
             },
         })
+    provider_mode = config.get("provider_mode") or "unknown"
     manifest = {
         "artifact_format_version": 1,
+        "provider_mode": provider_mode,
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "experiment": {
             "id": experiment.id,
@@ -74,6 +76,7 @@ def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_res
             "total_prompts": experiment.total_prompts,
             "completed_prompts": experiment.completed_prompts,
             "config": config,
+            "provider_mode": provider_mode,
         },
         "dataset": {
             # Stored bare hex (String(64)); may be a legacy-scheme hash.
@@ -94,8 +97,11 @@ def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_res
         },
         "records": records,
         "notes": (
-            "Raw stored records only. If the target/judge provider was the mock "
-            "provider, this bundle is not empirical evidence."
+            f"Raw stored records only. Provider mode: {provider_mode}. "
+            + ("Mock-provider output is not empirical evidence."
+               if provider_mode == "mock"
+               else "Provider provenance unknown; treat with caution."
+               if provider_mode == "unknown" else "")
         ),
     }
     canonical = json.dumps(manifest["records"], sort_keys=True, ensure_ascii=False, default=str)
@@ -116,6 +122,23 @@ async def export_experiment_artifacts(session, experiment_id: str, output_path: 
     responses = list((await session.execute(
         select(ModelResponse).where(ModelResponse.experiment_id == experiment_id)
     )).scalars().all())
+    snapshot_ids = {
+        entry.get("prompt_id")
+        for entry in (experiment.dataset_snapshot or [])
+        if isinstance(entry, dict) and entry.get("prompt_id")
+    }
+    persisted_ids = set()
+    for resp in responses:
+        snap = resp.prompt_snapshot if isinstance(resp.prompt_snapshot, dict) else {}
+        identity = snap.get("prompt_id") or resp.prompt_id
+        if identity:
+            persisted_ids.add(identity)
+    if not snapshot_ids or not snapshot_ids <= persisted_ids:
+        raise ValueError(
+            f"Experiment {experiment_id} does not have full snapshot coverage "
+            f"({len(snapshot_ids & persisted_ids)}/{len(snapshot_ids)}); "
+            "refusing to export a partial run as a benchmark artifact."
+        )
     evaluations = {}
     if responses:
         rows = list((await session.execute(

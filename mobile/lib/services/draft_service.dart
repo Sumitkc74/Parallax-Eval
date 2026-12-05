@@ -25,7 +25,9 @@ class DraftService {
   /// `retain_raw_guardrail_responses` tri-state: null (server default)
   /// must not collapse into false (redact) across a draft round-trip.
   void saveExperimentDraft(Map<String, dynamic> data) {
-    experimentDraft = Map<String, dynamic>.from(data);
+    // Never retain an API key in a draft: it would survive discard /
+    // dialog close and be restored into the form later.
+    experimentDraft = Map<String, dynamic>.from(data)..remove('api_key');
   }
 
   /// The create-experiment options (`use_rag_policy`, `critic_model`,
@@ -47,6 +49,18 @@ class DraftService {
   /// Clears the stored custom prompt draft.
   void clearCustomPromptDraft() {
     customPromptDraft = null;
+  }
+
+  /// Discard means discard: confirmed-discard paths must call the
+  /// matching clear above (and clear form controllers, including any
+  /// API-key field) instead of merely closing the dialog, otherwise
+  /// the "discarded" input is restored on next open.
+  void clearInspectorDraft() {
+    inspectorPromptDraft = null;
+  }
+
+  void clearRedTeamDraft() {
+    redTeamSeedDraft = null;
   }
 
   /// Shows a modal asking the user whether to discard unsaved changes.

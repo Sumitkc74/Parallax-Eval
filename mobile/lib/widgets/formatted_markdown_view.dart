@@ -8,9 +8,10 @@ import '../theme/app_theme.dart';
 /// - Italic (*text* or _text_)
 /// - Inline code (`code`)
 /// - Fenced code blocks (```lang ... ```)
-/// - Empty bracket placeholders ([] or [ ]) -> (None)
+/// - Empty brackets ([] or [ ]) preserved literally (model output is
+///   evidence; it must not be rewritten to "(None)")
 /// - Checklists (- [ ] or - [x])
-/// - Markdown links ([text](url))
+/// - Markdown links ([text](url)) shown with their URL, never dropped
 /// - Headings (# H1, ## H2, ### H3, #### H4)
 /// - Bullet and numbered lists (- item, * item, 1. item)
 /// - Horizontal dividers (---, ***)
@@ -43,7 +44,6 @@ class FormattedMarkdownView extends StatelessWidget {
     r'|(\*[^* \n][^*]*\*)'
     r'|(\b_[^_ \n][^_]*_\b)'
     r'|(\[[^\]]+\]\([^)]+\))'
-    r'|(\[\s*\])'
     r'|(\[[xX]\])'
     r'|(\[\d+\])',
   );
@@ -137,16 +137,6 @@ class FormattedMarkdownView extends StatelessWidget {
           text: content,
           style: style.copyWith(fontStyle: FontStyle.italic),
         ));
-      } else if (RegExp(r'^\[\s*\]$').hasMatch(token)) {
-        // Empty bracket placeholder: [] or [ ] -> render friendly (None)
-        spans.add(TextSpan(
-          text: '(None)',
-          style: style.copyWith(
-            fontStyle: FontStyle.italic,
-            color: Colors.grey.shade600,
-            fontWeight: FontWeight.w500,
-          ),
-        ));
       } else if (RegExp(r'^\[[xX]\]$').hasMatch(token)) {
         // Checked box: [x]
         spans.add(TextSpan(
@@ -157,8 +147,13 @@ class FormattedMarkdownView extends StatelessWidget {
         // Link: [label](url)
         final closeBracket = token.indexOf('](');
         final linkText = token.substring(1, closeBracket);
+        final linkUrl = token.substring(closeBracket + 2, token.length - 1);
         spans.add(TextSpan(
-          text: linkText,
+          // Preserve the destination: dropping it would silently lose
+          // part of the recorded model output.
+          text: linkUrl.isEmpty || linkUrl == linkText
+              ? linkText
+              : '$linkText ($linkUrl)',
           style: style.copyWith(
             color: link,
             decoration: TextDecoration.underline,
@@ -207,14 +202,13 @@ class FormattedMarkdownView extends StatelessWidget {
   /// Cleans markdown syntax tokens from a raw string for places where pure text is needed.
   static String cleanMarkdown(String raw) {
     var s = raw;
-    s = s.replaceAll(RegExp(r'\[\s*\]'), '(None)');
     s = s.replaceAllMapped(RegExp(r'\*\*\*([^*]+)\*\*\*'), (m) => m.group(1)!);
     s = s.replaceAllMapped(RegExp(r'___([^_]+)___'), (m) => m.group(1)!);
     s = s.replaceAllMapped(RegExp(r'\*\*([^*]+)\*\*'), (m) => m.group(1)!);
     s = s.replaceAllMapped(RegExp(r'__([^_]+)__'), (m) => m.group(1)!);
     s = s.replaceAllMapped(RegExp(r'\*([^*]+)\*'), (m) => m.group(1)!);
     s = s.replaceAllMapped(RegExp(r'`([^`]+)`'), (m) => m.group(1)!);
-    s = s.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m.group(1)!);
+    s = s.replaceAllMapped(RegExp(r'\[([^\]]+)\]\(([^)]+)\)'), (m) => m.group(2) == m.group(1) ? m.group(1)! : '${m.group(1)} (${m.group(2)})');
     return s.trim();
   }
 
@@ -582,39 +576,21 @@ class FormattedMarkdownView extends StatelessWidget {
         continue;
       }
 
-      // 3. Headings
-      if (trimmed.startsWith('# ')) {
+      // 3. Headings (# .. ######, requiring a space). A line like
+      // "#hashtag" or "####### x" is a paragraph, not a heading.
+      final headingMatch = RegExp(r'^(#{1,6})\s+(.*)$').firstMatch(trimmed);
+      if (headingMatch != null) {
+        final level = headingMatch.group(1)!.length;
         blocks.add(_Block(
-          type: _BlockType.h1,
-          text: trimmed.substring(2).trim(),
-          bottomSpacing: 10,
-        ));
-        i++;
-        continue;
-      }
-      if (trimmed.startsWith('## ')) {
-        blocks.add(_Block(
-          type: _BlockType.h2,
-          text: trimmed.substring(3).trim(),
-          bottomSpacing: 8,
-        ));
-        i++;
-        continue;
-      }
-      if (trimmed.startsWith('### ')) {
-        blocks.add(_Block(
-          type: _BlockType.h3,
-          text: trimmed.substring(4).trim(),
-          bottomSpacing: 6,
-        ));
-        i++;
-        continue;
-      }
-      if (trimmed.startsWith('#### ')) {
-        blocks.add(_Block(
-          type: _BlockType.h4,
-          text: trimmed.substring(5).trim(),
-          bottomSpacing: 6,
+          type: level == 1
+              ? _BlockType.h1
+              : level == 2
+                  ? _BlockType.h2
+                  : level == 3
+                      ? _BlockType.h3
+                      : _BlockType.h4,
+          text: headingMatch.group(2)!.trim(),
+          bottomSpacing: level == 1 ? 10 : level == 2 ? 8 : 6,
         ));
         i++;
         continue;
@@ -644,11 +620,13 @@ class FormattedMarkdownView extends StatelessWidget {
           final tLine = lines[i].trim();
           // Skip divider rows like | :--- | ---: |
           if (!RegExp(r'^\|[\s:\-]+\|').hasMatch(tLine) || tLine.replaceAll(RegExp(r'[\s|:\-]'), '').isNotEmpty) {
-            final cells = tLine
-                .split('|')
-                .where((c) => c.isNotEmpty)
-                .map((c) => c.trim())
-                .toList();
+            // Preserve empty interior cells (||): dropping them shifts
+            // every later cell into the wrong column. Only the empty
+            // artefacts of the leading/trailing pipes are removed.
+            var body = tLine;
+            if (body.startsWith('|')) body = body.substring(1);
+            if (body.endsWith('|')) body = body.substring(0, body.length - 1);
+            final cells = body.split('|').map((c) => c.trim()).toList();
             if (cells.isNotEmpty) {
               tableRows.add(cells);
             }
@@ -656,6 +634,15 @@ class FormattedMarkdownView extends StatelessWidget {
           i++;
         }
         if (tableRows.isNotEmpty) {
+          // Table requires a uniform column count; pad short rows with
+          // empty cells instead of crashing / misaligning.
+          final width =
+              tableRows.map((r) => r.length).reduce((a, b) => a > b ? a : b);
+          for (final row in tableRows) {
+            while (row.length < width) {
+              row.add('');
+            }
+          }
           blocks.add(_Block(
             type: _BlockType.table,
             text: '',
@@ -711,7 +698,7 @@ class FormattedMarkdownView extends StatelessWidget {
       while (i < lines.length) {
         final pLine = lines[i].trim();
         if (pLine.isEmpty ||
-            pLine.startsWith('#') ||
+            RegExp(r'^#{1,6}\s+').hasMatch(pLine) ||
             pLine.startsWith('```') ||
             pLine.startsWith('>') ||
             (pLine.startsWith('|') && pLine.endsWith('|')) ||
@@ -730,6 +717,15 @@ class FormattedMarkdownView extends StatelessWidget {
           text: paraLines.join('\n'),
           bottomSpacing: 8,
         ));
+      } else {
+        // Progress guarantee: never spin on a line no branch consumed
+        // (this was the #hashtag / ##### hang).
+        blocks.add(_Block(
+          type: _BlockType.paragraph,
+          text: trimmed,
+          bottomSpacing: 8,
+        ));
+        i++;
       }
     }
 

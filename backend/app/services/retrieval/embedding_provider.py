@@ -70,6 +70,13 @@ class OpenAICompatibleEmbeddingProvider:
         inputs = [str(t) for t in texts]
         if not inputs:
             return []
+        # Revalidate at execution (DNS rebinding since construction).
+        try:
+            self.base_url = validate_custom_base_url(self.base_url) or self.base_url
+        except ValueError as exc:
+            raise EmbeddingProviderError(
+                "embedding base URL failed execution-time SSRF validation"
+            ) from exc
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"

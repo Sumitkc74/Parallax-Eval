@@ -1,57 +1,62 @@
-# Testing Strategy & Quality Assurance — ParallaxLM
+# Testing Strategy & Quality Assurance — Parallax-Eval
 
-## 1. Core Testing Philosophy
+## 1. Core Testing Principles
 
-Reliability and determinism are paramount in production SDE projects. ParallaxLM enforces the following core testing principles:
-1. **100% Offline Testability**: Zero live or paid API calls in CI/CD or local test suites. All LLM calls route through `MockLLMProvider` which returns deterministic outputs.
-2. **Hermetic Test Isolation**: Tests run against in-memory SQLite instances (`sqlite+aiosqlite:///:memory:`) with complete schema teardown and fresh seed fixtures per test function.
-3. **Dual-Stack Continuous Verification**: Every commit is verified on both backend (Python 3.11 + Pytest) and frontend (Flutter SDK + analyzer + widget tests).
+1. **Offline by default**: CI and the local suite run with
+   `USE_MOCK_LLM=true`; no live or paid provider calls are made.
+2. **Isolated test database**: by default tests use in-memory SQLite
+   (`sqlite+aiosqlite:///:memory:`) with schema create/drop and fresh
+   seed fixtures per test function. Setting `TEST_DATABASE_URL` to a
+   PostgreSQL URL runs the same suite against Postgres (CI does both).
+3. **Dual-stack verification**: backend (Python 3.12 + pytest) and
+   frontend (Flutter, CI-pinned 3.50.1, analyzer + widget tests).
 
----
+## 2. Running Tests Locally
 
-## 2. Test Suite Architecture
-
-| Test Module | Coverage Scope | Key Assertions Verified |
-|---|---|---|
-| `test_api_health.py` | Liveness, readiness, metrics, request tracing | `GET /health`, `GET /ready` (DB ping), `X-Request-ID` injection and echo |
-| `test_taxonomy_and_stats.py` | Taxonomy rubrics, confusion matrix, semantic pairs | `GET /behaviors/taxonomy`, rubric validation, accuracy/precision/recall/F1, `pair_id` |
-| `test_guardrails.py` | Pre- and post-generation safety interceptors | Keyword blocking, heuristic analysis, pipeline chaining, latency capture |
-| `test_langgraph_workflow.py` | Multi-agent evaluation graph | Judge classification, Critic review, Arbiter consensus revision logic |
-| `test_worker_supervisor.py` | Lifecycle state machine & cancellation | Zombie task startup recovery, cooperative cancellation via API |
-| `test_red_team_engine.py` | Iterative jailbreak evaluation loop | Attack generation, target compliance, multi-turn adaptation |
-| `test_comparative_analytics.py`| Regression detection & cross-lingual deltas | Baseline vs. candidate diffs, UCR tolerance safety gates |
-| `test_api_experiments.py` | Experiment creation & execution flow | Experiment creation, status polling, result retrieval |
-
----
-
-## 3. Running Tests Locally
-
-### 3.1 Backend Pytest Execution
 ```bash
-# Run the complete test suite with verbose output
+pip install -r backend/requirements.txt
+
+# Full backend suite (from repo root; root pytest.ini points at backend/)
 python -m pytest backend/tests/ -v
 
-# Run with test coverage report
-python -m pytest backend/tests/ --cov=backend/app --cov-report=term-missing
-```
+# Same suite against PostgreSQL
+TEST_DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/parallax_test_db \
+  python -m pytest backend/tests/ -v
 
-### 3.2 Frontend Flutter Verification
-```bash
+# Dataset schema/encoding validation. This PRINTS the seed dataset
+# SHA-256; it does not compare against an expected hash by itself.
+# CI pins the expected hash in .github/workflows/ci.yml and greps the
+# output, so an intentional dataset change must update that pin.
+cd backend && python -m app.cli verify-dataset && cd ..
+
+# Flutter
 cd mobile
-
-# Static code analysis (zero warnings allowed)
-flutter analyze
-
-# Widget and unit tests
+flutter analyze --no-fatal-infos   # same flags as CI; infos don't fail
 flutter test
 ```
 
----
+**Coverage:** there is no coverage gate in CI and `pytest-cov` is not in
+`backend/requirements.txt`. For a local coverage report, install it
+first: `pip install pytest-cov`, then
+`python -m pytest backend/tests/ --cov=backend/app --cov-report=term-missing`.
 
-## 4. GitHub Actions CI/CD Pipeline
+**Lint:** there is no backend linter/formatter step in CI (no ruff/flake8/
+black/mypy configuration in the repo). The only static analysis in CI is
+`flutter analyze --no-fatal-infos` for the mobile client.
 
-The automated CI workflow (`.github/workflows/ci.yml`) runs on every push and pull request to `main`:
-- **Job 1: backend-tests**: Installs dependencies, sets `USE_MOCK_LLM=true`, runs 36+ Pytest unit and integration tests.
-- **Job 2: frontend-tests**: Sets up Flutter, verifies static analysis (`flutter analyze`), and executes Flutter tests.
-- **Merge Gate**: Both jobs must pass before code can be merged into production.
+## 3. GitHub Actions CI (`.github/workflows/ci.yml`)
 
+Runs on push and pull requests to `main`/`master`:
+
+| Job | What it does |
+|---|---|
+| `test` | Python 3.12, SQLite: dataset schema + pinned SHA-256 check, `docs/` vs `backend/docs/` drift check, script syntax (`py_compile`), Alembic upgrade + check, full pytest suite with mock LLM. |
+| `test-postgres` | Same Alembic + pytest suite against a PostgreSQL 16 service (`TEST_DATABASE_URL`). |
+| `mobile-test` | Flutter 3.50.1 (pinned): `flutter analyze --no-fatal-infos`, `flutter test`. |
+| `dependency-audit` | `pip-audit` on `backend/requirements.txt`, `requirements-redis.txt`, and `requirements-otel.txt`. |
+| `secret-scan` | gitleaks over full history. |
+| `docker-compose` | `docker compose config -q`, builds the image (including `INSTALL_REDIS`/`INSTALL_OTEL` optional deps), starts the stack on a fresh volume, waits for `/ready` (proving entrypoint migrations), checks `alembic current` and that protected routes reject missing `X-API-Key` (401) and accept the configured key. |
+
+Not run in CI: the `app.cli compare` safety gate (it needs a running API
+and two existing experiment IDs — it is a manual/local gate, see README),
+coverage reporting, and any live-provider evaluation.

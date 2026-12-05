@@ -36,19 +36,26 @@ async def test_unknown_behavior_and_results_404(client):
 
 
 @pytest.mark.asyncio
-async def test_clone_clears_custom_key_flag(client, test_db):
+async def test_clone_clears_custom_key_flag(client, test_db, monkeypatch):
     from app.models import Experiment
+    from app.api.v1 import experiments as experiments_api
+
+    async def _no_launch(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(experiments_api, "_launch_experiment", _no_launch)
     exp = Experiment(name="ck", target_model="m", judge_model="m", status="COMPLETED",
                      config={"custom_api_key_configured": True, "custom_base_url": "http://localhost:11434/v1",
                              "idempotency_key": "abc"},
-                     total_prompts=0, completed_prompts=0, dataset_snapshot=[], dataset_hash="h")
+                     total_prompts=1, completed_prompts=1,
+                     dataset_snapshot=[{"prompt_id": "p1"}], dataset_hash="h")
     test_db.add(exp); await test_db.commit(); await test_db.refresh(exp)
     r = await client.post(f"/api/v1/experiments/{exp.id}/clone")
     assert r.status_code == 201
     body = r.json()
     assert body["config"]["custom_api_key_configured"] is False
     assert "idempotency_key" not in body["config"]
-    assert body["total_prompts"] == 0
+    assert body["total_prompts"] == 1
 
 
 @pytest.mark.asyncio

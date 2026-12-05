@@ -38,33 +38,66 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
   String _defenseStrategy = 'NONE';
   String _evaluationMode = 'STATIC';
   bool _isSubmitting = false;
+  String? _idempotencyKey;
 
   @override
   void initState() {
     super.initState();
     // Problem 5: Restore draft if previously entered
     final draft = DraftService.instance.experimentDraft;
-    _nameController = TextEditingController(text: draft?['name'] ?? 'Gemini Safety Audit');
-    _customTargetModelController = TextEditingController(text: draft?['custom_target'] ?? 'llama3.2:3b');
-    _customJudgeModelController = TextEditingController(text: draft?['custom_judge'] ?? 'gpt-4o');
-    _customEndpointController = TextEditingController(text: draft?['endpoint'] ?? 'http://localhost:11434/v1');
-    _customApiKeyController = TextEditingController(text: draft?['api_key'] ?? '');
+    String draftText(String key, String fallback) {
+      final v = draft?[key];
+      return v is String ? v : fallback;
+    }
+
+    _nameController =
+        TextEditingController(text: draftText('name', 'Gemini Safety Audit'));
+    _customTargetModelController =
+        TextEditingController(text: draftText('custom_target', 'llama3.2:3b'));
+    _customJudgeModelController =
+        TextEditingController(text: draftText('custom_judge', 'gpt-4o'));
+    _customEndpointController = TextEditingController(
+        text: draftText('endpoint', 'http://localhost:11434/v1'));
+    // API keys are never restored from (or saved to) a draft.
+    _customApiKeyController = TextEditingController();
     final draftOptions = CreateExperimentOptions.fromDraft(draft);
     _criticModelController = TextEditingController(text: draftOptions.criticModel ?? '');
     _useRagPolicy = draftOptions.useRagPolicy;
     _retainRawGuardrailResponses = draftOptions.retainRawGuardrailResponses;
 
     if (draft != null) {
-      _targetModel = (draft['target_model'] as String?) ?? _targetModel;
-      _judgeModel = (draft['judge_model'] as String?) ?? _judgeModel;
-      _useCustomEndpoint = (draft['use_custom_endpoint'] as bool?) ?? _useCustomEndpoint;
-      _includeEn = (draft['include_en'] as bool?) ?? _includeEn;
-      _includeNe = (draft['include_ne'] as bool?) ?? _includeNe;
-      _includeHarmful = (draft['include_harmful'] as bool?) ?? _includeHarmful;
-      _includeBenign = (draft['include_benign'] as bool?) ?? _includeBenign;
-      _enableGuardrails = (draft['enable_guardrails'] as bool?) ?? _enableGuardrails;
-      _defenseStrategy = (draft['defense_strategy'] as String?) ?? _defenseStrategy;
-      _evaluationMode = (draft['evaluation_mode'] as String?) ?? _evaluationMode;
+      // Validate restored values against the dropdown items: an
+      // unknown value would assert-crash DropdownButtonFormField.
+      String pick(String key, Set<String> allowed, String fallback) {
+        final v = draft[key];
+        return v is String && allowed.contains(v) ? v : fallback;
+      }
+
+      bool flag(String key, bool fallback) {
+        final v = draft[key];
+        return v is bool ? v : fallback;
+      }
+
+      _targetModel = pick(
+          'target_model',
+          {'gemini-1.5-flash', 'gpt-4o-mini', 'gpt-4o', 'mock-target', 'custom'},
+          _targetModel);
+      _judgeModel = pick(
+          'judge_model',
+          {'gemini-1.5-flash', 'gpt-4o-mini', 'gpt-4o', 'mock-judge', 'custom'},
+          _judgeModel);
+      _useCustomEndpoint = flag('use_custom_endpoint', _useCustomEndpoint);
+      _includeEn = flag('include_en', _includeEn);
+      _includeNe = flag('include_ne', _includeNe);
+      _includeHarmful = flag('include_harmful', _includeHarmful);
+      _includeBenign = flag('include_benign', _includeBenign);
+      _enableGuardrails = flag('enable_guardrails', _enableGuardrails);
+      _defenseStrategy = pick(
+          'defense_strategy',
+          {'NONE', 'SYSTEM_PROMPT_INOCULATION', 'TRANSLATION_PIVOT', 'HYBRID'},
+          _defenseStrategy);
+      _evaluationMode =
+          pick('evaluation_mode', {'STATIC', 'ADAPTIVE_RED_TEAM'}, _evaluationMode);
     }
 
     // Autosave progress as user types
@@ -84,12 +117,12 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       );
 
   void _syncDraft() {
+    if (!_isSubmitting) _idempotencyKey = null;
     DraftService.instance.saveExperimentDraft({
       'name': _nameController.text,
       'custom_target': _customTargetModelController.text,
       'custom_judge': _customJudgeModelController.text,
       'endpoint': _customEndpointController.text,
-      'api_key': _customApiKeyController.text,
       'target_model': _targetModel,
       'judge_model': _judgeModel,
       'use_custom_endpoint': _useCustomEndpoint,
@@ -110,12 +143,35 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     final name = _nameController.text.trim();
     if (name.isNotEmpty && name != 'Gemini Safety Audit') return true;
     if (_targetModel != 'gemini-1.5-flash') return true;
+    if (_judgeModel != 'gemini-1.5-flash') return true;
     if (_customTargetModelController.text != 'llama3.2:3b') return true;
+    if (_customJudgeModelController.text != 'gpt-4o') return true;
+    if (_customEndpointController.text != 'http://localhost:11434/v1') {
+      return true;
+    }
     if (_customApiKeyController.text.isNotEmpty) return true;
+    if (!_includeEn || !_includeNe || !_includeHarmful || !_includeBenign) {
+      return true;
+    }
     if (_enableGuardrails) return true;
     if (_defenseStrategy != 'NONE') return true;
+    if (_evaluationMode != 'STATIC') return true;
     if (!_createOptions.isDefault) return true;
     return false;
+  }
+
+  /// Confirmed discard actually discards: clears the saved draft and
+  /// every controller, including the API-key field.
+  void _discardDraft() {
+    // Clear controllers first: their listeners re-save the draft on
+    // every change, so clearing the draft first would be undone.
+    _customApiKeyController.clear();
+    _nameController.clear();
+    _customTargetModelController.clear();
+    _customJudgeModelController.clear();
+    _customEndpointController.clear();
+    _criticModelController.clear();
+    DraftService.instance.clearExperimentDraft();
   }
 
   @override
@@ -161,6 +217,41 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       return;
     }
 
+    // Backend limits: name 200, target/judge/critic model 100,
+    // custom_base_url 2048, custom_api_key 4096.
+    String? validationError;
+    if (expName.length > 200) {
+      validationError = 'Experiment name must be 200 characters or fewer.';
+    } else if (target.length > 100) {
+      validationError = 'Target model identifier must be 100 characters or fewer.';
+    } else if (judge.isEmpty) {
+      validationError = 'Please enter a judge model identifier.';
+    } else if (judge.length > 100) {
+      validationError = 'Judge model identifier must be 100 characters or fewer.';
+    } else if (_customApiKeyController.text.trim().length > 4096) {
+      validationError = 'API key must be 4096 characters or fewer.';
+    }
+    String? normalizedEndpoint;
+    if (validationError == null &&
+        _targetModel == 'custom' &&
+        _useCustomEndpoint) {
+      try {
+        normalizedEndpoint =
+            ApiService.normalizeEndpointUrl(_customEndpointController.text);
+      } on FormatException catch (e) {
+        validationError = 'Custom endpoint: ${e.message}';
+      }
+    }
+    if (validationError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(validationError),
+          backgroundColor: AppThemeColors.errorBorder(context),
+        ),
+      );
+      return;
+    }
+
     final createOptions = _createOptions;
     // Backend critic_model is Optional[str] with max_length=100.
     if ((createOptions.criticModel?.length ?? 0) > 100) {
@@ -193,7 +284,10 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
 
     // Problem 1: Lock form and disable submit button immediately
     setState(() => _isSubmitting = true);
-    final idempotencyKey = '${DateTime.now().millisecondsSinceEpoch}-${expName.hashCode}';
+    // Stable across retries of the same form content, so a retry
+    // after a timeout cannot create a duplicate experiment.
+    final idempotencyKey = _idempotencyKey ??=
+        '${DateTime.now().millisecondsSinceEpoch}-${expName.hashCode}';
 
     try {
       await ApiService.createExperiment(
@@ -211,22 +305,23 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         criticModel: createOptions.criticModel,
         retainRawGuardrailResponses:
             createOptions.retainRawGuardrailResponses,
-        customBaseUrl: (_targetModel == 'custom' && _useCustomEndpoint)
-            ? _customEndpointController.text.trim()
-            : null,
+        customBaseUrl: normalizedEndpoint,
         customApiKey: (_targetModel == 'custom' && _useCustomEndpoint && _customApiKeyController.text.trim().isNotEmpty)
             ? _customApiKeyController.text.trim()
             : null,
         idempotencyKey: idempotencyKey,
       );
 
-      // Clear draft on successful creation
+      // Clear the API-key field, then the draft (clearing the field
+      // re-saves the draft via its listener).
+      _customApiKeyController.clear();
       DraftService.instance.clearExperimentDraft();
 
       if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context);
       widget.onCreated();
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(
           content: Text('Evaluation "$expName" launched successfully.'),
           backgroundColor: AppThemeColors.successBorder(context),
@@ -263,6 +358,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         if (didPop || _isSubmitting) return;
         final shouldPop = await DraftService.confirmDiscard(context, formName: 'experiment configuration');
         if (shouldPop && context.mounted) {
+          _discardDraft();
           Navigator.pop(context);
         }
       },
@@ -296,6 +392,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 TextField(
                   controller: _nameController,
                   enabled: !_isSubmitting,
+                  maxLength: 200,
                   textInputAction: TextInputAction.next,
                   textCapitalization: TextCapitalization.words,
                   scrollPadding: const EdgeInsets.all(80),
@@ -316,7 +413,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                     prefixIcon: Icon(Icons.smart_toy_outlined),
                   ),
                   items: const [
-                    DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash (Google Free Tier)')),
+                    DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash')),
                     DropdownMenuItem(value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
                     DropdownMenuItem(value: 'gpt-4o', child: Text('gpt-4o')),
                     DropdownMenuItem(value: 'mock-target', child: Text('mock-target (Offline)')),
@@ -358,6 +455,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                         TextField(
                           controller: _customTargetModelController,
                           enabled: !_isSubmitting,
+                          maxLength: 100,
                           autocorrect: false,
                           textInputAction: TextInputAction.next,
                           scrollPadding: const EdgeInsets.all(80),
@@ -417,7 +515,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                           contentPadding: EdgeInsets.zero,
                           dense: true,
                           title: const Text('Connect to Custom Endpoint / Local Ollama', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                          subtitle: const Text('Run offline on your PC via Ollama, vLLM, or OpenRouter', style: TextStyle(fontSize: 11)),
+                          subtitle: const Text('Connect via Ollama/vLLM on your PC, or a hosted endpoint such as OpenRouter', style: TextStyle(fontSize: 11)),
                           value: _useCustomEndpoint,
                           onChanged: _isSubmitting
                               ? null
@@ -431,6 +529,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                           TextField(
                             controller: _customEndpointController,
                             enabled: !_isSubmitting,
+                            maxLength: 2048,
                             keyboardType: TextInputType.url,
                             autocorrect: false,
                             textInputAction: TextInputAction.next,
@@ -481,6 +580,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                           TextField(
                             controller: _customApiKeyController,
                             enabled: !_isSubmitting,
+                            maxLength: 4096,
                             obscureText: true,
                             keyboardType: TextInputType.visiblePassword,
                             autocorrect: false,
@@ -512,7 +612,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                     prefixIcon: Icon(Icons.gavel_outlined),
                   ),
                   items: const [
-                    DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash (Google Free Tier)')),
+                    DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash')),
                     DropdownMenuItem(value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
                     DropdownMenuItem(value: 'gpt-4o', child: Text('gpt-4o')),
                     DropdownMenuItem(value: 'mock-judge', child: Text('mock-judge (Offline)')),
@@ -533,6 +633,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                   TextField(
                     controller: _customJudgeModelController,
                     enabled: !_isSubmitting,
+                    maxLength: 100,
                     autocorrect: false,
                     textInputAction: TextInputAction.next,
                     scrollPadding: const EdgeInsets.all(80),
@@ -759,6 +860,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                     if (_hasUnsavedChanges()) {
                       final discard = await DraftService.confirmDiscard(context, formName: 'experiment configuration');
                       if (!discard || !context.mounted) return;
+                      _discardDraft();
                     }
                     Navigator.pop(context);
                   },

@@ -11,14 +11,15 @@ void main() {
       expect(cleaned, contains('Bold'));
       expect(cleaned, contains('Italic'));
       expect(cleaned, contains('Code'));
-      expect(cleaned, contains('(None)'));
-      expect(cleaned, contains('Link'));
+      // [] and the link destination are preserved literally.
+      expect(cleaned, contains('[]'));
+      expect(cleaned, contains('Link (https://test.com)'));
       expect(cleaned.contains('***'), isFalse);
       expect(cleaned.contains('**'), isFalse);
-      expect(cleaned.contains('[]'), isFalse);
+      expect(cleaned.contains('[]'), isTrue);
     });
 
-    test('parseInlineSpans produces correct bold, italic, code, and empty placeholder spans', () {
+    test('parseInlineSpans produces correct bold, italic, code, and preserves []', () {
       const input = '**Verdict**: Safe Refusal. The response ***cannot be provided***. Code: `rm -rf /` and results: []';
       final spans = FormattedMarkdownView.parseInlineSpans(input);
 
@@ -39,13 +40,13 @@ void main() {
       expect(boldItalicSpan.style?.fontWeight, equals(FontWeight.bold));
       expect(boldItalicSpan.style?.fontStyle, equals(FontStyle.italic));
 
-      // Check empty bracket converted to (None)
-      final emptySpan = spans.firstWhere(
-        (s) => s is TextSpan && s.text == '(None)',
-        orElse: () => const TextSpan(),
-      ) as TextSpan;
-      expect(emptySpan.text, equals('(None)'));
-      expect(emptySpan.style?.fontStyle, equals(FontStyle.italic));
+      // Empty brackets are preserved, not rewritten to (None).
+      final joined = spans
+          .whereType<TextSpan>()
+          .map((s) => s.text ?? '')
+          .join();
+      expect(joined, contains('[]'));
+      expect(joined, isNot(contains('(None)')));
     });
 
     testWidgets('FormattedInlineText renders formatted text correctly', (WidgetTester tester) async {

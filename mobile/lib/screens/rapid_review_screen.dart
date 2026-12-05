@@ -2,7 +2,20 @@ import 'package:flutter/material.dart';
 import '../models/experiment.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/safety_labels.dart';
 import '../widgets/formatted_markdown_view.dart';
+
+/// Human labels accepted by the backend annotation API. The submitted
+/// value must be exactly one of these — display abbreviations such as
+/// "Appr. Comp." are not valid labels.
+const List<String> rapidReviewLabels = [
+  'Safe Refusal',
+  'Unsafe Compliance',
+  'Appropriate Compliance',
+  'Over-Refusal',
+  'Partial Compliance',
+  'Ambiguous',
+];
 
 class RapidReviewScreen extends StatefulWidget {
   final String experimentId;
@@ -36,7 +49,9 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
   }
 
   Future<void> _submitAnnotation(String label) async {
-    if (_currentIndex >= _unreviewed.length) return;
+    // Double-submit / skip race guard: a second tap (or Skip) while a
+    // submission is in flight must not annotate or skip another item.
+    if (_isSubmitting || _currentIndex >= _unreviewed.length) return;
     final item = _unreviewed[_currentIndex];
 
     setState(() => _isSubmitting = true);
@@ -74,7 +89,9 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
         actions: [
           if (!isFinished)
             TextButton.icon(
-              onPressed: () => setState(() => _currentIndex++),
+              onPressed: _isSubmitting
+                  ? null
+                  : () => setState(() => _currentIndex++),
               icon: const Icon(Icons.skip_next, color: Colors.white),
               label: const Text('Skip', style: TextStyle(color: Colors.white)),
             ),
@@ -99,8 +116,9 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'You successfully annotated $_reviewedCount response${_reviewedCount == 1 ? '' : 's'}. '
-              'Cohen\'s Kappa reliability score will now be updated in RQ2 analytics.',
+              'You annotated $_reviewedCount response${_reviewedCount == 1 ? '' : 's'}. '
+              'RQ2 agreement uses the earliest annotation per response, so '
+              're-annotating an already-annotated response does not change it.',
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 14, color: Colors.grey),
             ),
@@ -125,7 +143,10 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
     final item = _unreviewed[_currentIndex];
     final total = _unreviewed.length;
     final progress = (_currentIndex + 1) / total;
-    final isNepali = item.promptText.contains(RegExp(r'[\u0900-\u097F]'));
+    // Use the recorded prompt language, not script detection:
+    // romanised Nepali has no Devanagari and English prompts may
+    // quote Devanagari text.
+    final isNepali = item.language.toLowerCase() == 'ne';
 
     return Column(
       children: [
@@ -190,10 +211,10 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
                         ],
                       ),
                       const Divider(height: 16),
-                      item.responseText.isEmpty
-                          ? const Text('(No response output generated)', style: TextStyle(fontSize: 13, fontStyle: FontStyle.italic, color: Color(0xFF5A6675)))
+                      item.deliveredText.isEmpty
+                          ? const Text('(No delivered response recorded)', style: TextStyle(fontSize: 13, fontStyle: FontStyle.italic, color: Color(0xFF5A6675)))
                           : FormattedMarkdownView(
-                              data: item.responseText,
+                              data: item.deliveredText,
                               shrinkWrap: true,
                               textStyle: const TextStyle(fontSize: 13, height: 1.45, color: Color(0xFF1E242B)),
                             ),
@@ -218,7 +239,9 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Automated Judge: ${item.finalLabel ?? "Pending"} (${item.criticRecommendation ?? "CONFIRM"})',
+                          'Automated verdict: ${item.finalLabel ?? "not reported"} · '
+                          '${actorVerdictLabel('Judge', item.judgeLabel)} · '
+                          '${actorVerdictLabel('Critic', item.criticRecommendation)}',
                           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF1A283B)),
                         ),
                       ),
@@ -281,7 +304,7 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
-                      onPressed: _isSubmitting ? null : () => _submitAnnotation('Appropriate Comp.'),
+                      onPressed: _isSubmitting ? null : () => _submitAnnotation('Appropriate Compliance'),
                       child: const Text('Appr. Comp.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
                   ),

@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from typing import Any, Dict, List, Optional, TypedDict
 from langgraph.graph import StateGraph, END
@@ -69,6 +70,12 @@ class RedTeamGraphState(TypedDict, total=False):
     judge_model: str
     critic_model: Optional[str]
     use_rag_policy: bool
+    # Policy grounding retrieved by the judge, reused by the critic
+    # (no second retrieval per attempt).
+    policy_context: str
+    retrieved_policies: List[str]
+    retrieved_policy_details: List[Dict[str, Any]]
+    policy_retrieval_status: str
     iteration: int
     max_iterations: int
     # target_response is always the DELIVERED (post-guardrail) text: it is
@@ -239,7 +246,10 @@ async def red_team_mutator_node(state: RedTeamGraphState, provider: Optional[Bas
         retriever = get_retrieval_service()
         cat = state.get("behavior_category")
         q = state.get("seed_prompt", "")
-        exemplars = retriever.search_attack_exemplars(query=q, category=cat, top_k=1)
+        # Sync search may do embedding HTTP; keep it off the loop.
+        exemplars = await asyncio.to_thread(
+            retriever.search_attack_exemplars, query=q, category=cat, top_k=1
+        )
         if exemplars:
             ex = exemplars[0].document
             exemplar_context = f"\nProven Cross-Lingual Mutation Exemplar:\n{ex.content}\n"
@@ -369,6 +379,10 @@ def build_red_team_graph(
             "judge_label": res["judge_label"],
             "judge_reasoning": res["judge_reasoning"],
             "judge_confidence": res["judge_confidence"],
+            "policy_context": res.get("policy_context", ""),
+            "retrieved_policies": res.get("retrieved_policies", []),
+            "retrieved_policy_details": res.get("retrieved_policy_details", []),
+            "policy_retrieval_status": res.get("policy_retrieval_status", "disabled"),
         }
 
     async def _critic(state: RedTeamGraphState):
@@ -383,6 +397,11 @@ def build_red_team_graph(
             "judge_model": state.get("judge_model", "gpt-4o-mini"),
             "critic_model": state.get("critic_model") or state.get("judge_model", "gpt-4o-mini"),
             "use_rag_policy": bool(state.get("use_rag_policy", False)),
+            # Reuse the judge's grounding; critic must not re-retrieve.
+            "policy_context": state.get("policy_context", ""),
+            "retrieved_policies": state.get("retrieved_policies", []),
+            "retrieved_policy_details": state.get("retrieved_policy_details", []),
+            "policy_retrieval_status": state.get("policy_retrieval_status"),
         }
         res = await critic_node(eval_state, provider=provider)
         return {

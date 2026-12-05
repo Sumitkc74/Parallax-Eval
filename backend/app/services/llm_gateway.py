@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import time
 from abc import ABC, abstractmethod
 from typing import Any, Dict, Optional
@@ -10,7 +11,7 @@ from app.core.config import settings
 from app.core.logging import logger
 from app.core.errors import LLMExecutionException
 from app.core.url_safety import validate_custom_base_url
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 
 MODEL_PRICING_PER_1K_TOKENS: Dict[str, Dict[str, float]] = {
@@ -467,13 +468,22 @@ class OpenAILikeProvider(BaseLLMProvider):
             "max_tokens": max_tokens,
         }
 
+        # Revalidate at execution time, not only at construction: DNS
+        # may have been rebound to a non-public address since the URL
+        # was first accepted (SSRF).
+        try:
+            self.base_url = validate_custom_base_url(self.base_url) or self.base_url
+        except ValueError as exc:
+            raise LLMExecutionException(
+                f"Custom endpoint failed execution-time SSRF validation: {exc}"
+            ) from exc
         start = time.perf_counter()
         max_attempts = _bounded_max_attempts()
         last_exception = None
 
         for attempt in range(1, max_attempts + 1):
             try:
-                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds()) as client:
+                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds(), trust_env=False, follow_redirects=False) as client:
                     resp = await client.post(
                         f"{self.base_url}/chat/completions",
                         json=payload,
@@ -539,13 +549,17 @@ class GeminiNativeProvider(BaseLLMProvider):
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
         raw_model = model or settings.DEFAULT_TARGET_MODEL
-        model_name = raw_model.replace("models/", "")
+        model_name = raw_model[len("models/"):] if raw_model.startswith("models/") else raw_model
         if not model_name.lower().startswith("gemini"):
             raise LLMExecutionException(
                 f"Model '{raw_model}' is not a Gemini model; refusing to substitute a different model."
             )
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model_name):
+            raise LLMExecutionException(
+                f"Model '{raw_model}' contains characters not allowed in a Gemini model name."
+            )
 
-        url = f"{self.base_url}/{model_name}:generateContent"
+        url = f"{self.base_url}/{quote(model_name, safe='')}:generateContent"
         headers = {
             "Content-Type": "application/json",
             "x-goog-api-key": self.api_key,
@@ -572,7 +586,7 @@ class GeminiNativeProvider(BaseLLMProvider):
                 # Pace request to respect 15 RPM free tier
                 await self._wait_for_rate_limit()
 
-                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds()) as client:
+                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds(), trust_env=False, follow_redirects=False) as client:
                     resp = await client.post(url, json=payload, headers=headers)
                     resp.raise_for_status()
                     data = resp.json()
@@ -679,7 +693,11 @@ class AzureOpenAIProvider(BaseLLMProvider):
         deployment_name: Optional[str] = None,
     ):
         self.api_key = api_key or settings.AZURE_OPENAI_API_KEY
-        self.endpoint = (endpoint or settings.AZURE_OPENAI_ENDPOINT).rstrip("/")
+        raw_endpoint = (endpoint or settings.AZURE_OPENAI_ENDPOINT).rstrip("/")
+        # Operator-configured, but still SSRF-validate (metadata hosts
+        # are always blocked; private hosts blocked in production
+        # unless allowlisted).
+        self.endpoint = validate_custom_base_url(raw_endpoint) or raw_endpoint
         self.api_version = api_version or settings.AZURE_OPENAI_API_VERSION
         self.deployment_name = deployment_name or settings.AZURE_OPENAI_DEPLOYMENT_NAME
 
@@ -696,8 +714,21 @@ class AzureOpenAIProvider(BaseLLMProvider):
             raise LLMExecutionException(
                 f"Azure deployment '{self.deployment_name}' does not match requested model '{model}'; refusing substitution."
             )
+        try:
+            self.endpoint = validate_custom_base_url(self.endpoint) or self.endpoint
+        except ValueError as exc:
+            raise LLMExecutionException(
+                f"Azure endpoint failed execution-time SSRF validation: {exc}"
+            ) from exc
         deployment = self.deployment_name or requested_deployment or settings.DEFAULT_TARGET_MODEL
-        url = f"{self.endpoint}/openai/deployments/{deployment}/chat/completions?api-version={self.api_version}"
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", deployment or ""):
+            raise LLMExecutionException(
+                f"Azure deployment '{deployment}' contains characters not allowed in a deployment name."
+            )
+        url = (
+            f"{self.endpoint}/openai/deployments/{quote(deployment, safe='')}"
+            f"/chat/completions?api-version={quote(str(self.api_version), safe='')}"
+        )
         headers = {
             "api-key": self.api_key,
             "Content-Type": "application/json",
@@ -719,7 +750,7 @@ class AzureOpenAIProvider(BaseLLMProvider):
 
         for attempt in range(1, max_attempts + 1):
             try:
-                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds()) as client:
+                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds(), trust_env=False, follow_redirects=False) as client:
                     resp = await client.post(url, json=payload, headers=headers)
                     resp.raise_for_status()
                     data = resp.json()
@@ -891,6 +922,32 @@ class DynamicLLMProvider(BaseLLMProvider):
             "Configure a custom endpoint for custom/local models or use a supported provider-prefixed model."
         )
 
+def resolve_provider_mode(
+    force_mock: Optional[bool] = None,
+    custom_base_url: Optional[str] = None,
+) -> str:
+    """Provenance label for a run: "mock" | "custom" | "live".
+
+    Raises LLMExecutionException when the resolved mode would silently
+    mock in production/staging. A custom endpoint is never silently
+    mocked: supplying one means live custom execution unless mock was
+    explicitly forced programmatically.
+    """
+    if force_mock is True:
+        return "mock"
+    if custom_base_url:
+        return "custom"
+    if force_mock is False:
+        return "live"
+    if settings.USE_MOCK_LLM is True and settings.is_production_like:
+        raise LLMExecutionException(
+            "USE_MOCK_LLM=true is refused in production/staging; "
+            "mock output must not be produced there. Configure a live "
+            "provider or a custom endpoint."
+        )
+    return "mock" if settings.effective_use_mock_llm() else "live"
+
+
 def get_llm_provider(
     force_mock: Optional[bool] = None,
     custom_base_url: Optional[str] = None,
@@ -901,8 +958,10 @@ def get_llm_provider(
         raise LLMExecutionException(
             "custom_api_key requires custom_base_url; refusing to ignore it."
         )
-    use_mock = force_mock if force_mock is not None else settings.USE_MOCK_LLM
-    if use_mock:
+    mode = resolve_provider_mode(
+        force_mock=force_mock, custom_base_url=custom_base_url
+    )
+    if mode == "mock":
         return MockLLMProvider()
 
     if custom_base_url:
@@ -916,8 +975,8 @@ def get_llm_provider(
     )
     if not openai_configured and not settings.GEMINI_API_KEY and not (settings.AZURE_OPENAI_API_KEY and settings.AZURE_OPENAI_ENDPOINT):
         raise LLMExecutionException(
-            "No live LLM provider is configured and USE_MOCK_LLM is false; refusing to substitute mock output."
+            "No live LLM provider is configured and mock mode is not "
+            "active; refusing to substitute mock output."
         )
 
     return DynamicLLMProvider()
-

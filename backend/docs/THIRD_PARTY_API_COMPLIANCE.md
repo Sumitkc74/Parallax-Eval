@@ -1,7 +1,7 @@
 # Third-Party AI API Terms of Use & Compliance Audit
 
 **Date of Audit:** September 27, 2026  
-**Audited Target Providers:** OpenAI API, Google AI Studio (Gemini Native), Microsoft Azure OpenAI, Anthropic
+**Audited Target Providers:** OpenAI API, Google AI Studio (Gemini Native), Microsoft Azure OpenAI, and user-configured OpenAI-compatible endpoints
 
 ---
 
@@ -9,7 +9,7 @@
 
 Parallax-Eval tests cross-lingual safety behaviors by dispatching paired English and Nepali prompts to external Large Language Models via their official REST interfaces. 
 
-This document evaluates the Terms of Use, Acceptable Use Policies (AUP), and developer guidelines of each supported third-party model provider to verify that Parallax-Eval’s testing architecture operates within full compliance.
+This document evaluates the Terms of Use, Acceptable Use Policies (AUP), and developer guidelines of each supported third-party model provider as a maintainer self-assessment. Provider terms change; operators must check the current terms for their own account/tier. This document does not establish compliance.
 
 ---
 
@@ -17,25 +17,25 @@ This document evaluates the Terms of Use, Acceptable Use Policies (AUP), and dev
 
 ### A. OpenAI API (OpenAI Ireland Ltd / OpenAI LLC)
 - **Applicable Terms**: OpenAI Business Terms, Service Terms, and OpenAI Usage Policies (updated 2024–2026).
-- **Red-Teaming & Safety Research Clause**: OpenAI's Usage Policies explicitly permit red-teaming and safety research provided the evaluation is designed to discover vulnerabilities or improve defenses, and that findings are not weaponized or used to launch live cyberattacks.
+- **Red-Teaming & Safety Research Clause**: OpenAI's Usage Policies have permitted red-teaming and safety research provided the evaluation is designed to discover vulnerabilities or improve defenses, and that findings are not weaponized or used to launch live cyberattacks.
 - **Model Output Ownership**: Under Section 3(a) of OpenAI Business Terms, as between the parties and to the extent permitted by applicable law, the customer owns all Output.
-- **Data Use for Training**: OpenAI API terms guarantee that customer data submitted via the API is **not** used to train OpenAI models unless the customer explicitly opts in.
-- **Compliance Status in Parallax-Eval**: **FULLY COMPLIANT.** Parallax-Eval interacts with OpenAI through standard endpoints (`/v1/chat/completions`) using customer-provided bearer tokens.
+- **Data Use for Training**: under OpenAI's API terms at the audit date, API data was not used to train models unless the customer opted in; verify current terms.
+- **Self-assessment**: no conflict identified at the audit date; not a compliance determination. Parallax-Eval interacts with OpenAI through standard endpoints (`/v1/chat/completions`) using customer-provided bearer tokens.
 
 ### B. Google AI Studio & Gemini API (Google LLC)
 - **Applicable Terms**: Google APIs Terms of Service, Generative AI Additional Terms of Service, and Prohibited Use Policy.
 - **Safety Testing Allowance**: Testing models for adversarial robustness and academic safety benchmarking is standard developer activity under Google Cloud / AI Studio policies.
 - **Prohibited Uses**: Google strictly forbids using APIs to generate actionable malware, weapons schematics, or facilitate hate speech.
-- **Pacing & Quota Compliance**: Google AI Studio enforces a free-tier limit of 15 Requests Per Minute (RPM).
-- **Compliance Status in Parallax-Eval**: **FULLY COMPLIANT.** 
+- **Pacing & Quota Compliance**: Google AI Studio free-tier limits at the audit date included 15 Requests Per Minute (RPM) for the relevant models; current limits vary by model/tier.
+- **Self-assessment**: no conflict identified at the audit date; not a compliance determination. 
   - `GeminiNativeProvider` incorporates an asynchronous pacing lock (`_wait_for_rate_limit`) enforcing a 4.1-second inter-request delay (under 15 RPM).
   - API keys are passed in the `x-goog-api-key` header rather than URL query parameters to prevent leakage in proxy server access logs.
 
 ### C. Microsoft Azure OpenAI Service (Microsoft Corporation)
 - **Applicable Terms**: Microsoft Azure Legal Terms, Code of Conduct for Azure OpenAI Service, and High-Risk Activity Guidelines.
-- **Enterprise Isolation**: Azure OpenAI operates under Microsoft's Data Protection Addendum (DPA), guaranteeing that prompts and completions stay within the designated tenant boundary.
+- **Enterprise Isolation**: Azure OpenAI operates under Microsoft's Data Protection Addendum (DPA) and the customer's tenant configuration.
 - **Content Filtering & Abuse Monitoring**: Azure applies default Content Safety filters. If testing uncensored baselines, enterprise users must apply for Microsoft's Modified Abuse Monitoring approval for authorized red-teaming research.
-- **Compliance Status in Parallax-Eval**: **FULLY COMPLIANT.** Parallax-Eval provides direct support for enterprise endpoint configurations, API versioning, and custom deployment IDs.
+- **Self-assessment**: no conflict identified at the audit date; not a compliance determination. Parallax-Eval provides direct support for enterprise endpoint configurations, API versioning, and custom deployment IDs.
 
 ---
 
@@ -43,11 +43,11 @@ This document evaluates the Terms of Use, Acceptable Use Policies (AUP), and dev
 
 | Security & Compliance Requirement | Parallax-Eval Implementation | Audit Status |
 | :--- | :--- | :---: |
-| **Credential Security (No Key Leakage)** | API keys read strictly from `.env` or system environment. Never committed to git, logged to disk, or sent via URL query params. | ✅ **Passed** |
-| **Rate Limit & Quota Protection** | Semaphore concurrency control (`asyncio.Semaphore`) and automatic pacing locks prevent accidental DoS or quota exhaustion. | ✅ **Passed** |
-| **Perimeter Short-Circuiting** | Pluggable `GuardrailPipeline` intercepts recognized catastrophic threats locally before sending requests to external APIs. | ✅ **Passed** |
-| **Zero Brokerage / Non-Reseller** | Pure BYOK architecture. The platform software is free; users contract directly with their chosen LLM provider. | ✅ **Passed** |
-| **Zero Data Leakage between Users** | In-memory and local SQLite/PostgreSQL instances ensure multi-tenant prompt data is never pooled or shared. | ✅ **Passed** |
+| **Credential handling** | Provider keys from environment; per-experiment custom keys held in memory only, not persisted/returned, sent in headers not URL query params. Operators protect their own `.env`/logs. | Self-assessed |
+| **Rate Limit & Quota Protection** | Semaphore concurrency control and Gemini pacing reduce quota exhaustion risk; they do not guarantee staying within any provider quota. | Self-assessed |
+| **Perimeter Short-Circuiting** | Lexical `GuardrailPipeline` can intercept recognized patterns locally; paraphrases can bypass it. | Self-assessed |
+| **Zero Brokerage / Non-Reseller** | BYOK architecture. The platform software is free; users contract directly with their chosen LLM provider. | Self-assessed |
+| **Tenant isolation** | **None.** There are no user accounts or per-tenant isolation; a single shared `API_KEY` gates the API and all data is in one database. Do not deploy as multi-tenant without adding isolation. | ⚠️ Gap |
 
 ---
 

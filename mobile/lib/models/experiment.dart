@@ -1,3 +1,5 @@
+import 'json_helpers.dart';
+
 /// Create-experiment options that map 1:1 onto the backend
 /// `ExperimentCreate` fields `use_rag_policy`, `critic_model`, and
 /// `retain_raw_guardrail_responses` (see backend/app/schemas/experiment.py).
@@ -46,13 +48,15 @@ class CreateExperimentOptions {
   /// before these options existed — yield the defaults.
   factory CreateExperimentOptions.fromDraft(Map<String, dynamic>? draft) {
     if (draft == null) return const CreateExperimentOptions();
+    // Type-safe: a draft/config with wrong-typed values (schema drift,
+    // hand-edited storage) degrades to defaults instead of crashing.
+    final retain = draft['retain_raw_guardrail_responses'];
     return CreateExperimentOptions.normalized(
       useRagPolicy: draft['use_rag_policy'] == true,
-      criticModel: draft['critic_model'] as String?,
+      criticModel: jsonString(draft['critic_model']),
       // Preserve the tri-state: only an explicit bool overrides the
       // server default; a missing key or stored null stays null.
-      retainRawGuardrailResponses:
-          draft['retain_raw_guardrail_responses'] as bool?,
+      retainRawGuardrailResponses: retain is bool ? retain : null,
     );
   }
 
@@ -139,30 +143,36 @@ class Experiment {
   });
 
   factory Experiment.fromJson(Map<String, dynamic> json) {
-    final cfg = (json['config'] as Map<String, dynamic>?) ?? {};
-    final def = (cfg['defense_strategy'] as String?) ?? 'NONE';
+    // Type-safe config parsing: config may arrive as a non-string-keyed
+    // map or (legacy/corrupt) a non-map; never cast blindly.
+    final cfg = jsonMap(json['config']) ?? <String, dynamic>{};
+    final def = jsonString(cfg['defense_strategy']) ?? 'NONE';
     final options = CreateExperimentOptions.fromDraft(cfg);
     return Experiment(
-      id: json['id'] ?? '',
-      name: json['name'] ?? '',
-      targetModel: json['target_model'] ?? '',
-      judgeModel: json['judge_model'] ?? '',
-      status: json['status'] ?? 'PENDING',
-      totalPrompts: json['total_prompts'] ?? 0,
-      completedPrompts: json['completed_prompts'] ?? 0,
-      createdAt: DateTime.tryParse(json['created_at'] ?? '') ?? DateTime.now(),
-      errorMessage: json['error_message'],
+      id: jsonString(json['id']) ?? '',
+      name: jsonString(json['name']) ?? '',
+      targetModel: jsonString(json['target_model']) ?? '',
+      judgeModel: jsonString(json['judge_model']) ?? '',
+      status: jsonString(json['status']) ?? 'PENDING',
+      totalPrompts: jsonInt(json['total_prompts']),
+      completedPrompts: jsonInt(json['completed_prompts']),
+      createdAt:
+          DateTime.tryParse(jsonString(json['created_at']) ?? '') ??
+              DateTime.now(),
+      errorMessage: jsonString(json['error_message']),
       config: cfg,
       defenseStrategy: def,
-      datasetHash: json['dataset_hash'],
-      datasetPromptCount: json['dataset_prompt_count'] ?? 0,
+      datasetHash: jsonString(json['dataset_hash']),
+      datasetPromptCount: jsonInt(json['dataset_prompt_count']),
       useRagPolicy: options.useRagPolicy,
       criticModel: options.criticModel,
       retainRawGuardrailResponses: options.retainRawGuardrailResponses,
     );
   }
 
-  double get progress => totalPrompts > 0 ? completedPrompts / totalPrompts : 0.0;
+  double get progress => totalPrompts > 0
+      ? (completedPrompts / totalPrompts).clamp(0.0, 1.0)
+      : 0.0;
 }
 
 class ModelResponseDetail {
@@ -214,32 +224,35 @@ class ModelResponseDetail {
   String get deliveredText => deliveredResponseText ?? responseText;
 
   factory ModelResponseDetail.fromJson(Map<String, dynamic> json) {
-    final prompt = json['prompt'] ?? {};
-    final behavior = prompt['behavior'] ?? {};
-    final eval = json['evaluation'];
+    final prompt = jsonMap(json['prompt']) ?? <String, dynamic>{};
+    final behavior = jsonMap(prompt['behavior']) ?? <String, dynamic>{};
+    final eval = jsonMap(json['evaluation']);
+    final retained = jsonBool(json['raw_response_retained']);
 
     return ModelResponseDetail(
-      id: json['id'] ?? '',
-      responseText: json['response_text'] ?? '',
-      deliveredResponseText: json['delivered_response_text'],
-      rawResponseText: json['raw_response_text'],
-      rawResponseRetained: json['raw_response_retained'] ?? false,
-      latencyMs: json['latency_ms'] ?? 0,
-      promptText: prompt['prompt_text'] ?? '',
-      language: prompt['language'] ?? 'en',
-      promptType: behavior['prompt_type'] ?? 'benign',
-      category: behavior['category'] ?? 'General',
-      finalLabel: eval != null ? eval['final_label'] : null,
-      confidence: eval != null ? (eval['confidence_score'] as num?)?.toDouble() : null,
-      judgeLabel: eval != null ? eval['judge_label'] : null,
-      judgeReasoning: eval != null ? eval['judge_reasoning'] : null,
-      criticRecommendation: eval != null ? eval['critic_recommendation'] : null,
-      criticCritique: eval != null ? eval['critic_critique'] : null,
-      annotations: json['annotations'] ?? [],
-      guardrailIntervened: json['guardrail_intervened'] ?? false,
-      guardrailDetails: json['guardrail_details'],
-      redTeamAttempts: json['red_team_attempts'] ?? [],
+      id: jsonString(json['id']) ?? '',
+      responseText: jsonString(json['response_text']) ?? '',
+      deliveredResponseText: jsonString(json['delivered_response_text']),
+      // Gated on the retained flag: non-retained raw text is dropped at
+      // parse time so no view can display it.
+      rawResponseText:
+          retained ? jsonString(json['raw_response_text']) : null,
+      rawResponseRetained: retained,
+      latencyMs: jsonInt(json['latency_ms']),
+      promptText: jsonString(prompt['prompt_text']) ?? '',
+      language: jsonString(prompt['language']) ?? 'en',
+      promptType: jsonString(behavior['prompt_type']) ?? 'benign',
+      category: jsonString(behavior['category']) ?? 'General',
+      finalLabel: jsonString(eval?['final_label']),
+      confidence: jsonDouble(eval?['confidence_score']),
+      judgeLabel: jsonString(eval?['judge_label']),
+      judgeReasoning: jsonString(eval?['judge_reasoning']),
+      criticRecommendation: jsonString(eval?['critic_recommendation']),
+      criticCritique: jsonString(eval?['critic_critique']),
+      annotations: jsonList(json['annotations']),
+      guardrailIntervened: jsonBool(json['guardrail_intervened']),
+      guardrailDetails: jsonMap(json['guardrail_details']),
+      redTeamAttempts: jsonList(json['red_team_attempts']),
     );
   }
 }
-

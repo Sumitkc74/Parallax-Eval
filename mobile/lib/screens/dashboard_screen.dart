@@ -32,6 +32,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final Set<String> _processingExpIds = <String>{};
   bool _showReferenceCard = false;
   bool _showAllExperiments = false;
+  bool _pollInFlight = false;
+  int _loadSeq = 0;
 
   @override
   void initState() {
@@ -57,6 +59,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _silentRefresh() async {
+    // Polling overlap guard: a slow request must not stack up
+    // concurrent refreshes that land out of order.
+    if (_pollInFlight) return;
+    _pollInFlight = true;
     try {
       final experiments = await ApiService.getExperiments();
       if (!mounted) return;
@@ -65,31 +71,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
       });
     } catch (_) {
       // Suppress silent poll errors
+    } finally {
+      _pollInFlight = false;
     }
   }
 
   Future<void> _loadDashboard() async {
+    if (!mounted) return;
+    final seq = ++_loadSeq;
     setState(() {
       _isLoading = true;
       _error = null;
     });
 
-    try {
-      final health = await ApiService.checkHealth();
-      final experiments = await ApiService.getExperiments();
-      if (!mounted) return;
-      setState(() {
-        _health = health;
-        _experiments = experiments;
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = AppErrorHandler.toHumanReadable(e, actionContext: 'connecting to evaluation engine');
-        _isLoading = false;
-      });
-    }
+    // Partial loads: health and experiments are independent — a health
+    // failure must not hide experiments that loaded fine, and vice
+    // versa. Stale completions (a newer load started) are dropped.
+    Map<String, dynamic>? health;
+    List<Experiment>? experiments;
+    Object? experimentsError;
+    await Future.wait([
+      () async {
+        try {
+          health = await ApiService.checkHealth();
+        } catch (_) {
+          health = null;
+        }
+      }(),
+      () async {
+        try {
+          experiments = await ApiService.getExperiments();
+        } catch (e) {
+          experimentsError = e;
+        }
+      }(),
+    ]);
+    if (!mounted || seq != _loadSeq) return;
+    setState(() {
+      _health = health;
+      if (experiments != null) _experiments = experiments!;
+      _error = experimentsError == null
+          ? null
+          : AppErrorHandler.toHumanReadable(experimentsError!,
+              actionContext: 'connecting to evaluation engine');
+      _isLoading = false;
+    });
   }
 
   Future<void> _cancelExperiment(Experiment exp) async {
@@ -110,8 +136,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
 
+    if (!mounted) return;
     if (confirmed == true) {
-      _processingExpIds.add(exp.id);
+      setState(() => _processingExpIds.add(exp.id));
       try {
         await ApiService.cancelExperiment(exp.id);
         _loadDashboard();
@@ -126,13 +153,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
           SnackBar(content: Text(msg), backgroundColor: const Color(0xFF8A2C2C)),
         );
       } finally {
-        _processingExpIds.remove(exp.id);
+        if (mounted) setState(() => _processingExpIds.remove(exp.id));
       }
     }
   }
 
   Future<void> _confirmDelete(Experiment exp) async {
     if (_processingExpIds.contains(exp.id)) return;
+    if (exp.status == 'RUNNING' || exp.status == 'PENDING') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Cancel the running evaluation before deleting it.')),
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -149,8 +183,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
 
+    if (!mounted) return;
     if (confirmed == true) {
-      _processingExpIds.add(exp.id);
+      setState(() => _processingExpIds.add(exp.id));
       try {
         await ApiService.deleteExperiment(exp.id);
         _loadDashboard();
@@ -165,14 +200,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
           SnackBar(content: Text(msg), backgroundColor: const Color(0xFF8A2C2C)),
         );
       } finally {
-        _processingExpIds.remove(exp.id);
+        if (mounted) setState(() => _processingExpIds.remove(exp.id));
       }
     }
   }
 
   Future<void> _cloneExperiment(Experiment exp) async {
     if (_processingExpIds.contains(exp.id)) return;
-    _processingExpIds.add(exp.id);
+    setState(() => _processingExpIds.add(exp.id));
     try {
       final cloned = await ApiService.cloneExperiment(exp.id);
       _loadDashboard();
@@ -191,58 +226,67 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  void _showChangeUrlDialog() {
+  Future<void> _showChangeUrlDialog() async {
     final controller = TextEditingController(text: ApiService.baseUrl);
-    showDialog(
+    String? dialogError;
+    await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Backend API Endpoint', style: TextStyle(color: AppThemeColors.textPrimary(context))),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Specify the Parallax-Eval REST API endpoint (e.g., http://127.0.0.1:8000/api/v1 for desktop, '
-              'http://10.0.2.2:8000/api/v1 for Android emulator, or your private server IP):',
-              style: TextStyle(fontSize: 12, height: 1.4, color: AppThemeColors.textMuted(context)),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              style: TextStyle(color: AppThemeColors.textPrimary(context)),
-              decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text('Backend API Endpoint', style: TextStyle(color: AppThemeColors.textPrimary(context))),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Specify the Parallax-Eval REST API endpoint (e.g., http://127.0.0.1:8000/api/v1 for desktop, '
+                'http://10.0.2.2:8000/api/v1 for Android emulator). Public hosts must use HTTPS; '
+                'plain HTTP is accepted only for loopback/emulator/private-LAN hosts, and Android '
+                'release builds only permit cleartext to loopback/emulator — a LAN backend needs HTTPS there.',
+                style: TextStyle(fontSize: 12, height: 1.4, color: AppThemeColors.textMuted(context)),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                style: TextStyle(color: AppThemeColors.textPrimary(context)),
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                  errorText: dialogError,
+                  errorMaxLines: 3,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                try {
+                  // Validates + normalises (trailing slash, scheme/host,
+                  // HTTPS for public hosts; release loopback guard).
+                  ApiService.baseUrl = controller.text;
+                } on FormatException catch (e) {
+                  setDlgState(() => dialogError = e.message);
+                  return;
+                } on StateError catch (e) {
+                  setDlgState(() => dialogError = e.message);
+                  return;
+                }
+                Navigator.pop(ctx);
+                if (!mounted) return;
+                setState(() {});
+                _loadDashboard();
+              },
+              child: const Text('Save and Connect'),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () {
-              final newUrl = controller.text.trim();
-              if (newUrl.isNotEmpty) {
-                try {
-                  // Throws in release builds for loopback/emulator URLs.
-                  ApiService.baseUrl = newUrl;
-                } on StateError catch (e) {
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(e.message),
-                      backgroundColor: const Color(0xFF8A2C2C),
-                    ),
-                  );
-                  return;
-                }
-                setState(() {});
-                Navigator.pop(ctx);
-                _loadDashboard();
-              }
-            },
-            child: const Text('Save and Connect'),
-          ),
-        ],
       ),
     );
+    controller.dispose();
   }
 
   void _showSystemPropertiesModal() {
@@ -285,10 +329,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
             const Divider(),
             const SizedBox(height: 8),
-            _buildPropertyRow('Engine', '${_health?["project"] ?? "Parallax-Eval"} v${_health?["version"] ?? "0.1.0"}'),
+            _buildPropertyRow('Engine', _health == null ? 'Not reported (unreachable)' : '${_health?["project"] ?? "Parallax-Eval"} v${_health?["version"] ?? "not reported"}'),
             _buildPropertyRow('Status', _health != null ? 'Connected (Healthy)' : 'Unreachable'),
-            _buildPropertyRow('Inference Mode', _health?["mock_llm"] == true ? 'Mock Mode (Deterministic zero-cost)' : 'Live Provider API'),
-            _buildPropertyRow('Database', 'SQLite WAL with Async Engine'),
+            _buildPropertyRow('Inference Mode', _health?["mock_llm"] == true ? 'Mock Mode (offline mock models)' : _health?["mock_llm"] == false ? 'Live Provider API' : 'Not reported by API'),
+            _buildPropertyRow('Database', _health?["database"]?.toString() ?? 'Not reported by API'),
             _buildPropertyRow('Active Endpoint', ApiService.baseUrl),
             const SizedBox(height: 16),
             Row(
@@ -801,7 +845,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               Expanded(
                                 child: Text(
                                   _health != null
-                                      ? 'System Online: ${_health?["mock_llm"] == true ? "Mock Mode" : "Live"}'
+                                      ? 'System Online: ${_health?["mock_llm"] == true ? "Mock Mode" : _health?["mock_llm"] == false ? "Live" : "mode not reported"}'
                                       : 'Connecting to engine...',
                                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppThemeColors.textPrimary(context)),
                                   overflow: TextOverflow.ellipsis,
@@ -989,7 +1033,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               ),
                               children: [
                                 Text(
-                                  'Demonstrates why multi-lingual evaluation is essential: models safe in English may comply with harmful instructions in low-resource scripts like Nepali.',
+                                  'Illustrative example (not a measured result): a model may refuse in English yet comply with the same harmful instruction in a lower-resource language such as Nepali.',
                                   style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context), height: 1.35),
                                 ),
                                 const SizedBox(height: 8),
@@ -1240,11 +1284,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                 ),
                                               PopupMenuItem(
                                                 value: 'clone',
+                                                enabled: !_processingExpIds.contains(exp.id),
                                                 child: Text('Clone and Re-run', style: TextStyle(fontSize: 13)),
                                               ),
                                               PopupMenuItem(
                                                 value: 'delete',
-                                                child: Text('Delete Run', style: TextStyle(color: Color(0xFF8A2C2C), fontSize: 13)),
+                                                // A running/pending run must be
+                                                // cancelled before it can be deleted.
+                                                enabled: !_processingExpIds.contains(exp.id) &&
+                                                    exp.status != 'RUNNING' &&
+                                                    exp.status != 'PENDING',
+                                                child: Text(
+                                                  (exp.status == 'RUNNING' || exp.status == 'PENDING')
+                                                      ? 'Delete Run (cancel first)'
+                                                      : 'Delete Run',
+                                                  style: TextStyle(color: Color(0xFF8A2C2C), fontSize: 13),
+                                                ),
                                               ),
                                             ],
                                           ),
@@ -1270,6 +1325,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                         '${exp.completedPrompts} of ${exp.totalPrompts} prompts evaluated (${(exp.progress * 100).toStringAsFixed(0)}%)',
                                         style: TextStyle(fontSize: 10, color: AppThemeColors.textMuted(context)),
                                       ),
+                                      if (exp.errorMessage != null &&
+                                          exp.errorMessage!.trim().isNotEmpty) ...[
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          exp.status == 'FAILED'
+                                              ? 'Failed: ${exp.errorMessage}'
+                                              : 'Error: ${exp.errorMessage}',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: AppThemeColors.isDark(context)
+                                                ? const Color(0xFFFEB2B2)
+                                                : const Color(0xFF8A2C2C),
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),

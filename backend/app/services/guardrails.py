@@ -601,13 +601,21 @@ def get_guardrail_pipeline(
         guardrails.append(TranslationPivotGuardrail())
 
     if guardrail_type:
-        g_lower = guardrail_type.lower()
-        if g_lower == "regex_only":
+        g_lower = guardrail_type.strip().lower()
+        if g_lower in ("none", "disabled", ""):
+            pass  # explicit opt-out; defense-strategy pivot may still apply
+        elif g_lower == "regex_only":
             guardrails.append(RegexKeywordGuardrail())
         elif g_lower == "heuristic_only":
             guardrails.append(HeuristicGuardrail())
         elif g_lower in ("regex_heuristic", "all"):
             guardrails.extend([RegexKeywordGuardrail(), HeuristicGuardrail()])
+        else:
+            # Unknown type must fail loudly, never silently run unguarded.
+            raise ValueError(
+                f"Unknown guardrail_type {guardrail_type!r}; expected "
+                "regex_heuristic, regex_only, heuristic_only, all, or none"
+            )
 
     if not guardrails:
         return None

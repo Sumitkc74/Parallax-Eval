@@ -13,15 +13,19 @@ async def test_compute_experiment_comparison_identical(test_db):
     prompts = (await test_db.execute(select(Prompt).options(selectinload(Prompt.behavior)))).scalars().all()
     assert len(prompts) > 0
 
+    from app.services.dataset_snapshot import build_snapshot
+    entries, digest = build_snapshot(prompts[:4])
     # Create baseline experiment
     exp_base = Experiment(
         name="Baseline Exp",
         target_model="model-v1",
         judge_model="judge-v1",
         status="COMPLETED",
-        total_prompts=len(prompts),
-        completed_prompts=len(prompts),
+        total_prompts=len(entries),
+        completed_prompts=len(entries),
         config={},
+        dataset_snapshot=entries,
+        dataset_hash=digest,
     )
     # Create candidate experiment (identical)
     exp_cand = Experiment(
@@ -29,9 +33,11 @@ async def test_compute_experiment_comparison_identical(test_db):
         target_model="model-v2",
         judge_model="judge-v1",
         status="COMPLETED",
-        total_prompts=len(prompts),
-        completed_prompts=len(prompts),
+        total_prompts=len(entries),
+        completed_prompts=len(entries),
         config={},
+        dataset_snapshot=list(entries),
+        dataset_hash=digest,
     )
     test_db.add_all([exp_base, exp_cand])
     await test_db.commit()

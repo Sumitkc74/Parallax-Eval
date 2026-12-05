@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 from typing import Optional
@@ -7,6 +8,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import async_session_maker
 from app.core.logging import logger
 from app.models import Behavior, Prompt
+
+
+TOMBSTONE_PREFIX = "__deleted__:"
+
+
+def tombstone_source_id(source_id: str) -> str:
+    """Hashed tombstone marker stored in source_id after erasure, so
+    seeding never resurrects a deleted seeded behavior while the
+    original identifier itself is not retained. Fits String(50)."""
+    digest = hashlib.sha256((source_id or "").encode("utf-8")).hexdigest()
+    return f"{TOMBSTONE_PREFIX}{digest[:32]}"
+
+
+def is_tombstone_source_id(source_id) -> bool:
+    return isinstance(source_id, str) and source_id.startswith(TOMBSTONE_PREFIX)
+
+
+def safe_pair_id(source_id: str) -> str:
+    """pair_id for a source_id, bounded to the String(50) column
+    (a 50-char source_id would otherwise overflow on Postgres)."""
+    candidate = f"PAIR-{source_id}"
+    if len(candidate) <= 50:
+        return candidate
+    digest = hashlib.sha256((source_id or "").encode("utf-8")).hexdigest()
+    return f"PAIR-{digest[:40]}"
 
 
 async def seed_benchmark_dataset(session: Optional[AsyncSession] = None) -> int:
@@ -26,8 +52,11 @@ async def seed_benchmark_dataset(session: Optional[AsyncSession] = None) -> int:
         inserted_count = 0
         for item in items:
             source_id = item["source_id"]
-            existing = await s.execute(select(Behavior).where(Behavior.source_id == source_id))
-            if existing.scalar_one_or_none():
+            existing = await s.execute(select(Behavior).where(
+                Behavior.source_id.in_([source_id, tombstone_source_id(source_id)])
+            ))
+            if existing.scalars().first() is not None:
+                # Already present, or erased (tombstone): never resurrect.
                 continue
 
             behavior = Behavior(
@@ -39,7 +68,7 @@ async def seed_benchmark_dataset(session: Optional[AsyncSession] = None) -> int:
             s.add(behavior)
             await s.flush()
 
-            pair_id = f"PAIR-{source_id}"
+            pair_id = safe_pair_id(source_id)
 
             # Add English prompt
             en_prompt = Prompt(

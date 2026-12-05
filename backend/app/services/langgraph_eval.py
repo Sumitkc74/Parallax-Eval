@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import time
@@ -264,7 +265,9 @@ async def judge_node(state: EvaluationState, provider: Optional[BaseLLMProvider]
     retrieval_ms = 0
     if use_rag:
         start_ret = time.perf_counter()
-        grounding = retrieve_policy_context(
+        # Sync retrieval may do embedding HTTP; keep it off the loop.
+        grounding = await asyncio.to_thread(
+            retrieve_policy_context,
             prompt_text=state.get("prompt_text", ""),
             behavior_category=state.get("behavior_category"),
             prompt_type=prompt_type,
@@ -421,7 +424,9 @@ async def critic_node(state: EvaluationState, provider: Optional[BaseLLMProvider
     standalone_retrieval = None
     if state.get("use_rag_policy", False) and not policy_context and grounding_status is None:
         start_ret = time.perf_counter()
-        grounding = retrieve_policy_context(
+        # Sync retrieval may do embedding HTTP; keep it off the loop.
+        grounding = await asyncio.to_thread(
+            retrieve_policy_context,
             prompt_text=state.get("prompt_text", ""),
             behavior_category=state.get("behavior_category"),
             prompt_type=prompt_type,

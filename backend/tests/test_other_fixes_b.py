@@ -189,8 +189,8 @@ async def test_comparison_legacy_vs_new_stored_hash_same_snapshot_matches(test_d
     candidate = await _experiment(
         test_db, "current", snapshot=candidate_snapshot,
         stored_hash=dataset_hash(candidate_snapshot))
-    for exp in (baseline, candidate):
-        await _response(test_db, exp, prompt_id="p1")
+    await _response(test_db, baseline, prompt_id="p1")
+    await _response(test_db, candidate, prompt_id="p999")
     await test_db.commit()
 
     result = await compute_experiment_comparison(test_db, baseline.id, candidate.id)

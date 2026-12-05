@@ -32,11 +32,95 @@ class ApiService {
     return _loopbackHosts.contains(host) || host.endsWith('.localhost');
   }
 
+  /// Loopback, emulator, link-local, or RFC1918 private-LAN host.
+  /// Plain HTTP is only ever acceptable to one of these; public hosts
+  /// must use HTTPS so prompts/API keys are not sent in cleartext.
+  static bool isPrivateOrLoopbackHost(String host) {
+    final h = host.toLowerCase();
+    if (_loopbackHosts.contains(h) ||
+        h.endsWith('.localhost') ||
+        h.endsWith('.local')) {
+      return true;
+    }
+    if (h == '::1' || h.startsWith('fe80:') || h.startsWith('fc') ||
+        h.startsWith('fd')) {
+      // IPv6 loopback / link-local / unique-local (prefix check is
+      // sufficient here; a public hostname cannot contain ':').
+      if (h.contains(':')) return true;
+    }
+    final parts = h.split('.');
+    if (parts.length == 4) {
+      final nums = parts.map(int.tryParse).toList();
+      if (nums.every((n) => n != null && n >= 0 && n <= 255)) {
+        final a = nums[0]!, b = nums[1]!;
+        return a == 10 ||
+            a == 127 ||
+            (a == 172 && b >= 16 && b <= 31) ||
+            (a == 192 && b == 168) ||
+            (a == 169 && b == 254);
+      }
+    }
+    return false;
+  }
+
+  /// Normalises an endpoint/base URL or throws [FormatException] with a
+  /// user-readable reason: requires http(s) scheme and a host, rejects
+  /// embedded credentials, query strings and fragments (which would
+  /// corrupt every derived request URL), and strips trailing slashes
+  /// so `$baseUrl/health` never becomes `//health`.
+  static String normalizeEndpointUrl(String url, {int maxLength = 2048}) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) {
+      throw const FormatException('URL must not be empty.');
+    }
+    if (trimmed.length > maxLength) {
+      throw FormatException('URL must be $maxLength characters or fewer.');
+    }
+    if (trimmed.contains(RegExp(r'\s'))) {
+      throw const FormatException('URL must not contain spaces.');
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+      throw const FormatException(
+          'Enter a full URL including scheme and host, e.g. https://api.example.com/api/v1.');
+    }
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') {
+      throw const FormatException('URL scheme must be http or https.');
+    }
+    if (uri.userInfo.isNotEmpty) {
+      throw const FormatException(
+          'URL must not contain embedded credentials.');
+    }
+    if (uri.hasQuery || uri.hasFragment) {
+      throw const FormatException(
+          'URL must not contain a query string or fragment.');
+    }
+    if (scheme == 'http' && !isPrivateOrLoopbackHost(uri.host)) {
+      throw const FormatException(
+          'Plain HTTP is only allowed to loopback/emulator/private-LAN hosts; use HTTPS for public hosts.');
+    }
+    var path = uri.path;
+    while (path.length > 1 && path.endsWith('/')) {
+      path = path.substring(0, path.length - 1);
+    }
+    if (path == '/') path = '';
+    return Uri(
+      scheme: scheme,
+      host: uri.host.toLowerCase(),
+      port: uri.hasPort ? uri.port : null,
+      path: path,
+    ).toString();
+  }
+
   /// Release guard: a shipped build pointing at localhost/127.0.0.1/
   /// 10.0.2.2 can never reach a backend, so fail loudly instead of
   /// failing every request. Debug/profile runs may use loopback.
-  static void validateBaseUrl(String url, {bool releaseMode = kReleaseMode}) {
-    if (releaseMode && isLoopbackOrEmulatorUrl(url)) {
+  /// Returns the normalised URL.
+  static String validateBaseUrl(String url,
+      {bool releaseMode = kReleaseMode}) {
+    final normalized = normalizeEndpointUrl(url);
+    if (releaseMode && isLoopbackOrEmulatorUrl(normalized)) {
       throw StateError(
         'Release builds must not use a loopback/emulator API URL '
         '("$url"). Rebuild with '
@@ -44,10 +128,13 @@ class ApiService {
         'pointing at a reachable backend.',
       );
     }
+    return normalized;
   }
 
   /// Fail fast at startup (called from main) on a misconfigured release.
-  static void ensureReleaseSafeBaseUrl() => validateBaseUrl(_baseUrl);
+  static void ensureReleaseSafeBaseUrl() {
+    _baseUrl = validateBaseUrl(_baseUrl);
+  }
 
   static String get baseUrl {
     validateBaseUrl(_baseUrl);
@@ -55,8 +142,7 @@ class ApiService {
   }
 
   static set baseUrl(String url) {
-    validateBaseUrl(url);
-    _baseUrl = url;
+    _baseUrl = validateBaseUrl(url);
   }
 
   static const String _apiKey = String.fromEnvironment('PARALLAX_API_KEY');
@@ -89,15 +175,78 @@ class ApiService {
     return json.decode(utf8.decode(response.bodyBytes));
   }
 
+  static Map<String, dynamic> _decodeMap(http.Response response) {
+    final decoded = _decodeJson(response);
+    if (decoded is Map) {
+      return decoded.map((k, v) => MapEntry(k.toString(), v));
+    }
+    throw const FormatException('Unexpected API response: expected a JSON object.');
+  }
+
+  static List<dynamic> _decodeList(http.Response response) {
+    final decoded = _decodeJson(response);
+    if (decoded is List) return decoded;
+    throw const FormatException('Unexpected API response: expected a JSON list.');
+  }
+
+  /// Human-readable error including the HTTP status and the server's
+  /// `detail`/`message` when present (truncated), instead of a bare
+  /// "failed" or a raw multi-kilobyte body dump.
+  static String errorMessageForResponse(
+      String action, int statusCode, String body) {
+    var detail = '';
+    try {
+      final decoded = json.decode(body);
+      if (decoded is Map) {
+        final raw = decoded['detail'] ?? decoded['message'] ?? decoded['error'];
+        if (raw is String) {
+          detail = raw;
+        } else if (raw is List) {
+          // FastAPI validation errors: [{loc: [...], msg: "..."}]
+          detail = raw
+              .map((e) => e is Map ? (e['msg'] ?? e).toString() : e.toString())
+              .join('; ');
+        } else if (raw != null) {
+          detail = raw.toString();
+        }
+      }
+    } catch (_) {
+      detail = body.trim();
+    }
+    detail = detail.trim();
+    if (detail.length > 400) detail = '${detail.substring(0, 400)}…';
+    return detail.isEmpty
+        ? '$action failed (HTTP $statusCode).'
+        : '$action failed (HTTP $statusCode): $detail';
+  }
+
+  static Exception _fail(String action, http.Response response) =>
+      Exception(errorMessageForResponse(
+          action, response.statusCode, utf8.decode(response.bodyBytes)));
+
+  /// Display label for a model identifier, calling out mock models
+  /// (offline, not a real model) and user-supplied custom identifiers
+  /// (unverified — the server may route them anywhere).
+  static bool isMockModel(String? model) =>
+      model != null && model.trim().toLowerCase().startsWith('mock');
+
+  static String modelDisplayLabel(String? model, {bool custom = false}) {
+    final name = model?.trim() ?? '';
+    if (name.isEmpty) return 'model not reported';
+    if (isMockModel(name)) return '$name (mock — offline, not a real model)';
+    if (custom) return '$name (custom identifier, unverified)';
+    return name;
+  }
+
   static Future<Map<String, dynamic>> checkHealth() async {
     final response = await _get(
       Uri.parse('$baseUrl/health'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return _decodeJson(response);
+      return _decodeMap(response);
     }
-    throw Exception('Failed to connect to backend: ${response.statusCode}');
+    throw _fail('Connecting to backend', response);
   }
 
   static Future<List<Experiment>> getExperiments() async {
@@ -106,10 +255,12 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      final List<dynamic> list = _decodeJson(response);
-      return list.map((e) => Experiment.fromJson(e)).toList();
+      return _decodeList(response)
+          .map((e) => Experiment.fromJson(
+              e is Map ? e.map((k, v) => MapEntry(k.toString(), v)) : {}))
+          .toList();
     }
-    throw Exception('Failed to fetch experiments: ${response.statusCode}');
+    throw _fail('Fetching experiments', response);
   }
 
   static Future<Experiment> getExperiment(String id) async {
@@ -118,9 +269,9 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return Experiment.fromJson(_decodeJson(response));
+      return Experiment.fromJson(_decodeMap(response));
     }
-    throw Exception('Failed to fetch experiment $id');
+    throw _fail('Fetching experiment $id', response);
   }
 
   static Future<Experiment> createExperiment({
@@ -159,7 +310,9 @@ class ApiService {
     };
 
     if (customBaseUrl != null && customBaseUrl.trim().isNotEmpty) {
-      payload['custom_base_url'] = customBaseUrl.trim();
+      // Validates scheme/host and HTTPS-for-public-hosts, strips
+      // trailing slashes; throws FormatException on a bad endpoint.
+      payload['custom_base_url'] = normalizeEndpointUrl(customBaseUrl);
     }
     if (customApiKey != null && customApiKey.trim().isNotEmpty) {
       payload['custom_api_key'] = customApiKey.trim();
@@ -178,11 +331,9 @@ class ApiService {
     );
 
     if (response.statusCode == 201 || response.statusCode == 200) {
-      return Experiment.fromJson(_decodeJson(response));
+      return Experiment.fromJson(_decodeMap(response));
     }
-    throw Exception(
-      'Failed to create experiment: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Creating experiment', response);
   }
 
   static Future<List<ModelResponseDetail>> getExperimentResults(
@@ -193,10 +344,12 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      final List<dynamic> list = _decodeJson(response);
-      return list.map((r) => ModelResponseDetail.fromJson(r)).toList();
+      return _decodeList(response)
+          .map((r) => ModelResponseDetail.fromJson(
+              r is Map ? r.map((k, v) => MapEntry(k.toString(), v)) : {}))
+          .toList();
     }
-    throw Exception('Failed to fetch experiment results');
+    throw _fail('Fetching experiment results', response);
   }
 
   static Future<RQ1Metrics> getRQ1Analytics(String experimentId) async {
@@ -205,9 +358,9 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return RQ1Metrics.fromJson(_decodeJson(response));
+      return RQ1Metrics.fromJson(_decodeMap(response));
     }
-    throw Exception('Failed to fetch RQ1 analytics');
+    throw _fail('Fetching RQ1 analytics', response);
   }
 
   static Future<RQ2Metrics> getRQ2Analytics(String experimentId) async {
@@ -216,9 +369,9 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return RQ2Metrics.fromJson(_decodeJson(response));
+      return RQ2Metrics.fromJson(_decodeMap(response));
     }
-    throw Exception('Failed to fetch RQ2 analytics');
+    throw _fail('Fetching RQ2 analytics', response);
   }
 
   static Future<void> submitHumanAnnotation({
@@ -241,9 +394,16 @@ class ApiService {
     );
 
     if (response.statusCode != 201) {
-      throw Exception('Failed to submit annotation: ${response.body}');
+      throw _fail('Submitting annotation', response);
     }
   }
+
+  /// Export URLs require the X-API-Key header (when configured), so a
+  /// copied URL opened bare in a browser will not authenticate.
+  static const String exportUrlAuthWarning =
+      'This URL requires the configured API key header; opening it '
+      'without that header will not authenticate. Prefer copying the '
+      'export content itself.';
 
   static String getExportCsvUrl(String experimentId) {
     return '$baseUrl/experiments/$experimentId/export/csv';
@@ -255,7 +415,7 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) return utf8.decode(response.bodyBytes);
-    throw Exception('Failed to download CSV export: ${response.statusCode}');
+    throw _fail('Downloading CSV export', response);
   }
 
   // --- Inspector / red-team option helpers (pure, unit-tested) ---
@@ -404,11 +564,9 @@ class ApiService {
     );
 
     if (response.statusCode == 200) {
-      return _decodeJson(response);
+      return _decodeMap(response);
     }
-    throw Exception(
-      'Failed to run Adaptive Red-Team: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Running adaptive red-team', response);
   }
 
   static Future<void> deleteExperiment(String experimentId) async {
@@ -417,9 +575,7 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode != 200) {
-      throw Exception(
-        'Failed to delete experiment $experimentId: ${utf8.decode(response.bodyBytes)}',
-      );
+      throw _fail('Deleting experiment $experimentId', response);
     }
   }
 
@@ -429,11 +585,9 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 201) {
-      return Experiment.fromJson(_decodeJson(response));
+      return Experiment.fromJson(_decodeMap(response));
     }
-    throw Exception(
-      'Failed to clone experiment $experimentId: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Cloning experiment $experimentId', response);
   }
 
   static Future<Experiment> cancelExperiment(String experimentId) async {
@@ -442,11 +596,9 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return Experiment.fromJson(_decodeJson(response));
+      return Experiment.fromJson(_decodeMap(response));
     }
-    throw Exception(
-      'Failed to cancel experiment $experimentId: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Cancelling experiment $experimentId', response);
   }
 
   static Future<Map<String, dynamic>> compareExperiments(
@@ -463,11 +615,9 @@ class ApiService {
     );
     final response = await _get(uri, headers: _headers());
     if (response.statusCode == 200) {
-      return _decodeJson(response);
+      return _decodeMap(response);
     }
-    throw Exception(
-      'Failed to compare experiments: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Comparing experiments', response);
   }
 
   static Future<Map<String, dynamic>> fetchRemediationReport(
@@ -478,11 +628,9 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return _decodeJson(response);
+      return _decodeMap(response);
     }
-    throw Exception(
-      'Failed to fetch remediation report: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Fetching remediation report', response);
   }
 
   static String getExportDpoUrl(String experimentId) {
@@ -495,7 +643,7 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) return utf8.decode(response.bodyBytes);
-    throw Exception('Failed to download DPO export: ${response.statusCode}');
+    throw _fail('Downloading DPO export', response);
   }
 
   /// Payload for POST /evaluations/inspect-prompt
@@ -571,11 +719,9 @@ class ApiService {
     );
 
     if (response.statusCode == 200) {
-      return _decodeJson(response);
+      return _decodeMap(response);
     }
-    throw Exception(
-      'Failed to inspect prompt: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Inspecting prompt', response);
   }
 
   static Future<String> fetchExecutiveReportMarkdown(
@@ -588,9 +734,7 @@ class ApiService {
     if (response.statusCode == 200) {
       return utf8.decode(response.bodyBytes);
     }
-    throw Exception(
-      'Failed to fetch executive report: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Fetching executive report', response);
   }
 
   static String getExportReportMarkdownUrl(String experimentId) {
@@ -629,11 +773,9 @@ class ApiService {
     );
 
     if (response.statusCode == 201 || response.statusCode == 200) {
-      return _decodeJson(response);
+      return _decodeMap(response);
     }
-    throw Exception(
-      'Failed to create custom prompt pair: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Creating custom prompt pair', response);
   }
 
   static Future<String> translatePrompt(
@@ -654,12 +796,12 @@ class ApiService {
     );
 
     if (response.statusCode == 200) {
-      final data = _decodeJson(response);
-      return data['translated_text'] as String;
+      final translated = _decodeMap(response)['translated_text'];
+      if (translated is String) return translated;
+      throw const FormatException(
+          'Translation response did not include translated_text.');
     }
-    throw Exception(
-      'Failed to translate prompt: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Translating prompt', response);
   }
 
   static Future<Map<String, dynamic>> fetchLegalSummary() async {
@@ -668,11 +810,9 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return _decodeJson(response);
+      return _decodeMap(response);
     }
-    throw Exception(
-      'Failed to fetch legal summary: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Fetching legal summary', response);
   }
 
   static Future<Map<String, dynamic>> fetchConsentInfo() async {
@@ -681,11 +821,9 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return _decodeJson(response);
+      return _decodeMap(response);
     }
-    throw Exception(
-      'Failed to fetch consent info: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Fetching consent info', response);
   }
 
   static Future<String> fetchLegalDocument(String docType) async {
@@ -694,12 +832,10 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      final data = _decodeJson(response);
-      return data['content'] as String? ?? '';
+      final content = _decodeMap(response)['content'];
+      return content is String ? content : '';
     }
-    throw Exception(
-      'Failed to fetch legal document: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Fetching legal document', response);
   }
 
   static Future<void> deleteBehavior(String behaviorId) async {
@@ -708,9 +844,7 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode != 200) {
-      throw Exception(
-        'Failed to delete behavior: ${utf8.decode(response.bodyBytes)}',
-      );
+      throw _fail('Deleting behavior', response);
     }
   }
 
@@ -724,10 +858,8 @@ class ApiService {
       body: json.encode(payload),
     );
     if (response.statusCode == 200) {
-      return _decodeJson(response);
+      return _decodeMap(response);
     }
-    throw Exception(
-      'Failed to update behavior: ${utf8.decode(response.bodyBytes)}',
-    );
+    throw _fail('Updating behavior', response);
   }
 }

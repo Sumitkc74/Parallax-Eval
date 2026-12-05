@@ -21,11 +21,29 @@ from app.core.config import settings
 _PRODUCTION_ENVIRONMENTS = {"production", "prod", "staging"}
 _EXPENSIVE_PATH_SUFFIXES = (
     "/experiments",
+    "/experiments/clone",  # placeholder, real clone matched by pattern below
+    "/clone",
     "/redteam/run",
     "/evaluations/evaluate-single",
     "/evaluations/inspect-prompt",
     "/behaviors/translate",
+    "/behaviors/seed",
+    "/behaviors/custom",
+    "/retrieval/search",
+    "/retrieval/metrics",
+    "/export/csv",
+    "/dpo-export",
 )
+_EXPENSIVE_GET_MARKERS = ("/analytics/report/", "/analytics/compare", "/export/csv", "/dpo-export")
+
+
+def _is_expensive(request: Request) -> bool:
+    path = request.url.path
+    if request.method == "POST":
+        return path.endswith(_EXPENSIVE_PATH_SUFFIXES)
+    if request.method == "GET":
+        return any(marker in path for marker in _EXPENSIVE_GET_MARKERS)
+    return False
 
 
 def _is_production() -> bool:
@@ -59,6 +77,19 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app):
         super().__init__(app)
         self._events: Dict[Tuple[str, str], Deque[float]] = defaultdict(deque)
+        self._last_purge = 0.0
+
+    def _purge_expired(self, now: float) -> None:
+        """Evict buckets whose events have all aged out, so the bucket
+        dict cannot grow without bound across distinct clients."""
+        window_start = now - 60.0
+        stale = [
+            key for key, events in self._events.items()
+            if not events or events[-1] <= window_start
+        ]
+        for key in stale:
+            del self._events[key]
+        self._last_purge = now
 
     async def dispatch(self, request: Request, call_next):
         if not settings.API_KEY.strip() and not _is_production():
@@ -66,7 +97,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if request.url.path in {"/health", "/ready", "/api/v1/health", "/api/v1/ready"}:
             return await call_next(request)
 
-        expensive = request.method == "POST" and request.url.path.endswith(_EXPENSIVE_PATH_SUFFIXES)
+        expensive = _is_expensive(request)
         limit = settings.EXPENSIVE_RATE_LIMIT_PER_MINUTE if expensive else settings.RATE_LIMIT_PER_MINUTE
         if limit <= 0:
             return await call_next(request)
@@ -75,6 +106,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         bucket = "expensive" if expensive else "general"
         key = (client, bucket)
         now = time.monotonic()
+        if now - self._last_purge >= 60.0 or len(self._events) > 4096:
+            self._purge_expired(now)
         window_start = now - 60.0
         events = self._events[key]
         while events and events[0] <= window_start:
@@ -84,7 +117,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={"detail": "Rate limit exceeded."},
-                headers={"Retry-After": str(retry_after)},
+                headers={
+                    "Retry-After": str(retry_after),
+                    # Belt-and-braces: security headers even if this
+                    # response short-circuits inner middleware.
+                    "X-Content-Type-Options": "nosniff",
+                    "X-Frame-Options": "DENY",
+                    "Referrer-Policy": "strict-origin-when-cross-origin",
+                    "X-XSS-Protection": "0",
+                    "Permissions-Policy": "geolocation=(), camera=(), microphone=()",
+                },
             )
         events.append(now)
         return await call_next(request)

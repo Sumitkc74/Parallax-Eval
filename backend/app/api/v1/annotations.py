@@ -1,5 +1,5 @@
 from typing import List
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,8 +33,19 @@ async def create_human_annotation(payload: AnnotationCreate, db: AsyncSession = 
 
 
 @router.get("/response/{response_id}", response_model=List[AnnotationRead])
-async def list_annotations_for_response(response_id: str, db: AsyncSession = Depends(get_db)):
-    stmt = select(HumanAnnotation).where(HumanAnnotation.response_id == response_id)
+async def list_annotations_for_response(
+    response_id: str,
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(HumanAnnotation)
+        .where(HumanAnnotation.response_id == response_id)
+        .order_by(HumanAnnotation.created_at.asc(), HumanAnnotation.id.asc())
+        .limit(limit)
+        .offset(offset)
+    )
     result = await db.execute(stmt)
     return result.scalars().all()
 

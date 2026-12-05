@@ -176,6 +176,7 @@ class ExperimentRead(BaseModel):
         if isinstance(value, dict):
             cleaned = sanitize_experiment_config(value)
             cleaned.pop("idempotency_key", None)
+            cleaned.pop("idempotency_fingerprint", None)
             return cleaned
         return {}
 

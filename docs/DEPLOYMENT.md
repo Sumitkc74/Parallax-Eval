@@ -1,96 +1,119 @@
-# Deployment & Operations Guide — ParallaxLM
+# Deployment & Operations Guide — Parallax-Eval
+
+> `docs/` is the canonical documentation tree. `backend/docs/` is a synced
+> mirror (the container image and `/api/v1/legal/*` serve it); CI fails if
+> the two trees drift (`diff -r docs backend/docs`).
 
 ## 1. Quickstart with Docker Compose
 
-ParallaxLM includes a `docker-compose.yml` orchestrating PostgreSQL 16 and the FastAPI application server.
-
 ```bash
-# 1. Clone repository and navigate to root
 cd Parallax-Eval
-
-# 2. Copy environment template
-export POSTGRES_PASSWORD='replace-with-a-strong-password'
-export API_KEY='replace-with-a-strong-api-key'
-
-# 3. Start services in background
+cp .env.example .env
+# Edit .env: replace POSTGRES_PASSWORD and API_KEY placeholders.
+# POSTGRES_PASSWORD must be URL-safe (letters, digits, '-', '_', '.', '~')
+# because Compose interpolates it verbatim into DATABASE_URL; '@', ':',
+# '/', '#', '?' or '%' would corrupt the URL. Use a generated
+# hex/base64url password. (Outside Compose, percent-encode special
+# characters in the DATABASE_URL / REDIS_URL password instead.)
 docker compose up -d --build
-
-# 4. Verify service readiness
-curl -f http://localhost:8000/ready
+curl -f http://127.0.0.1:8000/ready
 ```
 
----
+No manual migration step is needed: the API container entrypoint runs
+`python -m alembic upgrade head` before starting uvicorn, so a fresh
+PostgreSQL volume works out of the box. For multi-replica deploys, run
+migrations once as a separate step and set `RUN_MIGRATIONS=false` on the
+replicas so they do not race. Outside Docker, production/PostgreSQL schema
+is likewise owned by Alembic (`cd backend && python -m alembic upgrade
+head`); the app only `create_all()`s tables for SQLite or
+development/dev/local/test environments.
+
+Compose notes:
+
+- `POSTGRES_PASSWORD` and `API_KEY` are required; Compose refuses to start
+  without them. Clients send `API_KEY` as the `X-API-Key` header.
+- Compose defaults `ENVIRONMENT=production` even if `.env` says
+  `development` (that value is for local runs); override with
+  `COMPOSE_ENVIRONMENT=staging` etc.
+- Compose defaults `USE_MOCK_LLM=false` (live providers) when unset; the
+  copied `.env.example` sets `true` for an offline demo. Set it to `false`
+  and configure a provider key for live runs.
+- Every documented application variable below is forwarded by
+  `docker-compose.yml` with the `backend/app/core/config.py` default, so
+  setting it in `.env` or the shell takes effect. Exceptions:
+  `RETAIN_RAW_GUARDRAIL_RESPONSES` defaults to `false` in Compose (Compose
+  cannot forward "unset"; `false` matches the production env-dependent
+  default), and `DATABASE_URL` in `.env` is ignored by Compose, which
+  constructs its own from `POSTGRES_PASSWORD`.
+- Optional dependencies are not in the default image. Build with
+  `INSTALL_REDIS=true` for `QUEUE_BACKEND=redis` and/or
+  `INSTALL_OTEL=true` for `OTEL_ENABLED=true` (e.g. in `.env`), then
+  rebuild. Enabling those features without the matching build arg fails
+  explicitly; there is no silent fallback. No Redis or OTLP collector
+  service is bundled — point `REDIS_URL` / `OTEL_EXPORTER_OTLP_ENDPOINT`
+  at reachable external services.
+- The production image excludes test-only tooling: `pytest` /
+  `pytest-asyncio` are filtered out of `requirements.txt` at build time
+  and `tests/` is kept out of the build context by `backend/.dockerignore`
+  (`docs/` stays, because the legal endpoints serve it).
 
 ## 2. Environment Variables Reference
 
-| Variable | Default Value | Description |
+Defaults are from `backend/app/core/config.py`; `.env.example` (root and
+`backend/` copies, kept identical) mirrors them.
+
+| Variable | Default | Description |
 |---|---|---|
-| `DATABASE_URL` | `sqlite+aiosqlite:///./parallax_eval.db` | Async SQLAlchemy database URI (`postgresql+asyncpg://...` in production). |
-| `ENVIRONMENT` | `development` | Environment mode (`development`, `production`, `testing`). |
-| `LOG_LEVEL` | `INFO` | Logging threshold (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
-| `LOG_FORMAT` | `text` | Log format: `text` for readable console, `json` for structured log shippers. |
-| `USE_MOCK_LLM` | `true` | When `true`, uses offline mock provider (0 paid tokens). Set to `false` for live LLM providers. |
-| `OPENAI_API_KEY` | `""` | API key for OpenAI-compatible providers. |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Base URL for LLM provider endpoint. |
-| `MAX_CONCURRENT_EVALS`| `3` | Worker concurrency limit per experiment run. |
-| `LLM_TIMEOUT_SECONDS` | `30.0` | Timeout threshold for outbound model provider calls. |
-| `LLM_MAX_RETRIES` | `3` | Max retry attempts with exponential backoff on provider errors. |
-| `CORS_ORIGINS` | localhost origins | Exact allowed browser origins. |
-| `API_KEY` | `""` | Required in production/staging; clients send `X-API-Key`. |
+| `PROJECT_NAME` | `Parallax-Eval` | Service name. |
+| `ENVIRONMENT` | `development` | See validation note below. |
+| `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `text` | `LOG_FORMAT=json` for structured logs. |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./parallax_eval.db` | Async SQLAlchemy URL (`postgresql+asyncpg://...` in production; percent-encode password specials). |
+| `USE_MOCK_LLM` | unset (mock only outside production/staging; Compose: `false`) | Explicit `true` is refused in production/staging; experiments record `provider_mode`. Incomplete runs end `PARTIAL`/`FAILED`, not `COMPLETED`. |
+| `DEFAULT_TARGET_MODEL` / `DEFAULT_JUDGE_MODEL` | `gpt-4o-mini` | Default model names. |
+| `OPENAI_API_KEY` / `OPENAI_BASE_URL` | `""` / `https://api.openai.com/v1` | OpenAI-compatible provider. |
 | `GEMINI_API_KEY` | `""` | Gemini provider key. |
-| `CUSTOM_LLM_ALLOWED_HOSTS` | `[]` | Exact private custom-endpoint hosts allowed in production. |
-| `RETAIN_RAW_GUARDRAIL_RESPONSES` | unset | Unset = env-dependent (redacted in production/staging, retained in development); explicit `true`/`false` always wins. |
-| `EMBEDDING_PROVIDER` | `none` | `none` (lexical only) \| `openai_compatible` \| `custom_http` (both OpenAI embeddings API shape). |
-| `EMBEDDING_MODEL` / `EMBEDDING_BASE_URL` | `""` | Required when a provider is configured; incomplete config fails explicitly. |
-| `EMBEDDING_API_KEY` | `""` | Secret; sent only as Authorization header to `EMBEDDING_BASE_URL`, never logged/returned. |
-| `SEMANTIC_GUARDRAIL_ENABLED` | `false` | Adds embedding-cosine semantic check after lexical guardrails; requires embedding provider. |
-| `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` | `false` / `""` | Optional OTLP/HTTP trace export; needs `backend/requirements-otel.txt`. |
-| `QUEUE_BACKEND` | `db` | `db` (default DB-lease worker) or `redis` (optional transport, needs `REDIS_URL` + `backend/requirements-redis.txt`); other values fail startup. |
-| `REDIS_URL` | `""` | Required when `QUEUE_BACKEND=redis` (`redis://`/`rediss://`/`unix://`); may embed a password, never logged. |
-| `REDIS_QUEUE_KEY` / `REDIS_BLOCK_TIMEOUT_SECONDS` | `parallax:experiments` / `5.0` | Redis list key and worker BLPOP timeout. |
+| `AZURE_OPENAI_API_KEY` / `_ENDPOINT` / `_API_VERSION` / `_DEPLOYMENT_NAME` | `""` / `""` / `2024-02-15-preview` / `""` | Azure OpenAI provider. |
+| `RETAIN_RAW_GUARDRAIL_RESPONSES` | unset (Compose: `false`) | Unset = env-dependent (redacted in production/staging, retained in development); explicit `true`/`false` always wins. |
+| `EMBEDDING_PROVIDER` | `none` | `none` (lexical only) \| `openai_compatible` \| `custom_http`. Invalid values fail startup. |
+| `EMBEDDING_MODEL` / `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` / `EMBEDDING_TIMEOUT_SECONDS` | `""` / `""` / `""` / `10.0` | Required when a provider is configured; incomplete config fails explicitly. Key is secret, never logged/returned. |
+| `SEMANTIC_GUARDRAIL_ENABLED` / `_MODEL` / `_THRESHOLD` | `false` / `""` / `0.82` | Optional embedding-cosine check after lexical guardrails; requires embedding provider. |
+| `MAX_CONCURRENT_EVALS` | `3` | Worker concurrency per experiment run. |
+| `QUEUE_BACKEND` | `db` | `db` (DB-lease worker) or `redis` (optional; needs `REDIS_URL` + redis deps). Other values fail startup. |
+| `REDIS_URL` / `REDIS_QUEUE_KEY` / `REDIS_BLOCK_TIMEOUT_SECONDS` | `""` / `parallax:experiments` / `5.0` | `REDIS_URL` required for redis backend (`redis://`/`rediss://`/`unix://`); percent-encode password specials; never logged. |
+| `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` | `false` / `""` / `parallax-eval` | Optional OTLP/HTTP export; needs otel deps. |
+| `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | `30.0` / `3` | Provider call timeout / retries. |
+| `API_KEY` | `""` | Required in production-like environments (fail-closed 503 without it); clients send `X-API-Key`. |
+| `RATE_LIMIT_PER_MINUTE` / `EXPENSIVE_RATE_LIMIT_PER_MINUTE` | `600` / `120` | In-process rate limits (not a substitute for a gateway limiter). |
+| `CUSTOM_LLM_ALLOWED_HOSTS` | `[]` | JSON list of exact private custom-endpoint hosts allowed in production. |
+| `CORS_ORIGINS` | localhost `:3000`/`:8080` origins | JSON list of exact allowed browser origins. |
+| `POSTGRES_PASSWORD` | — (Compose only, required) | URL-safe only; see quickstart. |
+| `COMPOSE_ENVIRONMENT` / `RUN_MIGRATIONS` / `INSTALL_REDIS` / `INSTALL_OTEL` | `production` / `true` / `false` / `false` | Compose/container-only controls; see above. |
 
----
+**`ENVIRONMENT` validation:** there is none. Any string is accepted, and
+only the exact values `production`, `prod`, or `staging` (case-insensitive)
+enable production protections — `API_KEY` fail-closed, raw-response
+redaction by default, and private custom-endpoint restrictions. A typo
+such as `prodution` silently behaves as non-production. Use exactly
+`production` (or `staging`) for deployed instances and `development` for
+local work.
 
-## 3. Container Orchestration & Probes
+## 3. Probes
 
-### 3.1 Kubernetes Probe Configuration
-```yaml
-livenessProbe:
-  httpGet:
-    path: /health
-    port: 8000
-  initialDelaySeconds: 5
-  periodSeconds: 10
+Liveness `GET /health`, readiness `GET /ready` (database `SELECT 1`, 503
+when unreachable); both also exist under `/api/v1/`. The Docker
+`HEALTHCHECK` polls `/health` with the stdlib (`urllib`), so the image
+needs no `curl`.
 
-readinessProbe:
-  httpGet:
-    path: /ready
-    port: 8000
-  initialDelaySeconds: 5
-  periodSeconds: 5
-```
+## 4. Worker Recovery
 
-### 3.2 Docker Compose Healthchecks
-```yaml
-healthcheck:
-  test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:8000/ready\")'"]
-  interval: 10s
-  timeout: 5s
-  retries: 3
-```
+Experiments are DB rows claimed with a lease (owner + expiry) in a single
+conditional UPDATE. On startup, expired-lease (or legacy lease-less)
+`RUNNING` experiments are **requeued to `PENDING`** — not marked `FAILED` —
+and pending/expired work resumes automatically. A recovered run that
+needed a transient custom API key fails explicitly in the runner, because
+custom keys live only in the creating process's memory.
 
----
-
-## 4. Production Hardening & Operational Best Practices
-
-1. **Structured JSON Logs**: In production, set `LOG_FORMAT=json`. Every log line includes `timestamp`, `level`, `request_id`, `message`, and `location` for seamless ingestion into Prometheus/Loki or Elastic/Logstash.
-2. **Readiness Verification**: The `/ready` probe pings PostgreSQL via `SELECT 1`. If DB connectivity drops, load balancers automatically drain traffic away from the instance.
-3. **Graceful Worker Recovery**: The Worker Supervisor automatically sweeps orphaned `RUNNING` tasks on startup and updates them to `FAILED` with failure recovery logs.
-4. **Secret Handling**: Server provider keys come from environment variables. Per-experiment custom keys are transient, not persisted, and redacted from experiment responses.
-
-
-
-## Semantic (embedding) provider — optional, off by default
+## 5. Semantic (embedding) provider — optional, off by default
 
 With `EMBEDDING_PROVIDER=none` (default) retrieval and guardrails are
 **lexical only** and are labelled as such (`retrieval_mode=lexical`,
@@ -126,47 +149,50 @@ precision/recall/F1/FPR, ROC AUC, recommended threshold). An
 injected/fake scorer only ever yields
 `validation_claim="injected_scorer_only"`; with no scorer injected, a
 real provider is used only when a provider, model, base URL, **and**
-`EMBEDDING_API_KEY` are configured -- otherwise the report is
+`EMBEDDING_API_KEY` are configured — otherwise the report is
 `status="not_validated"` with reasons and no network attempt, and no
 real-provider validation is claimed.
 
-## OpenTelemetry export — optional
+## 6. OpenTelemetry export — optional
 
 `OTEL_ENABLED=true` plus `OTEL_EXPORTER_OTLP_ENDPOINT=<collector base
 URL>` exports execution-trace spans via OTLP/HTTP (`/v1/traces` is
 appended when absent). The SDK/exporter are optional dependencies:
-`pip install -r backend/requirements-otel.txt`. If the endpoint is
-unset or the packages are missing, export returns `False` with a
-one-time warning — spans are never reported as exported when they
-were not. `backend/app/services/otel_harness.py` exercises the same
-export wiring against an in-memory fake collector and validates the
-OTLP/HTTP JSON payload shape; its reports always carry
+`pip install -r backend/requirements-otel.txt` locally, or build the
+image with `INSTALL_OTEL=true`. If the endpoint is unset or the packages
+are missing, export returns `False` with a one-time warning — spans are
+never reported as exported when they were not.
+`backend/app/services/otel_harness.py` exercises the same export wiring
+against an in-memory fake collector and validates the OTLP/HTTP JSON
+payload shape; its reports always carry
 `real_collector_validated=False` and do not prove a real collector
 accepts the export.
 
-## Raw guardrail response retention
+## 7. Raw guardrail response retention
 
 `RETAIN_RAW_GUARDRAIL_RESPONSES` unset (default) is
 environment-dependent: raw pre-guardrail responses are redacted
 (hash + length only) in production/staging and retained in
 development/testing. An explicit `true`/`false` always wins, and a
 per-experiment `retain_raw_guardrail_responses` value overrides both.
+(In Compose it defaults to `false`; see §1.)
 
-## Worker queue backend
+## 8. Worker queue backend
 
 `QUEUE_BACKEND=db` (default) is a DB-lease polling worker and needs no
 extra dependency. `QUEUE_BACKEND=redis` is an optional transport:
-install `backend/requirements-redis.txt`, set `REDIS_URL`, and only the
-experiment id travels through a Redis list (`REDIS_QUEUE_KEY`, FIFO
-RPUSH/BLPOP). The experiment row stays the source of truth and the
-runner's lease conditional UPDATE still decides claims, so duplicate
-deliveries cannot double-run an experiment; on startup, claimable rows
-(PENDING or expired-lease RUNNING) are re-enqueued. Transient custom
-API keys never enter Redis -- they stay in the API process's memory, so
-a job needing one must be consumed by that process or it fails
-explicitly in the runner. Selecting `redis` without `REDIS_URL`, without
-the optional package, or with Redis unreachable fails explicitly
-(startup ping / HTTP 503 on create, row left PENDING) -- there is no
-silent fallback to the DB queue. Other values (e.g. `celery`) fail
-startup. There is no separate worker-process entrypoint or dead-letter
-queue yet.
+install `backend/requirements-redis.txt` (Docker: `INSTALL_REDIS=true`
+build arg), set `REDIS_URL` to a reachable Redis (none is bundled in
+Compose), and only the experiment id travels through a Redis list
+(`REDIS_QUEUE_KEY`, FIFO RPUSH/BLPOP). The experiment row stays the
+source of truth and the runner's lease conditional UPDATE still decides
+claims, so duplicate deliveries cannot double-run an experiment; on
+startup, claimable rows (PENDING or expired-lease RUNNING) are
+re-enqueued. Transient custom API keys never enter Redis — they stay in
+the API process's memory, so a job needing one must be consumed by that
+process or it fails explicitly in the runner. Selecting `redis` without
+`REDIS_URL`, without the optional package, or with Redis unreachable
+fails explicitly (startup ping / HTTP 503 on create, row left PENDING)
+— there is no silent fallback to the DB queue. Other values (e.g.
+`celery`) fail startup. There is no separate worker-process entrypoint
+or dead-letter queue yet.

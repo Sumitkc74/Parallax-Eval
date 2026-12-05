@@ -65,10 +65,10 @@ class _DataConsentDialogState extends State<DataConsentDialog> {
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: textPrimary),
               ),
               const SizedBox(height: 6),
-              _buildBullet('Prompts are stored locally in the evaluation database for scientific benchmarking.', context),
-              _buildBullet('Target models receive prompts via TLS 1.3 to customer-configured API endpoints.', context),
+              _buildBullet('Prompts are stored in the configured backend evaluation database for scientific benchmarking.', context),
+              _buildBullet('Target models receive prompts through the configured API endpoints; transport encryption depends on those endpoints (HTTPS endpoints use TLS, local HTTP endpoints do not).', context),
               _buildBullet('No tracking, profiling, or third-party advertising cookies are used.', context),
-              _buildBullet('You have the statutory right to correct (PUT) or permanently delete (DELETE) your custom data at any time (GDPR / Nepal Privacy Act 2075).', context),
+              _buildBullet('The API provides endpoints to correct (PUT) or delete (DELETE) custom prompt data; any statutory rights depend on the deployment and applicable law.', context),
               const SizedBox(height: 12),
               Divider(color: AppThemeColors.border(context)),
               const SizedBox(height: 8),
@@ -130,7 +130,7 @@ class _DataConsentDialogState extends State<DataConsentDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(context, false),
           child: const Text('Decline'),
         ),
         ElevatedButton.icon(
@@ -142,7 +142,7 @@ class _DataConsentDialogState extends State<DataConsentDialog> {
           label: const Text('Agree & Continue'),
           onPressed: _canProceed
               ? () {
-                  Navigator.pop(context);
+                  Navigator.pop(context, true);
                   widget.onConsentGiven?.call();
                 }
               : null,

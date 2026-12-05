@@ -5,4 +5,8 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Dev-only: allow cleartext to LAN/emulator backends (e.g. a
+         private 192.168.x.x API host). Release builds use the scoped
+         network_security_config in src/main instead. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

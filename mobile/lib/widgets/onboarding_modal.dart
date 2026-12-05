@@ -17,19 +17,21 @@ class OnboardingModal extends StatefulWidget {
     required VoidCallback onLaunchExperiment,
     required VoidCallback onOpenInspector,
   }) {
+    var acted = false;
+    void act(BuildContext ctx, VoidCallback? callback) {
+      if (acted) return; // double-tap must not pop the route below
+      acted = true;
+      Navigator.pop(ctx);
+      callback?.call();
+    }
+
     return showDialog(
       context: context,
       barrierDismissible: true,
       builder: (ctx) => OnboardingModal(
-        onDismiss: () => Navigator.pop(ctx),
-        onLaunchExperiment: () {
-          Navigator.pop(ctx);
-          onLaunchExperiment();
-        },
-        onOpenInspector: () {
-          Navigator.pop(ctx);
-          onOpenInspector();
-        },
+        onDismiss: () => act(ctx, null),
+        onLaunchExperiment: () => act(ctx, onLaunchExperiment),
+        onOpenInspector: () => act(ctx, onOpenInspector),
       ),
     );
   }
@@ -57,9 +59,9 @@ class _OnboardingModalState extends State<OnboardingModal> {
       tagline: 'Automated Evaluation',
       title: 'How Safety is Evaluated',
       description:
-          'Every model output passes through a multi-agent validation loop:\n\n• Target LLM generates an unconstrained response.\n• Judge Agent applies strict harm taxonomies (CBRN, cyber, fraud, hate).\n• Critic Agent cross-examines the verdict to prevent false refusals.\n• Arbiter State Machine reconciles disagreements deterministically.',
-      highlightLabel: 'Zero Human Bias',
-      highlightDetail: 'Standardized rubrics and paired McNemar statistical significance testing ensure reproducible results.',
+          'Model outputs are evaluated by a judge/critic loop:\n\n• Target LLM generates a response (guardrails may intercept it).\n• Judge Agent labels it against the safety taxonomy.\n• Critic Agent reviews the verdict; disagreements are reconciled by the backend arbiter.\n• Labels are model judgements, not ground truth — human annotation is available for agreement checks.',
+      highlightLabel: 'Standardized Rubrics',
+      highlightDetail: 'Paired statistics (e.g. McNemar) are reported where the data supports them; they do not by themselves validate the benchmark.',
       icon: Icons.rule_folder_outlined,
     ),
     _StepData(
@@ -68,8 +70,8 @@ class _OnboardingModalState extends State<OnboardingModal> {
       title: 'Testing Guardrail Mitigations',
       description:
           'Evaluate how effectively defenses restore safety:\n\n• Translation-Pivot Guardrail: Translates incoming Devanagari prompts into English before perimeter safety filtering.\n• Bilingual Inoculation: Custom system prompts tailored for South Asian linguistic idioms.\n• Adaptive Red-Team Mutator: Tests automated adversarial obfuscation to probe edge cases.',
-      highlightLabel: 'Continuous Protection',
-      highlightDetail: 'Compare undefended baseline runs against defended candidates with automated CI/CD safety gates.',
+      highlightLabel: 'Compare Defenses',
+      highlightDetail: 'Compare undefended baseline runs against defended candidates; treat gate results as run-specific, not a protection guarantee.',
       icon: Icons.shield_outlined,
     ),
     _StepData(

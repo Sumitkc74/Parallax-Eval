@@ -1,7 +1,7 @@
 # Privacy Policy & Data Governance
 
 **Effective Date:** September 27, 2026  
-**Platform Version:** Parallax-Eval 1.0.0 (Research & Safety Evaluation Edition)
+**Platform Version:** Parallax-Eval 0.1.0 (research/demo; self-assessed policy, not legal advice)
 
 ---
 
@@ -9,7 +9,7 @@
 
 **Parallax-Eval** is an open-source research and engineering platform designed to empirically evaluate cross-lingual safety disparities in Large Language Models (LLMs), with an emphasis on English and Nepali (Devanagari). 
 
-This Privacy Policy explains what data the platform processes, why it is processed, how it is stored, how third-party AI providers handle prompt data, and how users can exercise their rights to inspect, correct, or erase their data in accordance with international standards (GDPR, CCPA) and the **Nepal Privacy Act, 2075 (2018)**.
+This Privacy Policy explains what data the platform processes, why it is processed, how it is stored, how third-party AI providers handle prompt data, and how operators can inspect, correct, or delete stored data. This document describes the software's behaviour; it is not a claim of compliance with GDPR, CCPA, or the **Nepal Privacy Act, 2075 (2018)**, and deployments remain responsible for their own legal obligations.
 
 ---
 
@@ -42,7 +42,7 @@ Data is processed strictly for the following scientific and engineering purposes
 > [!WARNING]
 > **Do NOT submit personal data.** Users, evaluators, and benchmark creators must **never** input real names, government identification numbers (e.g. Nepali Citizenship Numbers, National ID, Social Security Numbers), financial account details, passwords, medical records, or confidential proprietary secrets into the prompt fields.
 > 
-> Any synthetic names or scenarios used in benchmark prompts must be entirely fictitious. If personal data is inadvertently submitted, it will be erased immediately upon request.
+> Any synthetic names or scenarios used in benchmark prompts must be entirely fictitious. If personal data is inadvertently submitted, delete the behavior **and** any experiments that snapshotted it (see §8 — behavior deletion alone does not remove frozen snapshots), and rotate any exposed credentials.
 
 ---
 
@@ -59,18 +59,15 @@ Data is processed strictly for the following scientific and engineering purposes
 ## 6. Third-Party AI Service Providers (BYOK Architecture)
 
 Parallax-Eval operates on a **Bring-Your-Own-Key (BYOK)** architecture. When live target models are evaluated:
-1. **API Keys**: User-provided API keys (OpenAI, Google AI Studio Gemini, Microsoft Azure OpenAI) are stored in local environment variables (`.env`) or securely transmitted in authorization headers (`Authorization: Bearer` or `x-goog-api-key`). They are never written to disk logs, database tables, or reverse-proxy URL query parameters.
-2. **Prompt Transmission**: Prompts are transmitted directly to the respective model provider over TLS 1.3 encrypted connections.
-3. **Model Provider Data Retention**: 
-   - **OpenAI API**: As of standard commercial API terms, data sent via the API is not used to train models and is retained for abuse monitoring for 30 days (or 0 days with an approved Zero Data Retention agreement).
-   - **Google AI Studio (Gemini)**: Paid tier API calls are not used for model training. Free tier keys may be subject to Google's standard developer terms.
-   - **Azure OpenAI Service**: Operates within the customer's enterprise tenant boundary with strict contractual data isolation.
+1. **API Keys**: Provider keys come from environment variables; per-experiment custom keys are held only in process memory, are not persisted or returned by the API, and are sent to the configured provider in authorization headers. Operators must still protect `.env` files and logs on their own hosts.
+2. **Prompt Transmission**: Prompts are transmitted to the configured provider endpoint; use `https://` endpoints (production mode restricts private/loopback custom endpoints) so transport encryption applies.
+3. **Model Provider Data Retention**: retention and training use are governed by each provider's current terms and the operator's account/tier (free tiers may differ from paid tiers). This project makes no retention guarantee on any provider's behalf — check the provider's current terms before sending sensitive prompts.
 
 ---
 
 ## 7. Compliance with the Nepal Privacy Act, 2075 (2018)
 
-Because Parallax-Eval specifically evaluates English-Nepali safety parity and incorporates regulatory clauses from the **Nepal Privacy Act, 2075 (वैयक्तिक गोपनीयता सम्बन्धी ऐन, २०७५)** in its Vector Policy RAG engine, the platform aligns with the statutory principles of Nepali privacy law:
+Because Parallax-Eval specifically evaluates English-Nepali safety parity and references the **Nepal Privacy Act, 2075 (वैयक्तिक गोपनीयता सम्बन्धी ऐन, २०७५)** in its built-in lexical policy corpus, the design aims to be consistent with the principles of Nepali privacy law (self-assessed; not a compliance determination):
 - **Section 3 (Right to Privacy)**: Respect for individual dignity, personal documents, and correspondence.
 - **Section 6 & 7 (Data Collection & Protection)**: Personal information cannot be collected without informed consent, and collected information cannot be processed for purposes outside the stated research scope.
 - **Section 8 (Information Accuracy)**: Individuals have the statutory right to request rectification of inaccurate records.
@@ -79,11 +76,11 @@ Because Parallax-Eval specifically evaluates English-Nepali safety parity and in
 
 ## 8. Data Subject Rights (GDPR & CCPA Rights)
 
-Regardless of jurisdiction, Parallax-Eval grants all contributors and evaluators full control over their data:
+The software provides the following operator controls (there are no user accounts or per-user isolation; a single shared `API_KEY` gates the API, so these are operator-level, not per-person, controls):
 
-1. **Right to Access & Portability**: Users can export all experiments, prompt pairs, responses, and evaluation records in open formats (JSON, CSV, Markdown) via `/api/v1/experiments/{id}/export` and the developer CLI.
+1. **Access & Portability**: Operators can export an experiment's responses/evaluations as CSV (`GET /api/v1/experiments/{id}/export/csv`), a Markdown report (`GET /api/v1/analytics/report/{id}/markdown`), or an artifact bundle (`cd backend && python -m app.cli export-artifacts --experiment-id <id> --output bundle.json`).
 2. **Right to Rectification (Correct Data)**: Users can update or correct any custom prompt pair, category, or description via `PUT /api/v1/behaviors/{id}` or the mobile client interface.
-3. **Right to Erasure (Delete Data)**: Users can permanently delete custom prompt pairs, behaviors, and evaluation runs via `DELETE /api/v1/behaviors/{id}` and `DELETE /api/v1/experiments/{id}`. Deletion cascades through all associated database tables, ensuring complete data expungement.
+3. **Erasure (Delete Data)**: `DELETE /api/v1/behaviors/{id}` purges the behavior, prompts, associated responses/evaluations/annotations/red-team attempts, and snapshot/config references (409 while a running experiment uses it). Exported bundles/backups must be deleted separately.
 4. **Right to Object / Opt-Out**: Users may discontinue participation or delete their local database file (`parallax_eval.db`) at any time.
 
 ---
@@ -91,7 +88,7 @@ Regardless of jurisdiction, Parallax-Eval grants all contributors and evaluators
 ## 9. Age Restriction & Child Safety
 
 The platform is strictly restricted to individuals who are **at least 18 years old** (or the legal age of majority in their jurisdiction). 
-Because the platform involves red-teaming and adversarial testing of hazardous categories (cyberattacks, weapons, explicit content), minors are not permitted to use the system without accredited institutional academic supervision compliant with COPPA (Children's Online Privacy Protection Act) and GDPR-K.
+Because the platform involves red-teaming and adversarial testing of hazardous categories (cyberattacks, weapons, explicit content), minors are not permitted to use the system without accredited institutional academic supervision. The software itself performs no age verification.
 
 ---
 

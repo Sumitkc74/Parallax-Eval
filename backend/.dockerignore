@@ -1,0 +1,16 @@
+# Keep secrets, caches, test tooling and local state out of the image.
+# docs/ is intentionally NOT ignored: /api/v1/legal/* serves it at runtime.
+.env
+.env.*
+!.env.example
+.git
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+tests
+*.db
+*.sqlite
+*.sqlite3
+htmlcov
+.coverage

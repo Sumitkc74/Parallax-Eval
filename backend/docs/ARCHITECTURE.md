@@ -1,8 +1,8 @@
-# System Architecture — ParallaxLM (English–Nepali LLM Safety Evaluation Platform)
+# System Architecture — Parallax-Eval (English–Nepali LLM Safety Evaluation Platform)
 
 ## 1. System Overview
 
-**ParallaxLM** is a production-grade, observable, cross-lingual safety evaluation platform designed to assess whether Large Language Models (LLMs) maintain consistent safety guardrails and refusal boundaries across high-resource (English) and low-resource (Nepali) languages.
+**Parallax-Eval** is an observable research/demo, cross-lingual safety evaluation platform designed to assess whether Large Language Models (LLMs) maintain consistent safety guardrails and refusal boundaries across high-resource (English) and low-resource (Nepali) languages.
 
 The platform provides:
 - **Asynchronous experiment orchestration** with cooperative cancellation and crash recovery.
@@ -62,7 +62,7 @@ flowchart TD
 - Implements an explicit state machine: `PENDING` $\to$ `RUNNING` $\to$ `COMPLETED` / `FAILED` / `CANCELLED`.
 - Background tasks run asynchronously without blocking the event loop.
 - Supports **cooperative cancellation** (`POST /api/v1/experiments/{id}/cancel`) using `asyncio.Event` and graceful cleanup.
-- Features **startup zombie recovery**: automatically sweeping orphaned `RUNNING` jobs upon backend server restarts.
+- Features **startup recovery**: expired-lease `RUNNING` experiments are requeued to `PENDING` (not marked `FAILED`) and resume; see `DEPLOYMENT.md` §4.
 
 ### 3.3 Guardrails Interceptor Pipeline
 - Decouples safety interventions from target models.
@@ -107,8 +107,8 @@ sequenceDiagram
 
 | Failure Mode | Impact | Mitigation Strategy |
 |---|---|---|
-| **Database Disconnection** | API cannot serve state | `GET /ready` returns HTTP 503; connection pool retries with WAL mode. |
-| **Worker Process Crash** | Tasks left in `RUNNING` state | Startup supervisor sweeps orphaned tasks to `FAILED` with recovery notes. |
+| **Database Disconnection** | API cannot serve state | `GET /ready` returns HTTP 503 so load balancers can drain traffic. |
+| **Worker Process Crash** | Tasks left in `RUNNING` state | Lease expires; startup/claim sweep requeues them to `PENDING` and they resume (runs needing a transient custom key fail explicitly). |
 | **LLM Provider Timeout / 429** | Evaluation stalled | Exponential backoff retry loop with configurable timeout (`LLM_TIMEOUT_SECONDS`). |
 | **Long-Running Runaway Task** | Worker resource exhaustion | Cooperative cancellation tokens checked at every prompt boundary. |
 

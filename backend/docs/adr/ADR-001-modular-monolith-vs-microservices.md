@@ -17,5 +17,5 @@ We chose a **FastAPI Modular Monolith** with clean domain separation (`app/api/`
 - **Clear Migration Path**: Modules communicate through strict asynchronous interfaces and Pydantic schemas, making it straightforward to extract high-throughput workers if traffic scale dictates.
 
 ### Negative / Trade-offs:
-- Single deployment unit: Deploying updates requires restarting the API process (mitigated by zero-downtime container rolling restarts in production).
+- Single deployment unit: Deploying updates requires restarting the API process (no zero-downtime/rolling-restart mechanism is bundled; migrations run at container startup unless `RUN_MIGRATIONS=false`).
 

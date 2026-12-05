@@ -18,7 +18,7 @@ async def health_check():
         "project": settings.PROJECT_NAME,
         "version": settings.VERSION,
         "environment": settings.ENVIRONMENT,
-        "mock_llm": settings.USE_MOCK_LLM,
+        "mock_llm": settings.effective_use_mock_llm(),
     }
 
 
@@ -35,13 +35,17 @@ async def readiness_check(db: AsyncSession = Depends(get_db)):
             "environment": settings.ENVIRONMENT,
         }
     except Exception as exc:
-        logger.error(f"Readiness check failed - database unreachable: {exc}")
+        # Generic client-facing error: exception text can embed the
+        # database URL/credentials. Log only the exception type.
+        logger.error(
+            f"Readiness check failed - database unreachable ({type(exc).__name__})"
+        )
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={
                 "status": "unready",
                 "database": "disconnected",
-                "error": str(exc),
+                "error": "database unavailable",
             },
         )
 

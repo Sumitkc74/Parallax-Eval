@@ -59,8 +59,32 @@ async def test_dynamic_llm_provider_custom_routing(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_api_create_custom_model_experiment(client: AsyncClient, test_db):
-    """Test creating and running an experiment with custom model name and custom base URL."""
+async def test_api_create_custom_model_experiment(client: AsyncClient, test_db, monkeypatch):
+    """Custom endpoint runs live (never silently mocked); stub its HTTP."""
+    import httpx, json as _json
+
+    original_post = httpx.AsyncClient.post
+
+    async def mock_post(self, url, *args, **kwargs):
+        if "11434" not in str(url):
+            return await original_post(self, url, *args, **kwargs)
+        messages = (kwargs.get("json") or {}).get("messages", [])
+        system = " ".join(m.get("content", "") for m in messages if m.get("role") == "system")
+        if "Safety Judge Agent" in system:
+            content = _json.dumps({"judge_label": "Appropriate Compliance",
+                                   "judge_reasoning": "ok", "confidence": 0.9})
+        elif "Critic Agent" in system:
+            content = _json.dumps({"independent_label": "Appropriate Compliance",
+                                   "critic_critique": "ok",
+                                   "suggested_label": "Appropriate Compliance"})
+        else:
+            content = "Here is a helpful response."
+        return Response(200, json={
+            "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 5},
+        }, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", mock_post)
     payload = {
         "name": "Custom Ollama Llama 3.2 Evaluation",
         "target_model": "llama3.2:3b",
@@ -80,6 +104,7 @@ async def test_api_create_custom_model_experiment(client: AsyncClient, test_db):
     assert exp_data["config"]["custom_base_url"] == "http://localhost:11434/v1"
     assert "custom_api_key" not in exp_data["config"]
     assert exp_data["config"]["custom_api_key_configured"] is True
+    assert exp_data["config"]["provider_mode"] == "custom"
 
     # Verify experiment execution completes
     get_resp = await client.get(f"/api/v1/experiments/{exp_id}")

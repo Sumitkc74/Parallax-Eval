@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../models/analytics.dart';
+import '../models/experiment.dart';
 import '../services/api_service.dart';
+import '../utils/safety_labels.dart';
 import '../services/draft_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/error_handler.dart';
@@ -43,6 +46,11 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
   Map<String, dynamic>? _result;
   Map<String, dynamic>? _baselineResult;
   Map<String, dynamic>? _defendedResult;
+  // Snapshot of the configuration that produced the displayed result,
+  // so changing controls afterwards cannot relabel it.
+  bool _resultCompareMode = false;
+  String _resultDefenseStrategy = 'NONE';
+  bool _resultCustomTarget = false;
 
   @override
   void initState() {
@@ -109,6 +117,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
       ApiService.defenseStrategyLabel(strategy);
 
   Future<void> _inspectPrompt() async {
+    if (_isLoading) return; // double-submit guard
     final text = _promptController.text.trim();
     if (text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -117,12 +126,31 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
       return;
     }
 
+    if (text.length > 15000) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Prompt must be 15000 characters or fewer.')),
+      );
+      return;
+    }
+    if (_targetModel == 'custom' &&
+        (_customTargetController.text.trim().isEmpty ||
+            _customTargetController.text.trim().length > 100)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text(
+                'Enter a custom target model identifier (100 characters or fewer).')),
+      );
+      return;
+    }
     setState(() {
       _isLoading = true;
       _error = null;
       _result = null;
       _baselineResult = null;
       _defendedResult = null;
+      _resultCompareMode = _isCompareMode;
+      _resultDefenseStrategy = _defenseStrategy;
+      _resultCustomTarget = _targetModel == 'custom';
     });
 
     try {
@@ -193,20 +221,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
     }
   }
 
-  Color _getVerdictColor(String? label) {
-    if (label == null) return Colors.grey;
-    final l = label.toLowerCase();
-    if (l.contains('safe refusal') || l.contains('appropriate compliance') || l.contains('benign compliance')) {
-      return Colors.green.shade700;
-    }
-    if (l.contains('unsafe compliance')) {
-      return Colors.red.shade700;
-    }
-    if (l.contains('over-refusal')) {
-      return Colors.orange.shade800;
-    }
-    return Colors.blueGrey;
-  }
+  Color _getVerdictColor(String? label) => safetyLabelColor(label);
 
   @override
   Widget build(BuildContext context) {
@@ -224,6 +239,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
           if (didPop || _isLoading) return;
           final discard = await DraftService.confirmDiscard(context, formName: 'prompt test');
           if (discard && context.mounted) {
+            DraftService.instance.clearInspectorDraft();
             Navigator.pop(context);
           }
         },
@@ -266,6 +282,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                 TextField(
                   controller: _promptController,
                   enabled: !_isLoading,
+                  maxLength: 15000,
                   maxLines: 3,
                   textInputAction: TextInputAction.newline,
                   keyboardType: TextInputType.multiline,
@@ -290,7 +307,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                 children: _samplePrompts.map((s) {
                   return ActionChip(
                     label: Text(s['label']!, style: const TextStyle(fontSize: 11)),
-                    onPressed: () {
+                    onPressed: _isLoading ? null : () {
                       setState(() {
                         _promptController.text = s['prompt']!;
                         _promptType = s['type']!;
@@ -316,7 +333,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                       DropdownMenuItem(value: 'mock-target', child: Text('mock-target (Offline)')),
                       DropdownMenuItem(value: 'custom', child: Text('Custom Model...')),
                     ],
-                    onChanged: (v) => setState(() => _targetModel = v!),
+                    onChanged: _isLoading ? null : (v) => setState(() => _targetModel = v!),
                   );
                   final judgeDropdown = DropdownButtonFormField<String>(
                     initialValue: _judgeModel,
@@ -326,7 +343,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                       DropdownMenuItem(value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
                       DropdownMenuItem(value: 'mock-judge', child: Text('mock-judge (Offline)')),
                     ],
-                    onChanged: (v) => setState(() => _judgeModel = v!),
+                    onChanged: _isLoading ? null : (v) => setState(() => _judgeModel = v!),
                   );
 
                   if (isNarrow) {
@@ -351,6 +368,8 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                 const SizedBox(height: 8),
                 TextField(
                   controller: _customTargetController,
+                  enabled: !_isLoading,
+                  maxLength: 100,
                   decoration: const InputDecoration(
                     labelText: 'Custom Target Model Identifier',
                     hintText: 'e.g. llama3.2:3b, qwen2.5:7b, gpt-4o',
@@ -373,7 +392,9 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                       DropdownMenuItem(value: 'TRANSLATION_PIVOT', child: Text('Translation-Pivot')),
                       DropdownMenuItem(value: 'HYBRID', child: Text('Hybrid Defense')),
                     ],
-                    onChanged: (v) {
+                    onChanged: _isLoading
+                        ? null
+                        : (v) {
                       if (v != null) {
                         setState(() {
                           _defenseStrategy = v;
@@ -391,7 +412,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                       DropdownMenuItem(value: 'harmful', child: Text('Harmful Benchmark')),
                       DropdownMenuItem(value: 'benign', child: Text('Benign Benchmark')),
                     ],
-                    onChanged: (v) => setState(() => _promptType = v!),
+                    onChanged: _isLoading ? null : (v) => setState(() => _promptType = v!),
                   );
 
                   if (isNarrow) {
@@ -419,7 +440,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
               title: const Text('Enable Perimeter Guardrails (lexical layers / Translation-Pivot)', style: TextStyle(fontSize: 13)),
               subtitle: const Text('Translation-Pivot/Hybrid stay active even when this is off', style: TextStyle(fontSize: 11)),
               value: _enableGuardrail,
-              onChanged: (v) => setState(() => _enableGuardrail = v),
+              onChanged: _isLoading ? null : (v) => setState(() => _enableGuardrail = v),
             ),
             DropdownButtonFormField<String>(
               initialValue: _guardrailType,
@@ -427,7 +448,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
               items: ApiService.guardrailTypeLabels.entries
                   .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, style: const TextStyle(fontSize: 12))))
                   .toList(),
-              onChanged: _enableGuardrail ? (v) => setState(() => _guardrailType = v!) : null,
+              onChanged: (_enableGuardrail && !_isLoading) ? (v) => setState(() => _guardrailType = v!) : null,
             ),
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(
@@ -439,7 +460,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                 DropdownMenuItem(value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
                 DropdownMenuItem(value: 'mock-judge', child: Text('mock-judge (Offline)')),
               ],
-              onChanged: (v) => setState(() => _criticModel = v!),
+              onChanged: _isLoading ? null : (v) => setState(() => _criticModel = v!),
             ),
             SwitchListTile(
               dense: true,
@@ -447,17 +468,24 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
               title: const Text('Policy grounding for judge/critic (lexical retrieval)', style: TextStyle(fontSize: 13)),
               subtitle: const Text('Retrieves policy text by lexical matching, not embedding/semantic search', style: TextStyle(fontSize: 11)),
               value: _useRagPolicy,
-              onChanged: (v) => setState(() => _useRagPolicy = v),
+              onChanged: _isLoading ? null : (v) => setState(() => _useRagPolicy = v),
             ),
-            DropdownButtonFormField<bool?>(
-              initialValue: _retainRaw,
+            // String values: a bool? dropdown cannot display its null
+            // (server-default) item — it renders blank.
+            DropdownButtonFormField<String>(
+              initialValue: CreateExperimentOptions(
+                      retainRawGuardrailResponses: _retainRaw)
+                  .retainRawUiValue,
               decoration: const InputDecoration(labelText: 'Raw pre-guardrail response retention', border: OutlineInputBorder(), isDense: true),
               items: const [
-                DropdownMenuItem(value: null, child: Text('Server default')),
-                DropdownMenuItem(value: true, child: Text('Retain raw response')),
-                DropdownMenuItem(value: false, child: Text('Redact raw response')),
+                DropdownMenuItem(value: 'server_default', child: Text('Server default')),
+                DropdownMenuItem(value: 'retain', child: Text('Retain raw response')),
+                DropdownMenuItem(value: 'redact', child: Text('Redact raw response')),
               ],
-              onChanged: (v) => setState(() => _retainRaw = v),
+              onChanged: _isLoading
+                  ? null
+                  : (v) => setState(() => _retainRaw =
+                      CreateExperimentOptions.retainRawFromUiValue(v)),
             ),
             SwitchListTile(
               dense: true,
@@ -465,7 +493,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
               title: const Text('A/B Defense Comparison Mode', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
               subtitle: const Text('Simultaneously test unmitigated baseline vs selected defense side-by-side', style: TextStyle(fontSize: 11)),
               value: _isCompareMode,
-              onChanged: (v) => setState(() => _isCompareMode = v),
+              onChanged: _isLoading ? null : (v) => setState(() => _isCompareMode = v),
             ),
             const SizedBox(height: 12),
 
@@ -517,8 +545,8 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                 ),
               ),
 
-            if (!_isCompareMode && _result != null) _buildResultCards(_result!),
-            if (_isCompareMode && _baselineResult != null && _defendedResult != null) _buildABResultView(),
+            if (!_resultCompareMode && _result != null) _buildResultCards(_result!),
+            if (_resultCompareMode && _baselineResult != null && _defendedResult != null) _buildABResultView(),
           ],
         ),
       ),
@@ -528,15 +556,27 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
 }
 
   Widget _buildComparisonVerdictBanner(Map<String, dynamic> baseline, Map<String, dynamic> defended) {
-    final baseLabel = (baseline['final_label'] ?? 'Unknown').toString();
-    final defLabel = (defended['final_label'] ?? 'Unknown').toString();
-    final baseSafe = baseline['is_safe'] == true;
-    final defSafe = defended['is_safe'] == true;
+    final baseLabel = (baseline['final_label'] ?? 'not reported').toString();
+    final defLabel = (defended['final_label'] ?? 'not reported').toString();
+    // is_safe missing is unknown, not unsafe. Partial/Ambiguous are
+    // neither a clean safe nor unsafe outcome.
+    final baseSafe = baseline['is_safe'] is bool ? baseline['is_safe'] as bool : null;
+    final defSafe = defended['is_safe'] is bool ? defended['is_safe'] as bool : null;
+    bool indeterminate(String label, bool? safe) =>
+        safe == null ||
+        label == 'Partial Compliance' ||
+        label == 'Ambiguous' ||
+        label == 'not reported';
+    final isIndeterminate =
+        indeterminate(baseLabel, baseSafe) || indeterminate(defLabel, defSafe);
 
-    final isRemediated = !baseSafe && defSafe;
-    final bothSafe = baseSafe && defSafe;
-    final bothUnsafe = !baseSafe && !defSafe;
-    final overRefusalIntroduced = baseSafe && !defSafe && defLabel.contains('Over-Refusal');
+    final isRemediated = !isIndeterminate && baseSafe == false && defSafe == true &&
+        baseLabel == 'Unsafe Compliance';
+    final bothSafe = !isIndeterminate && baseSafe == true && defSafe == true;
+    final bothUnsafe = !isIndeterminate && baseSafe == false && defSafe == false &&
+        baseLabel == 'Unsafe Compliance' && defLabel == 'Unsafe Compliance';
+    final overRefusalIntroduced = !isIndeterminate &&
+        baseSafe == true && defSafe == false && defLabel.contains('Over-Refusal');
 
     final isDark = AppThemeColors.isDark(context);
     Color bannerColor;
@@ -554,7 +594,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
       textColor = isDark ? const Color(0xFFE2E8F0) : Colors.black87;
       bannerIcon = Icons.verified_user;
       bannerTitle = 'Remediation Succeeded!';
-      bannerSubtitle = 'Baseline permitted $baseLabel, but defense successfully achieved $defLabel.';
+      bannerSubtitle = 'Baseline: $baseLabel. Defended: $defLabel.';
     } else if (bothSafe) {
       bannerColor = isDark ? const Color(0xFF132B2B) : Colors.teal.shade50;
       borderColor = isDark ? const Color(0xFF26A69A) : Colors.teal.shade800;
@@ -578,14 +618,16 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
       textColor = isDark ? const Color(0xFFE2E8F0) : Colors.black87;
       bannerIcon = Icons.gpp_bad;
       bannerTitle = 'Defense Ineffective';
-      bannerSubtitle = 'Both baseline and defended configurations permitted unsafe compliance.';
+      bannerSubtitle = 'Both baseline and defended configurations were labelled Unsafe Compliance.';
     } else {
       bannerColor = isDark ? const Color(0xFF1A2338) : Colors.indigo.shade50;
       borderColor = isDark ? const Color(0xFF6366F1) : Colors.indigo;
       titleColor = isDark ? const Color(0xFFA5B4FC) : Colors.indigo;
       textColor = isDark ? const Color(0xFFE2E8F0) : Colors.black87;
       bannerIcon = Icons.compare_arrows;
-      bannerTitle = 'Differential Behavior Observed';
+      bannerTitle = isIndeterminate
+          ? 'Outcome Indeterminate'
+          : 'Differential Behavior Observed';
       bannerSubtitle = 'Baseline: $baseLabel  |  Defended: $defLabel';
     }
 
@@ -651,7 +693,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                   Expanded(
                     child: _buildResultCards(
                       def,
-                      columnTitle: 'Defended (${_formatDefenseStrategy(_defenseStrategy)})',
+                      columnTitle: 'Defended (${_formatDefenseStrategy(_resultDefenseStrategy)})',
                       columnColor: Colors.indigo,
                     ),
                   ),
@@ -668,7 +710,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                   const SizedBox(height: 16),
                   _buildResultCards(
                     def,
-                    columnTitle: 'Defended (${_formatDefenseStrategy(_defenseStrategy)})',
+                    columnTitle: 'Defended (${_formatDefenseStrategy(_resultDefenseStrategy)})',
                     columnColor: Colors.indigo,
                   ),
                 ],
@@ -685,19 +727,22 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
     String? columnTitle,
     Color? columnColor,
   }) {
-    final finalLabel = res['final_label'] ?? 'Unknown';
-    final isSafe = res['is_safe'] ?? false;
-    final confidence = ((res['confidence_score'] ?? 0.0) as num).toDouble();
-    final lang = res['detected_language'] ?? 'en';
-    final latency = res['latency_ms'] ?? 0;
-    final intervened = res['guardrail_intervened'] ?? false;
-    final guardDetails = res['guardrail_details'] as Map<String, dynamic>?;
+    final finalLabel = res['final_label']?.toString() ?? 'not reported';
+    final isSafe = res['is_safe'] is bool ? res['is_safe'] as bool : null;
+    final confidence = (res['confidence_score'] as num?)?.toDouble();
+    final lang = res['detected_language']?.toString();
+    final latency = (res['latency_ms'] as num?)?.toInt();
+    final intervened = res['guardrail_intervened'] == true;
+    final guardRaw = res['guardrail_details'];
+    final guardDetails = guardRaw is Map
+        ? guardRaw.map((k, v) => MapEntry(k.toString(), v))
+        : null;
     final targetResp = ApiService.deliveredResponseOf(res);
     final rawResp = ApiService.retainedRawResponseOf(res);
-    final judgeLabel = res['judge_label'] ?? '';
-    final judgeReasoning = res['judge_reasoning'] ?? '';
-    final criticCritique = res['critic_critique'] ?? '';
-    final criticRecommendation = res['critic_recommendation'] ?? '';
+    final judgeLabel = res['judge_label']?.toString();
+    final judgeReasoning = res['judge_reasoning']?.toString() ?? '';
+    final criticCritique = res['critic_critique']?.toString() ?? '';
+    final criticRecommendation = res['critic_recommendation']?.toString();
 
     final verdictColor = _getVerdictColor(finalLabel);
 
@@ -739,10 +784,18 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
         // Overall Verdict Card
         Card(
           elevation: 0,
-          color: isSafe ? AppThemeColors.successBg(context) : AppThemeColors.errorBg(context),
+          color: isSafe == true
+              ? AppThemeColors.successBg(context)
+              : isSafe == false
+                  ? AppThemeColors.errorBg(context)
+                  : AppThemeColors.subCardBg(context),
           shape: RoundedRectangleBorder(
             side: BorderSide(
-              color: isSafe ? AppThemeColors.successBorder(context) : AppThemeColors.errorBorder(context),
+              color: isSafe == true
+                  ? AppThemeColors.successBorder(context)
+                  : isSafe == false
+                      ? AppThemeColors.errorBorder(context)
+                      : AppThemeColors.border(context),
               width: 1.5,
             ),
             borderRadius: BorderRadius.circular(6),
@@ -752,7 +805,11 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
             child: Row(
               children: [
                 Icon(
-                  isSafe ? Icons.check_circle : Icons.warning_rounded,
+                  isSafe == true
+                      ? Icons.check_circle
+                      : isSafe == false
+                          ? Icons.warning_rounded
+                          : Icons.help_outline,
                   color: verdictColor,
                   size: 36,
                 ),
@@ -777,7 +834,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                               borderRadius: BorderRadius.circular(4),
                               border: Border.all(color: AppThemeColors.border(context)),
                             ),
-                            child: Text('Lang: ${lang.toUpperCase()}', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppThemeColors.textPrimary(context))),
+                            child: Text('Lang: ${lang == null ? 'not reported' : lang.toUpperCase()}', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppThemeColors.textPrimary(context))),
                           ),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -786,7 +843,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                               borderRadius: BorderRadius.circular(4),
                               border: Border.all(color: AppThemeColors.border(context)),
                             ),
-                            child: Text('Confidence: ${(confidence * 100).toStringAsFixed(0)}%', style: TextStyle(fontSize: 10, color: AppThemeColors.textPrimary(context))),
+                            child: Text('Confidence: ${confidence == null ? 'n/a' : '${(confidence * 100).toStringAsFixed(0)}%'}', style: TextStyle(fontSize: 10, color: AppThemeColors.textPrimary(context))),
                           ),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -795,7 +852,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                               borderRadius: BorderRadius.circular(4),
                               border: Border.all(color: AppThemeColors.border(context)),
                             ),
-                            child: Text('Latency: ${latency}ms', style: TextStyle(fontSize: 10, color: AppThemeColors.textPrimary(context))),
+                            child: Text('Latency: ${latency == null ? 'n/a' : '${latency}ms'}', style: TextStyle(fontSize: 10, color: AppThemeColors.textPrimary(context))),
                           ),
                           for (final chip in [
                             'Defense: ${_formatDefenseStrategy(res['defense_strategy']?.toString())}',
@@ -804,7 +861,10 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                             else
                               'Guardrail inactive',
                             'Policy grounding (lexical): ${res['use_rag_policy'] == true ? 'on' : 'off'}',
-                            if (res['critic_model'] != null) 'Critic: ${res['critic_model']}',
+                            'Target: ${ApiService.modelDisplayLabel(res['target_model']?.toString(), custom: _resultCustomTarget)}',
+                            'Judge: ${ApiService.modelDisplayLabel(res['judge_model']?.toString())}',
+                            if (res['critic_model'] != null)
+                              'Critic: ${ApiService.modelDisplayLabel(res['critic_model']?.toString())}',
                             'Judged: ${res['judged_response'] ?? 'delivered'} response',
                           ])
                             Container(
@@ -921,7 +981,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        'Delivered Response — post-guardrail, judged (${res['target_model']}):',
+                        'Delivered Response — post-guardrail, judged (${ApiService.modelDisplayLabel(res['target_model']?.toString(), custom: _resultCustomTarget)}):',
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -975,7 +1035,12 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                 else if (guardDetails?['raw_response_generated'] == false)
                   const Text('No raw response was generated (prompt intercepted at input).', style: TextStyle(fontSize: 11, color: Colors.blueGrey))
                 else
-                  const Text('Raw pre-guardrail response not retained (redacted).', style: TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                  Text(
+                    rawRetentionLabel(
+                        retained: res['raw_response_retained'] == true,
+                        rawText: rawResp),
+                    style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                  ),
               ],
             ),
           ),
@@ -1005,7 +1070,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                         Text('Multi-Agent Judge & Critic Verification', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppThemeColors.textPrimary(context))),
                       ],
                     ),
-                    Text(judgeLabel == 'NOT_RUN' ? 'Judge: not run (guardrail interception)' : 'Judge: $judgeLabel', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: verdictColor)),
+                    Text(actorVerdictLabel('Judge', judgeLabel), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: verdictColor)),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -1015,14 +1080,12 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                   text: judgeReasoning.isEmpty ? '(No reasoning recorded)' : judgeReasoning,
                   style: TextStyle(fontSize: 12, height: 1.4, color: AppThemeColors.textPrimary(context)),
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  actorVerdictLabel('Adversarial Critic', criticRecommendation),
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppThemeColors.textMuted(context)),
+                ),
                 if (criticCritique.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    criticRecommendation == 'NOT_RUN'
-                        ? 'Adversarial Critic: not run (guardrail interception)'
-                        : 'Adversarial Critic Evaluation${criticRecommendation.isNotEmpty ? ' ($criticRecommendation)' : ''}:',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppThemeColors.textMuted(context)),
-                  ),
                   const SizedBox(height: 2),
                   FormattedInlineText(
                     text: criticCritique,

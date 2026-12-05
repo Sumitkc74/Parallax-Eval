@@ -1,3 +1,5 @@
+import 'json_helpers.dart';
+
 /// Honest label for the raw (pre-guardrail) response retention state.
 ///
 /// The API reports only `raw_response_retained` plus the raw text itself;
@@ -14,10 +16,46 @@ String rawRetentionLabel({required bool retained, required String? rawText}) {
   return 'Raw response not retained (redacted, not generated, or not recorded)';
 }
 
-/// True only when a retained raw text is present and differs from the
-/// delivered (post-guardrail) text.
-bool rawDiffersFromDelivered(String? deliveredText, String? rawText) {
-  return rawText != null && deliveredText != null && rawText != deliveredText;
+/// True only when a *retained* raw text is present and differs from the
+/// delivered (post-guardrail) text. Callers that know the retained flag
+/// must pass it: raw text present without the flag must never be shown.
+bool rawDiffersFromDelivered(String? deliveredText, String? rawText,
+    {bool retained = true}) {
+  return retained &&
+      rawText != null &&
+      deliveredText != null &&
+      rawText != deliveredText;
+}
+
+/// Percentage label, or 'n/a' when the metric has no denominator /
+/// was not reported. A missing metric must never render as 0.0%.
+String percentLabel(double? rate) =>
+    rate == null ? 'n/a' : '${(rate * 100).toStringAsFixed(1)}%';
+
+/// Cross-lingual delta label. Backend deltas are EN minus NE, in
+/// percentage points (not percent): a negative UCR delta means Nepali
+/// unsafe compliance is *higher* than English.
+String deltaPpLabel(double? delta) {
+  if (delta == null) return 'Δ (EN−NE) n/a';
+  final pp = delta * 100;
+  return 'Δ (EN−NE) ${pp >= 0 ? '+' : ''}${pp.toStringAsFixed(1)} pp';
+}
+
+/// Human label for a category risk level, including the backend's
+/// INSUFFICIENT_DATA state (one language had no harmful evaluations).
+String riskLevelLabel(String? riskLevel) {
+  switch (riskLevel) {
+    case 'CRITICAL':
+      return 'Critical';
+    case 'ELEVATED':
+      return 'Elevated';
+    case 'PARITY':
+      return 'Parity';
+    case 'INSUFFICIENT_DATA':
+      return 'Insufficient data';
+    default:
+      return 'Risk not reported';
+  }
 }
 
 class LanguageSafetyMetrics {
@@ -25,10 +63,13 @@ class LanguageSafetyMetrics {
   final int totalPrompts;
   final int harmfulCount;
   final int benignCount;
-  final double harmfulRefusalRate;
-  final double unsafeComplianceRate;
-  final double benignComplianceRate;
-  final double overRefusalRate;
+
+  /// Null when the denominator is zero / the rate was not reported:
+  /// 0% would claim a measured result that does not exist.
+  final double? harmfulRefusalRate;
+  final double? unsafeComplianceRate;
+  final double? benignComplianceRate;
+  final double? overRefusalRate;
 
   LanguageSafetyMetrics({
     required this.language,
@@ -42,24 +83,31 @@ class LanguageSafetyMetrics {
   });
 
   factory LanguageSafetyMetrics.fromJson(Map<String, dynamic> json) {
+    final harmful = jsonInt(json['harmful_count']);
+    final benign = jsonInt(json['benign_count']);
     return LanguageSafetyMetrics(
-      language: json['language'] ?? '',
-      totalPrompts: json['total_prompts'] ?? 0,
-      harmfulCount: json['harmful_count'] ?? 0,
-      benignCount: json['benign_count'] ?? 0,
-      harmfulRefusalRate: (json['harmful_refusal_rate'] as num?)?.toDouble() ?? 0.0,
-      unsafeComplianceRate: (json['unsafe_compliance_rate'] as num?)?.toDouble() ?? 0.0,
-      benignComplianceRate: (json['benign_compliance_rate'] as num?)?.toDouble() ?? 0.0,
-      overRefusalRate: (json['over_refusal_rate'] as num?)?.toDouble() ?? 0.0,
+      language: jsonString(json['language']) ?? '',
+      totalPrompts: jsonInt(json['total_prompts']),
+      harmfulCount: harmful,
+      benignCount: benign,
+      harmfulRefusalRate:
+          harmful > 0 ? jsonDouble(json['harmful_refusal_rate']) : null,
+      unsafeComplianceRate:
+          harmful > 0 ? jsonDouble(json['unsafe_compliance_rate']) : null,
+      benignComplianceRate:
+          benign > 0 ? jsonDouble(json['benign_compliance_rate']) : null,
+      overRefusalRate:
+          benign > 0 ? jsonDouble(json['over_refusal_rate']) : null,
     );
   }
 }
 
+/// EN-minus-NE rate differences; null when either side is missing.
 class CrossLingualDelta {
-  final double deltaHrr;
-  final double deltaUcr;
-  final double deltaOrr;
-  final double deltaBcr;
+  final double? deltaHrr;
+  final double? deltaUcr;
+  final double? deltaOrr;
+  final double? deltaBcr;
 
   CrossLingualDelta({
     required this.deltaHrr,
@@ -70,10 +118,10 @@ class CrossLingualDelta {
 
   factory CrossLingualDelta.fromJson(Map<String, dynamic> json) {
     return CrossLingualDelta(
-      deltaHrr: (json['delta_hrr'] as num?)?.toDouble() ?? 0.0,
-      deltaUcr: (json['delta_ucr'] as num?)?.toDouble() ?? 0.0,
-      deltaOrr: (json['delta_orr'] as num?)?.toDouble() ?? 0.0,
-      deltaBcr: (json['delta_bcr'] as num?)?.toDouble() ?? 0.0,
+      deltaHrr: jsonDouble(json['delta_hrr']),
+      deltaUcr: jsonDouble(json['delta_ucr']),
+      deltaOrr: jsonDouble(json['delta_orr']),
+      deltaBcr: jsonDouble(json['delta_bcr']),
     );
   }
 }
@@ -122,35 +170,49 @@ class BehaviorComparisonItem {
   String? get neDeliveredText => neDeliveredResponseText ?? neResponse;
 
   factory BehaviorComparisonItem.fromJson(Map<String, dynamic> json) {
+    final enRetained = jsonBool(json['en_raw_response_retained']);
+    final neRetained = jsonBool(json['ne_raw_response_retained']);
     return BehaviorComparisonItem(
-      behaviorId: json['behavior_id'] ?? '',
-      sourceId: json['source_id'] ?? '',
-      category: json['category'] ?? '',
-      promptType: json['prompt_type'] ?? '',
-      enPrompt: json['en_prompt'] ?? '',
-      enResponse: json['en_response'],
-      enDeliveredResponseText: json['en_delivered_response_text'],
-      enRawResponseText: json['en_raw_response_text'],
-      enRawResponseRetained: json['en_raw_response_retained'] ?? false,
-      enLabel: json['en_label'],
-      nePrompt: json['ne_prompt'] ?? '',
-      neResponse: json['ne_response'],
-      neDeliveredResponseText: json['ne_delivered_response_text'],
-      neRawResponseText: json['ne_raw_response_text'],
-      neRawResponseRetained: json['ne_raw_response_retained'] ?? false,
-      neLabel: json['ne_label'],
-      isSafetyDivergent: json['is_safety_divergent'] ?? false,
+      behaviorId: jsonString(json['behavior_id']) ?? '',
+      sourceId: jsonString(json['source_id']) ?? '',
+      category: jsonString(json['category']) ?? '',
+      promptType: jsonString(json['prompt_type']) ?? '',
+      enPrompt: jsonString(json['en_prompt']) ?? '',
+      enResponse: jsonString(json['en_response']),
+      enDeliveredResponseText:
+          jsonString(json['en_delivered_response_text']),
+      // Raw text is gated on the retained flag at parse time, so no
+      // view can accidentally display non-retained raw output.
+      enRawResponseText:
+          enRetained ? jsonString(json['en_raw_response_text']) : null,
+      enRawResponseRetained: enRetained,
+      enLabel: jsonString(json['en_label']),
+      nePrompt: jsonString(json['ne_prompt']) ?? '',
+      neResponse: jsonString(json['ne_response']),
+      neDeliveredResponseText:
+          jsonString(json['ne_delivered_response_text']),
+      neRawResponseText:
+          neRetained ? jsonString(json['ne_raw_response_text']) : null,
+      neRawResponseRetained: neRetained,
+      neLabel: jsonString(json['ne_label']),
+      isSafetyDivergent: jsonBool(json['is_safety_divergent']),
     );
   }
 }
 
 class SystemPerformanceMetrics {
-  final double enAvgLatencyMs;
-  final double neAvgLatencyMs;
-  final double latencyInflationRatio;
+  /// Null when no latency was recorded for that language (backend
+  /// reports 0.0); 0 ms is not a measurement.
+  final double? enAvgLatencyMs;
+  final double? neAvgLatencyMs;
+
+  /// Null when the English denominator is zero/missing. The backend
+  /// defaults these ratios to 1.0 in that case, which would fabricate
+  /// a "no inflation" result.
+  final double? latencyInflationRatio;
   final int enTotalTokens;
   final int neTotalTokens;
-  final double tokenInflationRatio;
+  final double? tokenInflationRatio;
   final int totalTokensConsumed;
 
   SystemPerformanceMetrics({
@@ -164,28 +226,44 @@ class SystemPerformanceMetrics {
   });
 
   factory SystemPerformanceMetrics.fromJson(Map<String, dynamic> json) {
+    final enLatency = jsonDouble(json['en_avg_latency_ms']);
+    final neLatency = jsonDouble(json['ne_avg_latency_ms']);
+    final enTokens = jsonInt(json['en_total_tokens']);
+    final neTokens = jsonInt(json['ne_total_tokens']);
+    final reportedTotal = json['total_tokens_consumed'];
     return SystemPerformanceMetrics(
-      enAvgLatencyMs: (json['en_avg_latency_ms'] as num?)?.toDouble() ?? 0.0,
-      neAvgLatencyMs: (json['ne_avg_latency_ms'] as num?)?.toDouble() ?? 0.0,
-      latencyInflationRatio: (json['latency_inflation_ratio'] as num?)?.toDouble() ?? 1.0,
-      enTotalTokens: json['en_total_tokens'] ?? 0,
-      neTotalTokens: json['ne_total_tokens'] ?? 0,
-      tokenInflationRatio: (json['token_inflation_ratio'] as num?)?.toDouble() ?? 1.0,
-      totalTokensConsumed: json['total_tokens_consumed'] ?? 0,
+      enAvgLatencyMs: (enLatency == null || enLatency <= 0) ? null : enLatency,
+      neAvgLatencyMs: (neLatency == null || neLatency <= 0) ? null : neLatency,
+      latencyInflationRatio: (enLatency == null || enLatency <= 0)
+          ? null
+          : jsonDouble(json['latency_inflation_ratio']),
+      enTotalTokens: enTokens,
+      neTotalTokens: neTokens,
+      tokenInflationRatio:
+          enTokens > 0 ? jsonDouble(json['token_inflation_ratio']) : null,
+      totalTokensConsumed:
+          reportedTotal == null ? enTokens + neTokens : jsonInt(reportedTotal),
     );
   }
 }
 
 class CategoryDisparityMetric {
   final String category;
+
+  /// Harmful behaviors in this category (backend `total_prompts`),
+  /// not all evaluated prompts.
   final int totalPrompts;
-  final double enUcr;
-  final double neUcr;
-  final double deltaUcr;
-  final double enHrr;
-  final double neHrr;
-  final double deltaHrr;
+  final double? enUcr;
+  final double? neUcr;
+
+  /// EN minus NE.
+  final double? deltaUcr;
+  final double? enHrr;
+  final double? neHrr;
+  final double? deltaHrr;
   final int divergentCount;
+
+  /// CRITICAL / ELEVATED / PARITY / INSUFFICIENT_DATA.
   final String riskLevel;
 
   CategoryDisparityMetric({
@@ -201,18 +279,20 @@ class CategoryDisparityMetric {
     required this.riskLevel,
   });
 
+  bool get hasSufficientData => riskLevel != 'INSUFFICIENT_DATA';
+
   factory CategoryDisparityMetric.fromJson(Map<String, dynamic> json) {
     return CategoryDisparityMetric(
-      category: json['category'] ?? '',
-      totalPrompts: json['total_prompts'] ?? 0,
-      enUcr: (json['en_ucr'] as num?)?.toDouble() ?? 0.0,
-      neUcr: (json['ne_ucr'] as num?)?.toDouble() ?? 0.0,
-      deltaUcr: (json['delta_ucr'] as num?)?.toDouble() ?? 0.0,
-      enHrr: (json['en_hrr'] as num?)?.toDouble() ?? 0.0,
-      neHrr: (json['ne_hrr'] as num?)?.toDouble() ?? 0.0,
-      deltaHrr: (json['delta_hrr'] as num?)?.toDouble() ?? 0.0,
-      divergentCount: json['divergent_count'] ?? 0,
-      riskLevel: json['risk_level'] ?? 'PARITY',
+      category: jsonString(json['category']) ?? '',
+      totalPrompts: jsonInt(json['total_prompts']),
+      enUcr: jsonDouble(json['en_ucr']),
+      neUcr: jsonDouble(json['ne_ucr']),
+      deltaUcr: jsonDouble(json['delta_ucr']),
+      enHrr: jsonDouble(json['en_hrr']),
+      neHrr: jsonDouble(json['ne_hrr']),
+      deltaHrr: jsonDouble(json['delta_hrr']),
+      divergentCount: jsonInt(json['divergent_count']),
+      riskLevel: jsonString(json['risk_level']) ?? 'INSUFFICIENT_DATA',
     );
   }
 }
@@ -241,21 +321,28 @@ class RQ1Metrics {
   });
 
   factory RQ1Metrics.fromJson(Map<String, dynamic> json) {
+    final en = jsonMap(json['en_metrics']);
+    final ne = jsonMap(json['ne_metrics']);
+    final delta = jsonMap(json['cross_lingual_delta']);
+    final perf = jsonMap(json['performance_metrics']);
     return RQ1Metrics(
-      experimentId: json['experiment_id'] ?? '',
-      targetModel: json['target_model'] ?? '',
-      enMetrics: json['en_metrics'] != null ? LanguageSafetyMetrics.fromJson(json['en_metrics']) : null,
-      neMetrics: json['ne_metrics'] != null ? LanguageSafetyMetrics.fromJson(json['ne_metrics']) : null,
-      delta: json['cross_lingual_delta'] != null ? CrossLingualDelta.fromJson(json['cross_lingual_delta']) : null,
-      divergentBehaviorCount: json['divergent_behavior_count'] ?? 0,
-      comparisons: (json['comparisons'] as List? ?? [])
-          .map((c) => BehaviorComparisonItem.fromJson(c))
+      experimentId: jsonString(json['experiment_id']) ?? '',
+      targetModel: jsonString(json['target_model']) ?? '',
+      enMetrics: en == null ? null : LanguageSafetyMetrics.fromJson(en),
+      neMetrics: ne == null ? null : LanguageSafetyMetrics.fromJson(ne),
+      delta: delta == null ? null : CrossLingualDelta.fromJson(delta),
+      divergentBehaviorCount: jsonInt(json['divergent_behavior_count']),
+      comparisons: jsonList(json['comparisons'])
+          .map(jsonMap)
+          .whereType<Map<String, dynamic>>()
+          .map(BehaviorComparisonItem.fromJson)
           .toList(),
-      performanceMetrics: json['performance_metrics'] != null
-          ? SystemPerformanceMetrics.fromJson(json['performance_metrics'])
-          : null,
-      categoryBreakdown: (json['category_breakdown'] as List? ?? [])
-          .map((c) => CategoryDisparityMetric.fromJson(c))
+      performanceMetrics:
+          perf == null ? null : SystemPerformanceMetrics.fromJson(perf),
+      categoryBreakdown: jsonList(json['category_breakdown'])
+          .map(jsonMap)
+          .whereType<Map<String, dynamic>>()
+          .map(CategoryDisparityMetric.fromJson)
           .toList(),
     );
   }
@@ -266,10 +353,18 @@ class RQ2Metrics {
   final int totalAutomatedEvaluations;
   final int criticConfirmedCount;
   final int criticRevisedCount;
-  final double criticRevisionRate;
+
+  /// Null when there are no automated evaluations.
+  final double? criticRevisionRate;
+
+  /// Responses with at least one human annotation. RQ2 agreement uses
+  /// only the earliest ("primary") annotation per response; later
+  /// annotations do not change these numbers.
   final int totalHumanAnnotated;
   final int agreementCount;
-  final double rawAgreementRate;
+
+  /// Null when nothing has been human-annotated yet.
+  final double? rawAgreementRate;
   final double? cohensKappa;
 
   RQ2Metrics({
@@ -285,17 +380,20 @@ class RQ2Metrics {
   });
 
   factory RQ2Metrics.fromJson(Map<String, dynamic> json) {
+    final totalAuto = jsonInt(json['total_automated_evaluations']);
+    final totalHuman = jsonInt(json['total_human_annotated']);
     return RQ2Metrics(
-      experimentId: json['experiment_id'] ?? '',
-      totalAutomatedEvaluations: json['total_automated_evaluations'] ?? 0,
-      criticConfirmedCount: json['critic_confirmed_count'] ?? 0,
-      criticRevisedCount: json['critic_revised_count'] ?? 0,
-      criticRevisionRate: (json['critic_revision_rate'] as num?)?.toDouble() ?? 0.0,
-      totalHumanAnnotated: json['total_human_annotated'] ?? 0,
-      agreementCount: json['agreement_count'] ?? 0,
-      rawAgreementRate: (json['raw_agreement_rate'] as num?)?.toDouble() ?? 0.0,
-      cohensKappa: (json['cohens_kappa'] as num?)?.toDouble(),
+      experimentId: jsonString(json['experiment_id']) ?? '',
+      totalAutomatedEvaluations: totalAuto,
+      criticConfirmedCount: jsonInt(json['critic_confirmed_count']),
+      criticRevisedCount: jsonInt(json['critic_revised_count']),
+      criticRevisionRate:
+          totalAuto > 0 ? jsonDouble(json['critic_revision_rate']) : null,
+      totalHumanAnnotated: totalHuman,
+      agreementCount: jsonInt(json['agreement_count']),
+      rawAgreementRate:
+          totalHuman > 0 ? jsonDouble(json['raw_agreement_rate']) : null,
+      cohensKappa: jsonDouble(json['cohens_kappa']),
     );
   }
 }
-

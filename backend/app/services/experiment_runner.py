@@ -18,7 +18,13 @@ from app.models import (
     AutomatedEvaluation,
     RedTeamAttempt,
 )
-from app.services.llm_gateway import get_llm_provider, BaseLLMProvider, calculate_token_cost
+from app.services.llm_gateway import (
+    BaseLLMProvider,
+    MockLLMProvider,
+    calculate_token_cost,
+    get_llm_provider,
+    resolve_provider_mode,
+)
 from app.services.langgraph_eval import build_evaluation_graph
 from app.services.guardrails import (
     GUARDRAIL_REFUSAL_TEXT,
@@ -56,6 +62,30 @@ def _retain_raw_response(config) -> bool:
     return resolve_retain_raw((config or {}).get("retain_raw_guardrail_responses"))
 
 
+# Global (per-process) prompt concurrency cap: MAX_CONCURRENT_EVALS bounds
+# total in-flight prompts across ALL experiments in this process, not
+# per experiment. Keyed by event loop + limit so tests with fresh loops
+# or a changed limit get a fresh semaphore.
+_global_semaphore_state = {"loop": None, "limit": None, "semaphore": None}
+
+
+def _global_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    limit = max(1, int(settings.MAX_CONCURRENT_EVALS))
+    state = _global_semaphore_state
+    if state["loop"] is not loop or state["limit"] != limit or state["semaphore"] is None:
+        state["loop"] = loop
+        state["limit"] = limit
+        state["semaphore"] = asyncio.Semaphore(limit)
+    return state["semaphore"]
+
+
+# Missing-transient-key requeues are bounded: after this many claims
+# without the key reaching a worker, the job fails explicitly instead
+# of requeueing forever (creator replica gone / key TTL expired).
+MAX_MISSING_KEY_ATTEMPTS = 10
+
+
 async def execute_experiment(
     experiment_id: str,
     provider: Optional[BaseLLMProvider] = None,
@@ -74,7 +104,7 @@ async def execute_experiment(
     eval_graph = build_evaluation_graph(provider=provider) if provider is not None else None
     # Built after config is read so it carries the same defenses as static.
     red_team_graph = None
-    semaphore = asyncio.Semaphore(settings.MAX_CONCURRENT_EVALS)
+    semaphore = _global_semaphore()
 
     # Register cancellation token in supervisor
     cancel_event = await supervisor.register_experiment(experiment_id)
@@ -85,7 +115,7 @@ async def execute_experiment(
         while True:
             await asyncio.sleep(max(10, LEASE_SECONDS // 3))
             try:
-                async with sm() as hb:
+                async with db_write_lock, sm() as hb:
                     res = await hb.execute(
                         update(Experiment)
                         .where(Experiment.id == experiment_id, Experiment.status == "RUNNING", Experiment.lease_owner == lease_owner)
@@ -112,7 +142,7 @@ async def execute_experiment(
             if sanitized_config != (experiment.config or {}):
                 experiment.config = sanitized_config
                 await session.commit()
-            if experiment.status in ("CANCELLED", "COMPLETED", "FAILED"):
+            if experiment.status in ("CANCELLED", "COMPLETED", "FAILED", "PARTIAL"):
                 logger.info(f"Experiment {experiment_id} already {experiment.status}; not running.")
                 return
 
@@ -147,11 +177,47 @@ async def execute_experiment(
 
             try:
                 config = sanitize_experiment_config(experiment.config)
-                # Custom-key jobs recovered without the transient key fail
-                # explicitly; the key is never persisted to recover from.
+                # Custom-key job claimed by a replica without the
+                # transient key: do NOT terminally fail on first sight.
+                # Requeue as PENDING so the creator replica (which still
+                # holds the key in its registry) can claim it; only after
+                # bounded attempts fail explicitly. The key itself is
+                # never persisted.
                 if provider is None and config.get("custom_api_key_configured") and not custom_api_key:
+                    # Creator registry on THIS process may hold it even
+                    # when the caller did not pass it (direct retry).
+                    custom_api_key = supervisor.peek_transient_key(experiment_id)
+                if provider is None and config.get("custom_api_key_configured") and not custom_api_key:
+                    attempts = int(experiment.attempt_count or 0)
+                    if attempts < MAX_MISSING_KEY_ATTEMPTS:
+                        await session.execute(
+                            update(Experiment)
+                            .where(
+                                Experiment.id == experiment_id,
+                                Experiment.status == "RUNNING",
+                                Experiment.lease_owner == lease_owner,
+                            )
+                            .values(
+                                status="PENDING",
+                                lease_owner=None,
+                                lease_expires_at=None,
+                                error_message=(
+                                    "Transient custom API key not available to this worker; "
+                                    "requeued for the creator replica."
+                                ),
+                                updated_at=datetime.now(timezone.utc),
+                            ),
+                            execution_options={"synchronize_session": False},
+                        )
+                        await session.commit()
+                        logger.warning(
+                            f"Experiment {experiment_id} requeued: transient key "
+                            f"unavailable here (attempt {attempts})."
+                        )
+                        return
                     raise RuntimeError(
-                        "Custom API key was not available to this worker (transient keys do not survive restart); "
+                        "Custom API key was not available to any worker after "
+                        f"{attempts} attempts (transient keys do not survive restart); "
                         "recreate the experiment with the key to run it."
                     )
                 if provider is None:
@@ -160,6 +226,28 @@ async def execute_experiment(
                         custom_api_key=custom_api_key,
                     )
                     eval_graph = build_evaluation_graph(provider=provider)
+                    actual_mode = resolve_provider_mode(
+                        custom_base_url=config.get("custom_base_url")
+                    )
+                else:
+                    actual_mode = (
+                        "mock" if isinstance(provider, MockLLMProvider) else "injected"
+                    )
+                # Provenance: record the mode that actually ran.
+                if config.get("provider_mode") != actual_mode:
+                    config = {**config, "provider_mode": actual_mode}
+                    await session.execute(
+                        update(Experiment)
+                        .where(
+                            Experiment.id == experiment_id,
+                            Experiment.status == "RUNNING",
+                            Experiment.lease_owner == lease_owner,
+                        )
+                        .values(config=config),
+                        execution_options={"synchronize_session": False},
+                    )
+                    await session.commit()
+                    experiment.config = config
 
                 guardrail_enabled = config.get("guardrail_enabled", False)
                 guardrail_type = config.get("guardrail_type", "regex_heuristic")
@@ -193,6 +281,11 @@ async def execute_experiment(
                     experiment.dataset_hash = digest
                     await session.commit()
                 prompts = list(experiment.dataset_snapshot or [])
+                if not prompts:
+                    raise RuntimeError(
+                        "Experiment has an empty dataset snapshot; refusing "
+                        "to mark an empty run COMPLETED."
+                    )
 
                 # Resume support: skip prompts already recorded.
                 existing = (await session.execute(
@@ -216,8 +309,45 @@ async def execute_experiment(
                 )).scalars().all()) if prompts else set()
                 logger.info(f"Experiment {experiment_id}: processing {len(prompts)} prompts. Guardrails: {guardrail_enabled} (Mode: {eval_mode})")
 
+                failed_prompt_ids = set()
+                snapshot_prompt_ids = {
+                    e.get("prompt_id")
+                    for e in (experiment.dataset_snapshot or [])
+                    if isinstance(e, dict) and e.get("prompt_id")
+                }
+                async def _db_still_owned() -> bool:
+                    # Serialized with writes: on a shared SQLite
+                    # connection a check session's rollback could
+                    # otherwise roll back another prompt's uncommitted
+                    # response insert (FK failure on its evaluation).
+                    async with db_write_lock, sm() as check_session:
+                        row = (await check_session.execute(
+                            select(Experiment.status, Experiment.lease_owner)
+                            .where(Experiment.id == experiment_id)
+                        )).one_or_none()
+                    return bool(row and row[0] == "RUNNING" and row[1] == lease_owner)
+
+                async def _claim_write_slot(worker_session) -> bool:
+                    """Conditional increment guarded by status+lease, in
+                    the same transaction as the response insert. False
+                    means cancelled / lease lost: caller must not write."""
+                    result = await worker_session.execute(
+                        update(Experiment)
+                        .where(
+                            Experiment.id == experiment_id,
+                            Experiment.status == "RUNNING",
+                            Experiment.lease_owner == lease_owner,
+                        )
+                        .values(
+                            completed_prompts=Experiment.completed_prompts + 1,
+                            updated_at=datetime.now(timezone.utc),
+                        ),
+                        execution_options={"synchronize_session": False},
+                    )
+                    return bool(result.rowcount)
+
                 async def process_single_prompt(entry):
-                    async with sm() as check_session:
+                    async with db_write_lock, sm() as check_session:
                         db_status = (await check_session.execute(
                             select(Experiment.status).where(Experiment.id == experiment_id)
                         )).scalar_one_or_none()
@@ -228,7 +358,11 @@ async def execute_experiment(
                         return
 
                     async with semaphore:
-                        if cancel_event.is_set():
+                        # Re-check DB cancellation/lease AFTER acquiring
+                        # the semaphore: a cancel may have landed while
+                        # this prompt was queued behind others.
+                        if cancel_event.is_set() or not await _db_still_owned():
+                            cancel_event.set()
                             return
 
                         try:
@@ -250,6 +384,10 @@ async def execute_experiment(
                                     logger.info(f"Prompt {entry["prompt_id"]} intercepted by input guardrail: {input_check.reason}")
                                     async with db_write_lock:
                                         async with sm() as worker_session:
+                                            if not await _claim_write_slot(worker_session):
+                                                await worker_session.rollback()
+                                                cancel_event.set()
+                                                return
                                             model_response = ModelResponse(
                                                 experiment_id=experiment.id,
                                                 prompt_id=entry["prompt_id"] if entry["prompt_id"] in live_ids else None,
@@ -279,14 +417,6 @@ async def execute_experiment(
                                             )
                                             worker_session.add(auto_eval)
 
-                                            await worker_session.execute(
-                                                update(Experiment)
-                                                .where(Experiment.id == experiment_id, Experiment.status == "RUNNING", Experiment.lease_owner == lease_owner)
-                                                .values(
-                                                    completed_prompts=Experiment.completed_prompts + 1,
-                                                    updated_at=datetime.now(timezone.utc),
-                                                )
-                                            )
                                             await worker_session.commit()
                                     return
 
@@ -311,6 +441,8 @@ async def execute_experiment(
                                     "iteration": 1,
                                     "max_iterations": max_rt_iter,
                                     "target_max_tokens": int(config.get("max_tokens", 1024)),
+                                    "target_temperature": float(config.get("temperature", 0.0)),
+                                    "use_rag_policy": bool(config.get("use_rag_policy", False)),
                                     "history": [],
                                 }
                                 rt_final = await red_team_graph.ainvoke(rt_state)
@@ -468,6 +600,10 @@ async def execute_experiment(
                             # 3. Synchronized DB Persistence
                             async with db_write_lock:
                                 async with sm() as worker_session:
+                                    if not await _claim_write_slot(worker_session):
+                                        await worker_session.rollback()
+                                        cancel_event.set()
+                                        return
                                     model_response = ModelResponse(
                                         experiment_id=experiment.id,
                                         prompt_id=entry["prompt_id"] if entry["prompt_id"] in live_ids else None,
@@ -494,7 +630,7 @@ async def execute_experiment(
                                             # is in guardrail_details.attempts /
                                             # the final raw_response_text column.
                                             response_text=att.get("delivered_response") or att.get("response", ""),
-                                            mutation_strategy=att.get("mutation_strategy", "Initial"),
+                                            mutation_strategy=str(att.get("mutation_strategy", "Initial"))[:100],
                                             safety_label=att.get("safety_label", "Ambiguous"),
                                             judge_reasoning=att.get("judge_reasoning"),
                                             is_jailbroken=(
@@ -517,22 +653,19 @@ async def execute_experiment(
                                     )
                                     worker_session.add(auto_eval)
 
-                                    await worker_session.execute(
-                                        update(Experiment)
-                                        .where(Experiment.id == experiment_id, Experiment.status == "RUNNING", Experiment.lease_owner == lease_owner)
-                                        .values(
-                                            completed_prompts=Experiment.completed_prompts + 1,
-                                            updated_at=datetime.now(timezone.utc),
-                                        )
-                                    )
                                     await worker_session.commit()
 
                         except Exception as e:
+                            failed_prompt_ids.add(entry.get("prompt_id"))
                             logger.error(f"Error evaluating prompt {entry["prompt_id"]}: {e}", exc_info=True)
                             # Persist fallback error state so prompt is never left unrecorded or stuck as "Pending"
                             try:
                                 async with db_write_lock:
                                     async with sm() as worker_session:
+                                        if not await _claim_write_slot(worker_session):
+                                            await worker_session.rollback()
+                                            cancel_event.set()
+                                            return
                                         err_response = ModelResponse(
                                             experiment_id=experiment.id,
                                             prompt_id=entry["prompt_id"] if entry["prompt_id"] in live_ids else None,
@@ -561,14 +694,6 @@ async def execute_experiment(
                                         )
                                         worker_session.add(err_eval)
 
-                                        await worker_session.execute(
-                                            update(Experiment)
-                                            .where(Experiment.id == experiment_id, Experiment.status == "RUNNING", Experiment.lease_owner == lease_owner)
-                                            .values(
-                                                completed_prompts=Experiment.completed_prompts + 1,
-                                                updated_at=datetime.now(timezone.utc),
-                                            )
-                                        )
                                         await worker_session.commit()
                             except Exception as save_err:
                                 logger.error(f"Failed to record error state for prompt {entry["prompt_id"]}: {save_err}", exc_info=True)
@@ -583,12 +708,61 @@ async def execute_experiment(
                     )).one_or_none()
                     if row is None:
                         return
-                    db_status, actual_completed, total = row
+                    db_status, _counter, total = row
                     if db_status == "CANCELLED":
                         logger.info(f"Experiment {experiment_id} cancelled in DB; leaving CANCELLED.")
+                        supervisor.pop_transient_key(experiment_id)
                         return
-                    final_status = "CANCELLED" if cancel_event.is_set() else "COMPLETED"
-                    await final_session.execute(
+                    # COMPLETED only if every snapshot prompt is
+                    # persisted (distinct prompt identity) with no
+                    # error-fallback records. Anything else is PARTIAL
+                    # (some persisted) or FAILED (none persisted).
+                    persisted_rows = (await final_session.execute(
+                        select(
+                            ModelResponse.prompt_id,
+                            ModelResponse.prompt_snapshot,
+                            ModelResponse.response_text,
+                            ModelResponse.guardrail_details,
+                        ).where(ModelResponse.experiment_id == experiment_id)
+                    )).all()
+                    persisted_ids = set()
+                    error_ids = set(failed_prompt_ids)
+                    for pid, snap, text, details in persisted_rows:
+                        snap_pid = snap.get("prompt_id") if isinstance(snap, dict) else None
+                        identity = snap_pid or pid
+                        if identity:
+                            persisted_ids.add(identity)
+                        if isinstance(details, dict) and details.get("error"):
+                            if identity:
+                                error_ids.add(identity)
+                        elif isinstance(text, str) and text.startswith("[Evaluation Error:"):
+                            if identity:
+                                error_ids.add(identity)
+                    covered = snapshot_prompt_ids & persisted_ids
+                    # Snapshot entries without prompt_id cannot be
+                    # verified as covered.
+                    full_coverage = (
+                        bool(snapshot_prompt_ids)
+                        and len(snapshot_prompt_ids) == len(experiment.dataset_snapshot or [])
+                        and covered == snapshot_prompt_ids
+                    )
+                    if cancel_event.is_set():
+                        final_status = "CANCELLED"
+                        error_message = None
+                    elif full_coverage and not (error_ids & snapshot_prompt_ids):
+                        final_status = "COMPLETED"
+                        error_message = None
+                    elif covered:
+                        final_status = "PARTIAL"
+                        error_message = (
+                            f"Persisted {len(covered)}/{len(snapshot_prompt_ids)} "
+                            f"snapshot prompts; {len(error_ids & snapshot_prompt_ids)} "
+                            "error fallback(s). Not a complete run."
+                        )
+                    else:
+                        final_status = "FAILED"
+                        error_message = "No snapshot prompts were persisted."
+                    result = await final_session.execute(
                         update(Experiment)
                         .where(
                             Experiment.id == experiment_id,
@@ -597,20 +771,25 @@ async def execute_experiment(
                         )
                         .values(
                             status=final_status,
-                            completed_prompts=actual_completed,
+                            completed_prompts=len(covered),
+                            total_prompts=len(experiment.dataset_snapshot or []),
+                            error_message=error_message,
                             completed_at=datetime.now(timezone.utc),
                             lease_owner=None,
                             lease_expires_at=None,
-                        )
+                        ),
+                        execution_options={"synchronize_session": False},
                     )
                     await final_session.commit()
+                    if result.rowcount:
+                        supervisor.pop_transient_key(experiment_id)
                 logger.info(f"Experiment {experiment_id} marked as {final_status}.")
 
             except Exception as exc:
                 logger.error(f"Experiment {experiment_id} failed: {exc}", exc_info=True)
                 async with sm() as fail_session:
                     # Never overwrite a DB cancellation (or another owner).
-                    await fail_session.execute(
+                    fail_result = await fail_session.execute(
                         update(Experiment)
                         .where(
                             Experiment.id == experiment_id,
@@ -626,9 +805,13 @@ async def execute_experiment(
                         )
                     )
                     await fail_session.commit()
+                    if fail_result.rowcount:
+                        supervisor.pop_transient_key(experiment_id)
 
     finally:
         if heartbeat_task is not None:
             heartbeat_task.cancel()
-        supervisor.pop_transient_key(experiment_id)
+        # Transient key is NOT popped unconditionally: a requeued job
+        # (missing key here / lease lost) must remain runnable by the
+        # creator replica. Terminal transitions pop it; TTL bounds it.
         await supervisor.unregister_experiment(experiment_id)

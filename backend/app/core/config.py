@@ -25,7 +25,10 @@ class Settings(BaseSettings):
     AZURE_OPENAI_ENDPOINT: str = ""
     AZURE_OPENAI_API_VERSION: str = "2024-02-15-preview"
     AZURE_OPENAI_DEPLOYMENT_NAME: str = ""
-    USE_MOCK_LLM: bool = True  # True by default for safe local development & testing
+    # Tri-state: None (default) = mock only outside production/staging;
+    # explicit True = deliberate mock (refused in production/staging by
+    # the LLM gateway); explicit False = live provider required.
+    USE_MOCK_LLM: Optional[bool] = None
 
     # Raw-vs-delivered guardrail retention. ``response_text`` always holds
     # the delivered (post-guardrail) text. When True, the model's raw
@@ -109,6 +112,56 @@ class Settings(BaseSettings):
         return (self.ENVIRONMENT or "").strip().lower() not in {
             "production", "prod", "staging",
         }
+
+    @property
+    def is_production_like(self) -> bool:
+        return (self.ENVIRONMENT or "").strip().lower() in {
+            "production", "prod", "staging",
+        }
+
+    def effective_use_mock_llm(self) -> bool:
+        """Mock only when explicitly enabled, or by default outside
+        production/staging. Production/staging never silently mock."""
+        if self.USE_MOCK_LLM is not None:
+            return bool(self.USE_MOCK_LLM)
+        return not self.is_production_like
+
+    @field_validator("ENVIRONMENT")
+    @classmethod
+    def _validate_environment(cls, value: str) -> str:
+        normalized = (value or "").strip().lower()
+        allowed = {
+            "development", "dev", "local", "test", "testing",
+            "staging", "production", "prod",
+        }
+        if normalized not in allowed:
+            raise ValueError(
+                "ENVIRONMENT must be one of: " + ", ".join(sorted(allowed))
+            )
+        return normalized
+
+    @field_validator(
+        "MAX_CONCURRENT_EVALS", "LLM_MAX_RETRIES",
+    )
+    @classmethod
+    def _validate_positive_ints(cls, value: int) -> int:
+        if int(value) < 1:
+            raise ValueError("value must be >= 1")
+        return int(value)
+
+    @field_validator("RATE_LIMIT_PER_MINUTE", "EXPENSIVE_RATE_LIMIT_PER_MINUTE")
+    @classmethod
+    def _validate_rate_limits(cls, value: int) -> int:
+        if int(value) < 0:
+            raise ValueError("rate limit must be >= 0 (0 disables it)")
+        return int(value)
+
+    @field_validator("LLM_TIMEOUT_SECONDS")
+    @classmethod
+    def _validate_llm_timeout(cls, value: float) -> float:
+        if float(value) <= 0:
+            raise ValueError("LLM_TIMEOUT_SECONDS must be > 0")
+        return float(value)
 
     @field_validator("EMBEDDING_PROVIDER")
     @classmethod

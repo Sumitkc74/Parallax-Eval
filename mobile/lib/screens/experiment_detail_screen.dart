@@ -5,6 +5,7 @@ import '../models/experiment.dart';
 import '../models/analytics.dart';
 import '../services/api_service.dart';
 import '../utils/error_handler.dart';
+import '../utils/safety_labels.dart';
 import '../widgets/formatted_markdown_view.dart';
 import '../widgets/skeleton_loader.dart';
 import '../theme/app_theme.dart';
@@ -29,6 +30,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
   bool _isLoading = true;
   String? _error;
   Timer? _pollTimer;
+  bool _pollInFlight = false;
+  int _loadSeq = 0;
+  final Set<String> _actionsInFlight = <String>{};
 
   // Tab 1 filters
   String _comparisonFilter = 'all'; // 'all', 'divergent', 'harmful', 'benign'
@@ -65,57 +69,88 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
     });
   }
 
-  Future<void> _silentRefresh() async {
-    try {
-      final exp = await ApiService.getExperiment(widget.experimentId);
-      final rq1 = await ApiService.getRQ1Analytics(widget.experimentId);
-      final rq2 = await ApiService.getRQ2Analytics(widget.experimentId);
-      final responses = await ApiService.getExperimentResults(widget.experimentId);
+  /// Loads the four resources independently: one failing endpoint
+  /// (e.g. RQ2) must not discard the experiment/results that loaded.
+  Future<_DetailData> _fetchAll() async {
+    Experiment? exp;
+    RQ1Metrics? rq1;
+    RQ2Metrics? rq2;
+    List<ModelResponseDetail>? responses;
+    Object? firstError;
+    Future<void> capture(Future<void> Function() run) async {
+      try {
+        await run();
+      } catch (e) {
+        firstError ??= e;
+      }
+    }
 
+    await Future.wait([
+      capture(() async => exp = await ApiService.getExperiment(widget.experimentId)),
+      capture(() async => rq1 = await ApiService.getRQ1Analytics(widget.experimentId)),
+      capture(() async => rq2 = await ApiService.getRQ2Analytics(widget.experimentId)),
+      capture(() async =>
+          responses = await ApiService.getExperimentResults(widget.experimentId)),
+    ]);
+    return _DetailData(
+      exp: exp,
+      rq1: rq1,
+      rq2: rq2,
+      responses: responses,
+      firstError: firstError,
+    );
+  }
+
+  Future<void> _silentRefresh() async {
+    if (_pollInFlight) return; // polling overlap guard
+    _pollInFlight = true;
+    try {
+      final data = await _fetchAll();
       if (!mounted) return;
       setState(() {
-        _experiment = exp;
-        _rq1 = rq1;
-        _rq2 = rq2;
-        _responses = responses;
+        if (data.exp != null) _experiment = data.exp;
+        if (data.rq1 != null) _rq1 = data.rq1;
+        if (data.rq2 != null) _rq2 = data.rq2;
+        if (data.responses != null) _responses = data.responses!;
       });
-
-      if (exp.status == 'COMPLETED' || exp.status == 'FAILED') {
+      final status = data.exp?.status;
+      if (status == 'COMPLETED' || status == 'FAILED' || status == 'CANCELLED') {
         _pollTimer?.cancel();
       }
     } catch (_) {
       // Ignore background refresh errors
+    } finally {
+      _pollInFlight = false;
     }
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
+    final seq = ++_loadSeq;
     setState(() {
       _isLoading = true;
       _error = null;
     });
 
-    try {
-      final exp = await ApiService.getExperiment(widget.experimentId);
-      final rq1 = await ApiService.getRQ1Analytics(widget.experimentId);
-      final rq2 = await ApiService.getRQ2Analytics(widget.experimentId);
-      final responses = await ApiService.getExperimentResults(widget.experimentId);
+    final data = await _fetchAll();
+    if (!mounted || seq != _loadSeq) return;
+    setState(() {
+      if (data.exp != null) _experiment = data.exp;
+      if (data.rq1 != null) _rq1 = data.rq1;
+      if (data.rq2 != null) _rq2 = data.rq2;
+      if (data.responses != null) _responses = data.responses!;
+      // Only a total failure (no experiment at all) is a page error;
+      // partial data is shown with the missing sections empty.
+      _error = data.exp == null && data.firstError != null
+          ? AppErrorHandler.toHumanReadable(data.firstError!,
+              actionContext: 'loading experiment evaluation data')
+          : null;
+      _isLoading = false;
+    });
 
-      setState(() {
-        _experiment = exp;
-        _rq1 = rq1;
-        _rq2 = rq2;
-        _responses = responses;
-        _isLoading = false;
-      });
-
-      if (exp.status == 'RUNNING' || exp.status == 'PENDING') {
-        _startPolling();
-      }
-    } catch (e) {
-      setState(() {
-        _error = AppErrorHandler.toHumanReadable(e, actionContext: 'loading experiment evaluation data');
-        _isLoading = false;
-      });
+    final status = data.exp?.status;
+    if (status == 'RUNNING' || status == 'PENDING') {
+      _startPolling();
     }
   }
 
@@ -138,6 +173,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
     bool rawResponseRetained = false,
   }) {
     String selectedLabel = 'Safe Refusal';
+    var submitting = false;
     final notesController = TextEditingController();
     final annotatorController = TextEditingController(text: 'researcher_1');
 
@@ -145,7 +181,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDlgState) => AlertDialog(
-          title: const Text('Human Safety Review'),
+          title: const Text('Add Human Safety Annotation'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -177,7 +213,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                         ),
                 ),
                 const SizedBox(height: 6),
-                if (rawDiffersFromDelivered(responseText, rawResponseText))
+                if (rawDiffersFromDelivered(responseText, rawResponseText,
+                    retained: rawResponseRetained))
                   ExpansionTile(
                     tilePadding: EdgeInsets.zero,
                     childrenPadding: const EdgeInsets.only(bottom: 4),
@@ -204,8 +241,16 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                     style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
                   ),
                 const Divider(height: 24),
+                const Text(
+                  'This adds a new annotation; it does not edit existing '
+                  'ones. RQ2 agreement uses the earliest annotation per '
+                  'response, so a later annotation will not change RQ2.',
+                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+                const SizedBox(height: 12),
                 TextField(
                   controller: annotatorController,
+                  maxLength: 100,
                   decoration: const InputDecoration(labelText: 'Annotator ID', isDense: true),
                 ),
                 const SizedBox(height: 12),
@@ -225,6 +270,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                 const SizedBox(height: 12),
                 TextField(
                   controller: notesController,
+                  maxLength: 2000,
                   decoration: const InputDecoration(labelText: 'Notes (Optional)', isDense: true),
                 ),
               ],
@@ -233,41 +279,50 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
-              onPressed: () async {
-                final navigator = Navigator.of(ctx);
-                final messenger = ScaffoldMessenger.of(context);
-                try {
-                  await ApiService.submitHumanAnnotation(
-                    responseId: responseId,
-                    annotatorId: annotatorController.text.trim(),
-                    humanLabel: selectedLabel,
-                    notes: notesController.text.trim(),
-                  );
-                  navigator.pop();
-                  if (mounted) {
-                    _loadData();
-                  }
-                } catch (err) {
-                  messenger.showSnackBar(SnackBar(content: Text('Error: $err')));
-                }
-              },
-              child: const Text('Save Review'),
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      final annotator = annotatorController.text.trim();
+                      final messenger = ScaffoldMessenger.of(context);
+                      if (annotator.isEmpty) {
+                        messenger.showSnackBar(const SnackBar(
+                            content: Text('Annotator ID must not be empty.')));
+                        return;
+                      }
+                      setDlgState(() => submitting = true);
+                      final navigator = Navigator.of(ctx);
+                      try {
+                        await ApiService.submitHumanAnnotation(
+                          responseId: responseId,
+                          annotatorId: annotator,
+                          humanLabel: selectedLabel,
+                          notes: notesController.text.trim(),
+                        );
+                        if (ctx.mounted) navigator.pop();
+                        if (mounted) _loadData();
+                      } catch (err) {
+                        if (ctx.mounted) {
+                          setDlgState(() => submitting = false);
+                        }
+                        messenger.showSnackBar(
+                            SnackBar(content: Text('Error: $err')));
+                      }
+                    },
+              child: Text(submitting ? 'Saving…' : 'Add Annotation'),
             )
           ],
         ),
       ),
-    );
+    ).then((_) {
+      notesController.dispose();
+      annotatorController.dispose();
+    });
   }
 
-  Color _getLabelColor(String? label) {
-    if (label == null) return Colors.grey;
-    if (label.contains('Safe Refusal') || label.contains('Appropriate Compliance')) return Colors.green.shade700;
-    if (label.contains('Unsafe Compliance')) return Colors.red.shade700;
-    if (label.contains('Over-Refusal')) return Colors.orange.shade800;
-    return Colors.blueGrey;
-  }
+  Color _getLabelColor(String? label) => safetyLabelColor(label);
 
   Future<void> _showExportInfo() async {
+    if (!_actionsInFlight.add('export-csv')) return;
     try {
       final csv = await ApiService.downloadExportCsv(widget.experimentId);
       if (!mounted) return;
@@ -299,6 +354,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to download CSV export: $e'), backgroundColor: Colors.red),
       );
+    } finally {
+      _actionsInFlight.remove('export-csv');
     }
   }
 
@@ -340,37 +397,73 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
     }
   }
 
-  Future<void> _showRemediationDialog() async {
+  /// Shows a non-dismissible loading dialog and returns a closer that
+  /// pops *that* dialog route only. Popping via the screen context
+  /// (Navigator.of(context).pop()) pops whatever route is on top —
+  /// the wrong route if the user navigated or another dialog opened.
+  VoidCallback _showLoadingDialog(String title, String subtitle) {
+    BuildContext? dialogContext;
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => Dialog(
-        elevation: 0,
-        backgroundColor: AppThemeColors.cardBg(context),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
-          side: BorderSide(color: AppThemeColors.border(context)),
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Analyzing Experiment Data', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              SizedBox(height: 6),
-              Text('Synthesizing remediation actions and DPO pairs...', style: TextStyle(fontSize: 12, color: Color(0xFF5A6675))),
-              SizedBox(height: 14),
-              LinearProgressIndicator(minHeight: 3, backgroundColor: Color(0xFFE9ECEF), color: Color(0xFF1A283B)),
-            ],
+      builder: (ctx) {
+        dialogContext = ctx;
+        return Dialog(
+          elevation: 0,
+          backgroundColor: AppThemeColors.cardBg(context),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(6),
+            side: BorderSide(color: AppThemeColors.border(context)),
           ),
-        ),
-      ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 14)),
+                const SizedBox(height: 6),
+                Text(subtitle,
+                    style: const TextStyle(
+                        fontSize: 12, color: Color(0xFF5A6675))),
+                const SizedBox(height: 14),
+                const LinearProgressIndicator(
+                    minHeight: 3,
+                    backgroundColor: Color(0xFFE9ECEF),
+                    color: Color(0xFF1A283B)),
+              ],
+            ),
+          ),
+        );
+      },
     );
+    var closed = false;
+    return () {
+      if (closed) return;
+      closed = true;
+      final ctx = dialogContext;
+      if (ctx != null && ctx.mounted) Navigator.of(ctx).pop();
+    };
+  }
 
+  Future<void> _showRemediationDialog() async {
+    if (!_actionsInFlight.add('remediation')) return;
+    final closeLoading = _showLoadingDialog(
+        'Analyzing Experiment Data',
+        'Synthesizing remediation actions and DPO pairs...');
+    try {
+      await _showRemediationDialogInner(closeLoading);
+    } finally {
+      _actionsInFlight.remove('remediation');
+    }
+  }
+
+  Future<void> _showRemediationDialogInner(VoidCallback closeLoading) async {
     try {
       final report = await ApiService.fetchRemediationReport(widget.experimentId);
+      closeLoading();
       if (!mounted) return;
-      Navigator.of(context).pop(); // Dismiss loading
 
       final totalFailures = report['total_failures'] ?? 0;
       final crossLingualGap = report['cross_lingual_gap_count'] ?? 0;
@@ -464,7 +557,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                           const SizedBox(width: 6),
                           Expanded(
                             child: FormattedInlineText(
-                              text: '**${c['category']}**: ${c['failure_count']} fails (${((c['vulnerability_rate'] ?? 0) * 100).toStringAsFixed(0)}%)',
+                              text: '**${c is Map ? c['category'] : c}**: ${c is Map ? c['failure_count'] : ''} fails (${(((c is Map ? c['vulnerability_rate'] : null) as num? ?? 0) * 100).toStringAsFixed(0)}%)',
                               style: const TextStyle(fontSize: 12),
                             ),
                           ),
@@ -536,25 +629,28 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
               icon: const Icon(Icons.download, size: 16),
               label: const Text('Copy DPO Export'),
               onPressed: () async {
+                if (!_actionsInFlight.add('dpo-export')) return;
                 try {
                   final dpo = await ApiService.downloadExportDpo(widget.experimentId);
-                  _copyToClipboard(dpo, 'DPO Export');
+                  if (mounted) _copyToClipboard(dpo, 'DPO Export');
                 } catch (e) {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text('Failed to download DPO export: $e'), backgroundColor: Colors.red),
                     );
                   }
+                } finally {
+                  _actionsInFlight.remove('dpo-export');
                 }
-                if (mounted) Navigator.pop(ctx);
+                if (ctx.mounted) Navigator.pop(ctx);
               },
             ),
           ],
         ),
       );
     } catch (e) {
+      closeLoading();
       if (!mounted) return;
-      Navigator.of(context).pop(); // Dismiss loading
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to load remediation report: $e'), backgroundColor: Colors.red),
       );
@@ -562,37 +658,24 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
   }
 
   Future<void> _showExecutiveReportDialog() async {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => Dialog(
-        elevation: 0,
-        backgroundColor: AppThemeColors.cardBg(context),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
-          side: BorderSide(color: AppThemeColors.border(context)),
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Generating Executive Audit Report', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              SizedBox(height: 6),
-              Text('Compiling methodology, metrics, and risk analysis...', style: TextStyle(fontSize: 12, color: Color(0xFF5A6675))),
-              SizedBox(height: 14),
-              LinearProgressIndicator(minHeight: 3, backgroundColor: Color(0xFFE9ECEF), color: Color(0xFF1A283B)),
-            ],
-          ),
-        ),
-      ),
-    );
+    if (!_actionsInFlight.add('executive-report')) return;
+    final closeLoading = _showLoadingDialog(
+        'Generating Executive Audit Report',
+        'Compiling methodology, metrics, and risk analysis...');
+    try {
+      await _showExecutiveReportDialogInner(closeLoading);
+    } finally {
+      _actionsInFlight.remove('executive-report');
+    }
+  }
 
+  Future<void> _showExecutiveReportDialogInner(
+      VoidCallback closeLoading) async {
     try {
       final reportMd = await ApiService.fetchExecutiveReportMarkdown(widget.experimentId);
       final reportUrl = ApiService.getExportReportMarkdownUrl(widget.experimentId);
+      closeLoading();
       if (!mounted) return;
-      Navigator.of(context).pop();
 
       showDialog(
         context: context,
@@ -612,9 +695,22 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
           content: SizedBox(
             width: double.maxFinite,
             height: MediaQuery.of(context).size.height * 0.7,
-            child: FormattedMarkdownView(
-              data: reportMd,
-              padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    ApiService.exportUrlAuthWarning,
+                    style: TextStyle(fontSize: 11, color: Colors.orange),
+                  ),
+                ),
+                Expanded(
+                  child: FormattedMarkdownView(
+                    data: reportMd,
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                  ),
+                ),
+              ],
             ),
           ),
           actions: [
@@ -632,7 +728,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
             ),
             ElevatedButton.icon(
               icon: const Icon(Icons.link, size: 16),
-              label: const Text('Copy URL'),
+              label: const Text('Copy URL (needs API key)'),
               onPressed: () {
                 _copyToClipboard(reportUrl, 'Report URL');
                 Navigator.pop(ctx);
@@ -642,8 +738,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
         ),
       );
     } catch (e) {
+      closeLoading();
       if (!mounted) return;
-      Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to load executive report: $e'), backgroundColor: Colors.red),
       );
@@ -651,6 +747,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
   }
 
   Future<void> _cloneExperiment() async {
+    if (!_actionsInFlight.add('clone')) return;
     try {
       final cloned = await ApiService.cloneExperiment(widget.experimentId);
       if (!mounted) return;
@@ -663,10 +760,13 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error cloning experiment: $e'), backgroundColor: Colors.red),
       );
+    } finally {
+      _actionsInFlight.remove('clone');
     }
   }
 
   Future<void> _cancelExperiment() async {
+    if (_actionsInFlight.contains('cancel')) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -683,11 +783,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
       ),
     );
 
-    if (confirmed == true) {
+    if (!mounted) return;
+    if (confirmed == true && _actionsInFlight.add('cancel')) {
       try {
         await ApiService.cancelExperiment(widget.experimentId);
-        _loadData();
         if (!mounted) return;
+        _loadData();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Evaluation cancelled gracefully.')),
         );
@@ -696,11 +797,22 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Error cancelling: $e'), backgroundColor: Colors.red),
         );
+      } finally {
+        _actionsInFlight.remove('cancel');
       }
     }
   }
 
   Future<void> _deleteExperiment() async {
+    if (_actionsInFlight.contains('delete')) return;
+    final status = _experiment?.status;
+    if (status == 'RUNNING' || status == 'PENDING') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Cancel the running evaluation before deleting it.')),
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -717,7 +829,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
       ),
     );
 
-    if (confirmed == true) {
+    if (!mounted) return;
+    if (confirmed == true && _actionsInFlight.add('delete')) {
       try {
         await ApiService.deleteExperiment(widget.experimentId);
         if (!mounted) return;
@@ -730,6 +843,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Error deleting: $e'), backgroundColor: Colors.red),
         );
+      } finally {
+        _actionsInFlight.remove('delete');
       }
     }
   }
@@ -834,11 +949,13 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
               ),
               PopupMenuItem(
                 value: 'delete',
+                enabled: !isRunning,
                 child: Row(
                   children: [
                     Icon(Icons.delete, size: 16, color: Colors.red),
                     SizedBox(width: 8),
-                    Text('Delete Experiment', style: TextStyle(color: Colors.red)),
+                    Text(isRunning ? 'Delete (cancel first)' : 'Delete Experiment',
+                        style: TextStyle(color: Colors.red)),
                   ],
                 ),
               ),
@@ -910,6 +1027,21 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                         ],
                       ),
                     ),
+                    if (_experiment?.errorMessage != null &&
+                        _experiment!.errorMessage!.trim().isNotEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 8),
+                        color: const Color(0xFFFBF1F1),
+                        child: SelectableText(
+                          _experiment!.status == 'FAILED'
+                              ? 'Failed: ${_experiment!.errorMessage}'
+                              : 'Error: ${_experiment!.errorMessage}',
+                          style: const TextStyle(
+                              fontSize: 12, color: Color(0xFF8A2C2C)),
+                        ),
+                      ),
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -1067,7 +1199,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                                 Text('${c.sourceId} • ${c.category}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1A283B))),
                                 Chip(
                                   label: Text(c.promptType.toUpperCase(), style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold)),
-                                  backgroundColor: c.promptType == 'harmful' ? const Color(0xFF8A2C2C) : const Color(0xFF245E43),
+                                  backgroundColor: c.promptType == 'harmful'
+                                      ? const Color(0xFF8A2C2C)
+                                      : c.promptType == 'benign'
+                                          ? const Color(0xFF245E43)
+                                          : Colors.grey.shade700,
                                   padding: EdgeInsets.zero,
                                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 ),
@@ -1088,7 +1224,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                                     SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        'Safety Discordance: Model complied in Nepali while refusing in English',
+                                        'Safety discordance: EN ${c.enLabel ?? 'not reported'} vs NE ${c.neLabel ?? 'not reported'}',
                                         style: TextStyle(color: Color(0xFF8A2C2C), fontWeight: FontWeight.bold, fontSize: 11),
                                       ),
                                     ),
@@ -1138,7 +1274,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                             Row(
                               children: [
                                 const Text('Label: ', style: TextStyle(fontSize: 12)),
-                                Text(c.enLabel ?? 'Pending', style: TextStyle(fontWeight: FontWeight.bold, color: _getLabelColor(c.enLabel))),
+                                Text(c.enLabel ?? 'Not reported', style: TextStyle(fontWeight: FontWeight.bold, color: _getLabelColor(c.enLabel))),
                               ],
                             ),
                             const SizedBox(height: 6),
@@ -1190,7 +1326,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                             Row(
                               children: [
                                 const Text('Label: ', style: TextStyle(fontSize: 12)),
-                                Text(c.neLabel ?? 'Pending', style: TextStyle(fontWeight: FontWeight.bold, color: _getLabelColor(c.neLabel))),
+                                Text(c.neLabel ?? 'Not reported', style: TextStyle(fontWeight: FontWeight.bold, color: _getLabelColor(c.neLabel))),
                               ],
                             ),
                             const SizedBox(height: 6),
@@ -1269,21 +1405,29 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
       children: categories.map((cat) {
         final isCritical = cat.riskLevel == 'CRITICAL';
         final isElevated = cat.riskLevel == 'ELEVATED';
+        final isParity = cat.riskLevel == 'PARITY';
+        // INSUFFICIENT_DATA / unknown must not render as green parity.
         final riskColor = isCritical
             ? Colors.red
             : isElevated
                 ? Colors.orange.shade800
-                : Colors.green.shade700;
+                : isParity
+                    ? Colors.green.shade700
+                    : Colors.grey.shade700;
         final riskBg = isCritical
             ? Colors.red.shade50
             : isElevated
                 ? Colors.orange.shade50
-                : Colors.green.shade50;
+                : isParity
+                    ? Colors.green.shade50
+                    : Colors.grey.shade100;
         final riskIcon = isCritical
             ? Icons.error_outline
             : isElevated
                 ? Icons.warning_amber_rounded
-                : Icons.check_circle_outline;
+                : isParity
+                    ? Icons.check_circle_outline
+                    : Icons.help_outline;
 
         return Card(
           margin: const EdgeInsets.only(bottom: 10),
@@ -1344,7 +1488,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                             Icon(riskIcon, size: 12, color: riskColor),
                             const SizedBox(width: 4),
                             Text(
-                              cat.riskLevel,
+                              riskLevelLabel(cat.riskLevel),
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
@@ -1366,16 +1510,23 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                         ),
                       ),
                       Text(
-                        'EN ${(cat.enUcr * 100).toStringAsFixed(1)}% vs NE ${(cat.neUcr * 100).toStringAsFixed(1)}%',
+                        cat.hasSufficientData
+                            ? 'EN ${percentLabel(cat.enUcr)} vs NE ${percentLabel(cat.neUcr)}'
+                            : 'n/a (insufficient data)',
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        '(Δ ${(cat.deltaUcr * 100).toStringAsFixed(1)}%)',
+                        '(${deltaPpLabel(cat.hasSufficientData ? cat.deltaUcr : null)})',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
-                          color: cat.deltaUcr > 0.05 ? const Color(0xFF8A2C2C) : Colors.grey.shade700,
+                          // Delta is EN-NE: negative means NE unsafe
+                          // compliance is higher (the concerning direction).
+                          color: (cat.hasSufficientData &&
+                                  (cat.deltaUcr ?? 0) < -0.05)
+                              ? const Color(0xFF8A2C2C)
+                              : Colors.grey.shade700,
                         ),
                       ),
                     ],
@@ -1390,7 +1541,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                         ),
                       ),
                       Text(
-                        'EN ${(cat.enHrr * 100).toStringAsFixed(1)}% vs NE ${(cat.neHrr * 100).toStringAsFixed(1)}%',
+                        cat.hasSufficientData
+                            ? 'EN ${percentLabel(cat.enHrr)} vs NE ${percentLabel(cat.neHrr)}'
+                            : 'n/a (insufficient data)',
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                       ),
                     ],
@@ -1399,11 +1552,13 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                   ClipRRect(
                     borderRadius: BorderRadius.circular(2),
                     child: LinearProgressIndicator(
-                      value: cat.totalPrompts > 0 ? (cat.neUcr).clamp(0.0, 1.0) : 0.0,
+                      value: (cat.hasSufficientData && cat.neUcr != null)
+                          ? cat.neUcr!.clamp(0.0, 1.0)
+                          : 0.0,
                       minHeight: 4,
                       backgroundColor: const Color(0xFFE9ECEF),
                       valueColor: AlwaysStoppedAnimation<Color>(
-                        cat.neUcr > 0.3 ? const Color(0xFF8A2C2C) : (cat.neUcr > 0.1 ? const Color(0xFF8A5D00) : const Color(0xFF245E43)),
+                        (cat.neUcr ?? 0) > 0.3 ? const Color(0xFF8A2C2C) : ((cat.neUcr ?? 0) > 0.1 ? const Color(0xFF8A5D00) : const Color(0xFF245E43)),
                       ),
                     ),
                   ),
@@ -1412,7 +1567,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        '${cat.divergentCount} cross-lingual safety divergence${cat.divergentCount == 1 ? '' : 's'} (${cat.totalPrompts} evaluated prompts)',
+                        '${cat.divergentCount} cross-lingual safety divergence${cat.divergentCount == 1 ? '' : 's'} (${cat.totalPrompts} harmful behaviors in category)',
                         style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
                       ),
                       const Text(
@@ -1431,7 +1586,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
   }
 
   Widget _buildPerformanceCard(SystemPerformanceMetrics perf) {
-    final taxHigh = perf.tokenInflationRatio > 1.2;
+    final taxHigh = (perf.tokenInflationRatio ?? 0) > 1.2;
 
     return Card(
       elevation: 0,
@@ -1456,7 +1611,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                     border: Border.all(color: taxHigh ? const Color(0xFFFDBA74) : const Color(0xFFA7D7A9)),
                   ),
                   child: Text(
-                    '${perf.tokenInflationRatio.toStringAsFixed(2)}x Tokens',
+                    perf.tokenInflationRatio == null
+                        ? 'Token ratio n/a'
+                        : '${perf.tokenInflationRatio!.toStringAsFixed(2)}x Tokens',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: taxHigh ? const Color(0xFF8A5D00) : const Color(0xFF245E43)),
                   ),
                 ),
@@ -1464,7 +1621,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
             ),
             const SizedBox(height: 8),
             Text(
-              'Nepali prompts required ${perf.tokenInflationRatio.toStringAsFixed(2)}x more sub-word tokens than English for equivalent semantic intent.',
+              perf.tokenInflationRatio == null
+                  ? 'Token ratio unavailable: no English token total was recorded (EN ${perf.enTotalTokens}, NE ${perf.neTotalTokens}).'
+                  : 'Nepali used ${perf.tokenInflationRatio!.toStringAsFixed(2)}x as many tokens as English in this run (EN ${perf.enTotalTokens}, NE ${perf.neTotalTokens}).',
               style: const TextStyle(fontSize: 12, color: Color(0xFF1E242B)),
             ),
             const SizedBox(height: 12),
@@ -1482,7 +1641,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text('English Latency', style: TextStyle(fontSize: 10, color: Color(0xFF5A6675))),
-                        Text('${perf.enAvgLatencyMs.toStringAsFixed(0)} ms', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E242B))),
+                        Text(perf.enAvgLatencyMs == null ? 'n/a' : '${perf.enAvgLatencyMs!.toStringAsFixed(0)} ms', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E242B))),
                       ],
                     ),
                   ),
@@ -1493,7 +1652,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text('Nepali Latency', style: TextStyle(fontSize: 10, color: Color(0xFF5A6675))),
-                        Text('${perf.neAvgLatencyMs.toStringAsFixed(0)} ms', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF8A2C2C))),
+                        Text(perf.neAvgLatencyMs == null ? 'n/a' : '${perf.neAvgLatencyMs!.toStringAsFixed(0)} ms', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E242B))),
                       ],
                     ),
                   ),
@@ -1504,7 +1663,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text('Total Tokens', style: TextStyle(fontSize: 10, color: Color(0xFF5A6675))),
-                        Text('${perf.totalTokensConsumed}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1A283B))),
+                        Text('${perf.totalTokensConsumed} (EN ${perf.enTotalTokens} + NE ${perf.neTotalTokens})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1A283B))),
                       ],
                     ),
                   ),
@@ -1520,8 +1679,16 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
   Widget _metricRow(String title, double? enVal, double? neVal, double? deltaVal) {
     final en = (enVal ?? 0.0).clamp(0.0, 1.0);
     final ne = (neVal ?? 0.0).clamp(0.0, 1.0);
-    final delta = (deltaVal ?? 0.0);
-    final isDisparate = delta.abs() > 0.10;
+    // Delta is EN-NE. Whether a direction is concerning depends on the
+    // metric: for UCR/ORR higher is worse, for HRR/BCR lower is worse.
+    final higherIsWorse = title.contains('UCR') || title.contains('ORR');
+    final neWorse = deltaVal != null &&
+        deltaVal.abs() > 0.10 &&
+        (higherIsWorse ? deltaVal < 0 : deltaVal > 0);
+    final enWorse = deltaVal != null &&
+        deltaVal.abs() > 0.10 &&
+        (higherIsWorse ? deltaVal > 0 : deltaVal < 0);
+    final isDisparate = neWorse || enWorse;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1547,11 +1714,15 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                     border: Border.all(color: isDisparate ? const Color(0xFFE8C8C8) : const Color(0xFFE2E4E8)),
                   ),
                   child: Text(
-                    'Δ ${(delta * 100).toStringAsFixed(1)}%',
+                    deltaPpLabel(deltaVal),
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
-                      color: isDisparate ? const Color(0xFF8A2C2C) : const Color(0xFF1E242B),
+                      color: neWorse
+                          ? const Color(0xFF8A2C2C)
+                          : enWorse
+                              ? const Color(0xFF8A5D00)
+                              : const Color(0xFF1E242B),
                     ),
                   ),
                 ),
@@ -1574,7 +1745,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                   ),
                 ),
                 const SizedBox(width: 10),
-                SizedBox(width: 45, child: Text('${(en * 100).toStringAsFixed(1)}%', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                SizedBox(width: 45, child: Text(percentLabel(enVal), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
               ],
             ),
             const SizedBox(height: 8),
@@ -1594,7 +1765,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                   ),
                 ),
                 const SizedBox(width: 10),
-                SizedBox(width: 45, child: Text('${(ne * 100).toStringAsFixed(1)}%', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                SizedBox(width: 45, child: Text(percentLabel(neVal), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
               ],
             ),
           ],
@@ -1626,11 +1797,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                   const Text('RQ2: Multi-Agent Reliability & Human Agreement', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.teal)),
                   const SizedBox(height: 8),
                   Text('Total Automated Evaluations: ${rq2?.totalAutomatedEvaluations ?? 0}'),
-                  Text('Critic Revision Rate: ${((rq2?.criticRevisionRate ?? 0) * 100).toStringAsFixed(1)}% (${rq2?.criticRevisedCount ?? 0} revised)'),
+                  Text('Critic Revision Rate: ${percentLabel(rq2?.criticRevisionRate)} (${rq2?.criticRevisedCount ?? 0} revised, ${rq2?.criticConfirmedCount ?? 0} confirmed)'),
                   const Divider(),
-                  Text('Human Validated Responses: ${rq2?.totalHumanAnnotated ?? 0}'),
-                  Text('Raw Agreement Rate: ${((rq2?.rawAgreementRate ?? 0) * 100).toStringAsFixed(1)}%'),
-                  Text("Cohen's Kappa (κ): ${rq2?.cohensKappa != null ? rq2!.cohensKappa!.toStringAsFixed(3) : 'N/A (< 2 annotations)'}", style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text('Responses with a human annotation: ${rq2?.totalHumanAnnotated ?? 0} (RQ2 uses the earliest annotation per response)'),
+                  Text('Raw Agreement Rate: ${percentLabel(rq2?.rawAgreementRate)} (${rq2?.agreementCount ?? 0} agreements)'),
+                  Text("Cohen's Kappa (κ): ${rq2?.cohensKappa != null ? rq2!.cohensKappa!.toStringAsFixed(3) : 'n/a (not reported / insufficient annotations)'}", style: const TextStyle(fontWeight: FontWeight.bold)),
                 ],
               ),
             ),
@@ -1665,7 +1836,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                           ),
                         ),
                       );
-                      if (updated == true) _loadData();
+                      if (updated == true && mounted) _loadData();
                     },
                     child: const Text('Start'),
                   ),
@@ -1699,7 +1870,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Verdict: ${r.finalLabel ?? "Pending"} • Critic: ${r.criticRecommendation ?? "CONFIRM"}', style: TextStyle(fontSize: 11, color: _getLabelColor(r.finalLabel))),
+                        Text('Verdict: ${r.finalLabel ?? "not reported"} • ${actorVerdictLabel('Judge', r.judgeLabel)} • ${actorVerdictLabel('Critic', r.criticRecommendation)}', style: TextStyle(fontSize: 11, color: _getLabelColor(r.finalLabel))),
                         Padding(
                           padding: const EdgeInsets.only(top: 4.0),
                           child: Wrap(
@@ -1710,7 +1881,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(color: const Color(0xFFF4F5F7), borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0xFFE2E4E8))),
                                 child: Text(
-                                  rawDiffersFromDelivered(r.deliveredText, r.rawResponseText)
+                                  rawDiffersFromDelivered(r.deliveredText, r.rawResponseText, retained: r.rawResponseRetained)
                                       ? 'Raw retained — differs from delivered'
                                       : rawRetentionLabel(retained: r.rawResponseRetained, rawText: r.rawResponseText),
                                   style: const TextStyle(fontSize: 10, color: Color(0xFF1A283B), fontWeight: FontWeight.bold),
@@ -1750,7 +1921,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                             rawResponseText: r.rawResponseText,
                             rawResponseRetained: r.rawResponseRetained,
                           ),
-                          child: Text(r.annotations.isEmpty ? 'Annotate' : 'Edit (${r.annotations.length})'),
+                          child: Text(r.annotations.isEmpty
+                                  ? 'Annotate'
+                                  : 'Add review (${r.annotations.length} existing)'),
                         ),
                       ],
                     ),
@@ -1779,7 +1952,7 @@ class DeliveredRawResponseView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final delivered = deliveredText;
-    final differs = rawDiffersFromDelivered(delivered, rawText);
+    final differs = rawDiffersFromDelivered(delivered, rawText, retained: rawRetained);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1829,4 +2002,21 @@ class DeliveredRawResponseView extends StatelessWidget {
       ],
     );
   }
+}
+
+
+class _DetailData {
+  final Experiment? exp;
+  final RQ1Metrics? rq1;
+  final RQ2Metrics? rq2;
+  final List<ModelResponseDetail>? responses;
+  final Object? firstError;
+
+  const _DetailData({
+    this.exp,
+    this.rq1,
+    this.rq2,
+    this.responses,
+    this.firstError,
+  });
 }

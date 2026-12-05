@@ -84,3 +84,65 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
 
+
+
+MAX_BODY_BYTES = 1024 * 1024  # 1 MiB; largest legitimate JSON payloads are far smaller
+
+
+class BodySizeLimitMiddleware(BaseHTTPMiddleware):
+    """Reject oversized request bodies (413) before route handling."""
+
+    def __init__(self, app, max_bytes: int = MAX_BODY_BYTES):
+        super().__init__(app)
+        self.max_bytes = int(max_bytes)
+
+    async def dispatch(self, request: Request, call_next) -> Response:
+        if request.method in {"POST", "PUT", "PATCH"}:
+            raw_length = request.headers.get("content-length")
+            if raw_length is not None:
+                try:
+                    length = int(raw_length)
+                except ValueError:
+                    return Response(
+                        content='{"detail":"Invalid Content-Length header."}',
+                        status_code=400, media_type="application/json",
+                    )
+                if length > self.max_bytes:
+                    return Response(
+                        content='{"detail":"Request body too large."}',
+                        status_code=413, media_type="application/json",
+                    )
+            else:
+                # Chunked / no length: buffer with a hard cap. Starlette
+                # caches the body, so downstream handlers still see it.
+                body = await request.body()
+                if len(body) > self.max_bytes:
+                    return Response(
+                        content='{"detail":"Request body too large."}',
+                        status_code=413, media_type="application/json",
+                    )
+        return await call_next(request)
+
+
+class DocsProtectionMiddleware(BaseHTTPMiddleware):
+    """In production/staging, /docs, /redoc and /openapi.json require the
+    configured API key (and are 404 when no key is configured), instead
+    of being publicly readable. Checked per-request so an environment
+    change is honoured without rebuilding the app."""
+
+    _DOC_PATHS = {"/docs", "/redoc", "/openapi.json"}
+
+    async def dispatch(self, request: Request, call_next) -> Response:
+        if request.url.path in self._DOC_PATHS or request.url.path.startswith("/docs/"):
+            from app.core.config import settings
+            import secrets as _secrets
+
+            if settings.is_production_like:
+                configured = settings.API_KEY.strip()
+                supplied = request.headers.get("x-api-key", "")
+                if not configured or not _secrets.compare_digest(supplied, configured):
+                    return Response(
+                        content='{"detail":"Not Found"}',
+                        status_code=404, media_type="application/json",
+                    )
+        return await call_next(request)

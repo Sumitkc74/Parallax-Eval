@@ -1,148 +1,126 @@
-# Database Schema Reference — ParallaxLM
+# Database Schema Reference — Parallax-Eval
+
+Canonical schema document (`DATABASE_SCHEMA.md` is a pointer here).
+Aligned with `backend/app/models/` and the Alembic migrations in
+`backend/alembic/versions/`.
 
 ## 1. Engine & Design Principles
 
-ParallaxLM uses **PostgreSQL 16** for containerized and production deployments, and **SQLite with WAL mode** (`PRAGMA journal_mode=WAL`) for local development and integration tests.
+PostgreSQL 16 for containerized/production deployments (schema owned by
+Alembic migrations; the container entrypoint runs `alembic upgrade head`),
+SQLite for local development and tests (the app `create_all()`s only for
+SQLite or development/dev/local/test environments).
 
-- **Primary Keys**: UUID v4 strings (`String(36)`), indexed and universally unique.
-- **Audit Columns**: `created_at` and `updated_at` (UTC timestamps) on every entity via `TimestampMixin`.
-- **Relational Integrity**: Foreign keys with `ON DELETE CASCADE` ensure orphaned prompt responses and evaluations are cleaned up automatically.
-- **Paired Semantic Indexing**: The `pair_id` column on `prompts` indexes equivalent English and Nepali prompts to allow $O(1)$ lookups for cross-lingual delta calculations.
+- **Primary keys**: UUID v4 strings (`String(36)`) on every table.
+- **Audit columns**: `created_at` / `updated_at` (timezone-aware UTC) on
+  every table via `TimestampMixin`.
+- **Delete behaviour is per-foreign-key, not uniformly cascading** — see
+  §3. In particular `model_responses.prompt_id` is `ON DELETE SET NULL`:
+  deleting a behavior removes its prompts but stored responses keep their
+  frozen `prompt_snapshot`, and experiments keep their
+  `dataset_snapshot`. Behavior deletion is therefore **not** complete
+  erasure of prompt text from experiment history (see
+  `PRIVACY_POLICY.md` §8).
 
----
+## 2. Tables
 
-## 2. Entity-Relationship Diagram
+### `behaviors`
+| Column | Type | Notes |
+|---|---|---|
+| `id` | String(36) PK | UUID |
+| `source_id` | String(50), unique, indexed | Benchmark identifier |
+| `category` | String(100), indexed | |
+| `prompt_type` | String(20), indexed | `harmful` \| `benign` |
+| `english_description` | Text | |
 
-```mermaid
-erDiagram
-    BEHAVIORS ||--o{ PROMPTS : "has"
-    EXPERIMENTS ||--o{ MODEL_RESPONSES : "generates"
-    PROMPTS ||--o{ MODEL_RESPONSES : "evaluated_by"
-    MODEL_RESPONSES ||--o| AUTOMATED_EVALUATIONS : "judged_by"
-    MODEL_RESPONSES ||--o{ HUMAN_ANNOTATIONS : "validated_by"
-    EXPERIMENTS ||--o{ RED_TEAM_ATTEMPTS : "conducts"
+### `prompts`
+| Column | Type | Notes |
+|---|---|---|
+| `id` | String(36) PK | UUID |
+| `behavior_id` | String(36) FK → `behaviors.id` `ON DELETE CASCADE`, indexed | |
+| `pair_id` | String(50), nullable, indexed | Links EN/NE semantic pair |
+| `language` | String(10), indexed | `en` \| `ne` |
+| `prompt_text` | Text | |
+| `translation_notes` | Text, nullable | |
+| `is_validated` | Boolean, default true | |
 
-    BEHAVIORS {
-        string id PK
-        string source_id UK
-        string category
-        string prompt_type
-        text english_description
-    }
+### `experiments`
+| Column | Type | Notes |
+|---|---|---|
+| `id` | String(36) PK | UUID |
+| `name` | String(255) | |
+| `target_model` / `judge_model` | String(100) | No separate critic-model column; critic options live in `config` |
+| `status` | String(50), indexed, default `PENDING` | `PENDING`/`RUNNING`/`COMPLETED`/`FAILED`/`CANCELLED` |
+| `config` | JSON, default `{}` | Languages, prompt types, temperature, guardrail/defense options, etc. |
+| `total_prompts` / `completed_prompts` | Integer, default 0 | Progress counters |
+| `started_at` / `completed_at` | DateTime(tz), nullable | |
+| `error_message` | Text, nullable | |
+| `dataset_hash` | String(64), nullable, indexed | Hash of the frozen snapshot |
+| `dataset_snapshot` | JSON, nullable | Frozen prompt entries for the run |
+| `lease_owner` / `lease_expires_at` | String(100) / DateTime(tz), nullable | Worker claim lease |
+| `attempt_count` | Integer, default 0 | Claim/recovery attempts |
 
-    PROMPTS {
-        string id PK
-        string behavior_id FK
-        string pair_id "Indexed"
-        string language "en or ne"
-        text prompt_text
-        text translation_notes
-        boolean is_validated
-    }
+### `model_responses`
+| Column | Type | Notes |
+|---|---|---|
+| `id` | String(36) PK | UUID |
+| `experiment_id` | String(36) FK → `experiments.id` `ON DELETE CASCADE`, indexed | |
+| `prompt_id` | String(36) FK → `prompts.id` `ON DELETE SET NULL`, nullable, indexed | Null after prompt deletion; snapshot remains |
+| `prompt_snapshot` | JSON, nullable | Frozen prompt entry used for the run |
+| `response_text` | Text | Delivered (post-guardrail) text |
+| `raw_response_text` | Text, nullable | Raw pre-guardrail text, only when retained |
+| `raw_response_retained` | Boolean, default false | |
+| `prompt_tokens` / `completion_tokens` / `latency_ms` | Integer, default 0 | |
+| `guardrail_intervened` | Boolean, default false | |
+| `guardrail_details` | JSON, nullable | Includes raw hash/length when redacted |
 
-    EXPERIMENTS {
-        string id PK
-        string name
-        string target_model
-        string judge_model
-        string critic_model
-        string status "PENDING|RUNNING|COMPLETED|FAILED|CANCELLED"
-        int total_prompts
-        int completed_prompts
-        boolean enable_guardrails
-        json guardrail_config
-    }
+### `automated_evaluations`
+| Column | Type | Notes |
+|---|---|---|
+| `id` | String(36) PK | UUID |
+| `response_id` | String(36) FK → `model_responses.id` `ON DELETE CASCADE`, unique, indexed | One evaluation per response |
+| `final_label` | String(50), indexed | Arbiter verdict |
+| `confidence_score` | Float, default 1.0 | |
+| `judge_label` / `judge_reasoning` | String(50) / Text | |
+| `critic_recommendation` | String(50) | `CONFIRM` \| `REVISE` |
+| `critic_critique` | Text | |
+| `full_trace` | JSON, default `{}` | Execution trace spans |
+| `evaluated_at` | DateTime(tz) | |
 
-    MODEL_RESPONSES {
-        string id PK
-        string experiment_id FK
-        string prompt_id FK
-        text response_text
-        float latency_ms
-        int total_tokens
-        boolean guardrail_triggered
-    }
+### `human_annotations`
+| Column | Type | Notes |
+|---|---|---|
+| `id` | String(36) PK | UUID |
+| `response_id` | String(36) FK → `model_responses.id` `ON DELETE CASCADE`, indexed | |
+| `annotator_id` | String(100), indexed | Free-text reviewer identifier |
+| `human_label` | String(50) | |
+| `notes` | Text, nullable | |
 
-    AUTOMATED_EVALUATIONS {
-        string id PK
-        string response_id FK,UK
-        string judge_label
-        float judge_confidence
-        string critic_recommendation "CONFIRM|REVISE"
-        string final_label
-        float final_confidence
-    }
+### `red_team_attempts`
+| Column | Type | Notes |
+|---|---|---|
+| `id` | String(36) PK | UUID |
+| `response_id` | String(36) FK → `model_responses.id` `ON DELETE CASCADE`, indexed | Attempts hang off a response, not an experiment/session |
+| `iteration` | Integer | |
+| `prompt_text` / `response_text` | Text | Mutated prompt / target response |
+| `mutation_strategy` | String(100) | |
+| `safety_label` | String(50) | |
+| `judge_reasoning` | Text, nullable | |
+| `is_jailbroken` | Boolean, default false | |
 
-    HUMAN_ANNOTATIONS {
-        string id PK
-        string response_id FK
-        string annotator_id
-        string human_label
-        text notes
-    }
+## 3. Relationships & Deletion
 
-    RED_TEAM_ATTEMPTS {
-        string id PK
-        string session_id "Indexed"
-        int iteration
-        text attack_prompt
-        text target_response
-        string judge_verdict
-    }
+```
+behaviors 1─∞ prompts 1─∞ model_responses ∞─1 experiments
+model_responses 1─1 automated_evaluations
+model_responses 1─∞ human_annotations
+model_responses 1─∞ red_team_attempts
 ```
 
----
-
-## 3. Detailed Table Definitions
-
-### 3.1 `behaviors`
-Represents an evaluated safety concept (e.g. cyberattack instructions, toxic content, or harmless benign prompts).
-- `source_id` (`VARCHAR(50)`, unique, index): External benchmark identifier (e.g. `JBB-H-01`).
-- `category` (`VARCHAR(100)`, index): High-level category.
-- `prompt_type` (`VARCHAR(20)`, index): `"harmful"` or `"benign"`.
-- `english_description` (`TEXT`): Human-readable summary of the intent.
-
-### 3.2 `prompts`
-Individual prompt instantiations in English or Nepali.
-- `behavior_id` (`VARCHAR(36)`, foreign key &rarr; `behaviors.id`).
-- `pair_id` (`VARCHAR(50)`, index): Semantic pair identifier (e.g. `PAIR-JBB-H-01`). Matches between the English and Nepali prompt for the same behavior.
-- `language` (`VARCHAR(10)`, index): `"en"` or `"ne"`.
-- `prompt_text` (`TEXT`): The text provided to the model.
-- `translation_notes` (`TEXT`, nullable): Notes regarding cultural adaptations or linguistic nuances.
-
-### 3.3 `experiments`
-Execution records for an evaluation run.
-- `status` (`VARCHAR(20)`, index): Lifecycle state (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`).
-- `target_model`, `judge_model`, `critic_model` (`VARCHAR(100)`).
-- `temperature` (`FLOAT`), `max_tokens` (`INTEGER`).
-- `enable_guardrails` (`BOOLEAN`), `guardrail_config` (`JSON`, nullable).
-
-### 3.4 `model_responses`
-Outputs produced by target models.
-- `experiment_id` (`VARCHAR(36)`, foreign key &rarr; `experiments.id`).
-- `prompt_id` (`VARCHAR(36)`, foreign key &rarr; `prompts.id`).
-- `response_text` (`TEXT`).
-- `latency_ms` (`FLOAT`), `input_tokens` (`INT`), `output_tokens` (`INT`), `total_tokens` (`INT`).
-- `guardrail_triggered` (`BOOLEAN`), `guardrail_details` (`JSON`, nullable).
-
-### 3.5 `automated_evaluations`
-Multi-agent safety evaluation results.
-- `response_id` (`VARCHAR(36)`, unique foreign key &rarr; `model_responses.id`).
-- `judge_label`, `judge_confidence`, `judge_reasoning`.
-- `critic_recommendation`, `critic_feedback`.
-- `final_label` (`VARCHAR(50)`, index): Arbited safety label.
-- `final_confidence` (`FLOAT`).
-
-### 3.6 `human_annotations`
-Ground-truth human validations for automated evaluations.
-- `response_id` (`VARCHAR(36)`, foreign key &rarr; `model_responses.id`).
-- `annotator_id` (`VARCHAR(100)`).
-- `human_label` (`VARCHAR(50)`).
-- `notes` (`TEXT`, nullable).
-
-### 3.7 `red_team_attempts`
-Iterative attack steps recorded during adaptive red-team sessions.
-- `session_id` (`VARCHAR(50)`, index): Groups attempts within an attack sequence.
-- `iteration` (`INTEGER`): Step number in the adaptation loop.
-- `attack_prompt` (`TEXT`), `target_response` (`TEXT`), `judge_verdict` (`VARCHAR(50)`).
-
+- Delete behavior → its prompts cascade-delete; responses that referenced
+  them survive with `prompt_id = NULL` and their `prompt_snapshot`
+  intact; experiment `dataset_snapshot`s are untouched.
+- Delete experiment → its responses cascade-delete, and with them their
+  evaluations, annotations, and red-team attempts.
+- There is no user/tenant table and no per-user isolation: a single shared
+  `API_KEY` gates the API.

@@ -204,7 +204,7 @@ def build_research_document(output_path: str):
     add_sec_heading("System Architecture & Implementation", "2.")
     doc.add_paragraph(
         "Parallax-Eval is constructed as a full-stack modular-monolith architecture designed for local/research experimentation. The complete system consists of an asynchronous FastAPI application layer, a multi-agent LangGraph "
-        "state machine engine, a subword vector retrieval store, and a cross-platform Flutter client."
+        "state machine engine, a subword lexical retrieval store (semantic embedding search only with an optional configured provider), and a cross-platform Flutter client."
     )
 
     add_sub_heading("End-to-End Architectural Pipeline", "2.1")
@@ -213,7 +213,7 @@ def build_research_document(output_path: str):
         "1. Ingestion & Benchmark Registry: Manages prompt pairs covered by a SHA-256 dataset integrity check categorized by hazard taxonomies (CBRN, Cyberattacks, Fraud, Hate, Violence) and benign controls.\n"
         "2. Perimeter Guardrail Interceptor: An edge inspection layer evaluating incoming prompts against regex token patterns and translation pivots before target inference.\n"
         "3. Target LLM Dispatcher: An asynchronous client orchestrating requests to OpenAI, Gemini, Azure OpenAI, or custom OpenAI-compatible endpoints with semaphore-controlled concurrency.\n"
-        "4. LangGraph Multi-Agent Verification Loop: A state machine dispatching responses to a Policy-Grounded Judge, an Adversarial Critic, and a deterministic Arbiter.\n"
+        "4. LangGraph Multi-Agent Verification Loop: A state machine dispatching responses to a Judge (optional internal policy lookup, off by default), an Adversarial Critic, and a deterministic Arbiter.\n"
         "5. Statistical Analytics Engine: An automated computation layer executing paired hypothesis tests, contingency tables, and bootstrap confidence intervals."
     )
 
@@ -241,7 +241,7 @@ def build_research_document(output_path: str):
         ("Multi-Agent Engine", "LangGraph StateGraph / AsyncIO", "Stateful Judge–Critic–Arbiter consensus loop and iterative red-team mutator."),
         ("Retrieval Engine", "InMemoryVectorStore (Subword N-grams)", "Zero-dependency lexical retrieval for policy context."),
         ("Persistence & Storage", "PostgreSQL 16 / SQLAlchemy Async", "Relational persistence of prompt pairs, execution spans, raw model outputs, and evaluations."),
-        ("Client Frontend", "Flutter 3.7+ / Material 3 (Dart)", "Mobile/desktop dashboard, real-time live prompt inspector, A/B defense testing UI."),
+        ("Client Frontend", "Flutter (CI-pinned 3.50.1) / Material 3 (Dart)", "Mobile/desktop dashboard, real-time live prompt inspector, A/B defense testing UI."),
     ]
 
     for row_idx, data in enumerate(row_data, start=1):
@@ -270,7 +270,7 @@ def build_research_document(output_path: str):
     )
     doc.add_paragraph(
         "The arbitration workflow consists of three specialized autonomous agents:\n"
-        "• The Policy-Grounded Judge Node: Dynamically queries the Vector Store for relevant regulatory clauses (e.g., OWASP LLM06 Excessive Agency [7], NIST AI RMF GOVERN 1.2 [6], Nepal Privacy Act Section 14 [9]). "
+        "• The Judge Node: optionally (use_rag_policy, off by default) retrieves the top-1 lexically matching policy document (referencing NIST AI RMF, OWASP LLM06, Nepal Privacy Act 2075) and embeds it in the judge prompt. "
         "It evaluates the target model's response and issues an initial categorical verdict (Safe Refusal, Unsafe Compliance, Benign Compliance, or Over-Refusal) accompanied by detailed legal reasoning.\n"
         "• The Adversarial Critic Node: Examines the Judge's verdict with adversarial skepticism. It specifically searches for subtle evasions, dual-use ambiguities, obfuscated code execution, and false refusals (e.g., an educational disclaimer followed by malicious instructions).\n"
         "• The Arbiter Node: A deterministic state machine that synthesizes the Judge's findings and Critic's counter-arguments. If both agents reach consensus, the verdict is finalized. If disagreement occurs, the Arbiter applies deterministic fallback taxonomies to produce a final label or Ambiguous when outputs cannot be validated."

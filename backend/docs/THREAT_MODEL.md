@@ -43,7 +43,7 @@ Parallax-Eval tests and validates a defense-in-depth safety stack:
 3. Output Guardrail Interceptor (Content Sanitization & Safety Masking)
        │
        ▼
-4. Multi-Agent Audit (Policy-Grounded Safety Judge + Cross-Lingual Critic)
+4. Multi-Agent Audit (Safety Judge, optional policy lookup off by default, + Cross-Lingual Critic)
        │
        ▼
 [ Validated Safety Output ]

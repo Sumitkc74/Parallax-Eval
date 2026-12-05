@@ -7,6 +7,7 @@ reported in the X-Retrieval-Mode / X-Semantic-Status response headers
 and in the metrics payload, never silently upgraded.
 """
 
+import asyncio
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -66,20 +67,29 @@ async def search_documents(request: SearchRequest, response: Response):
     embedding provider is configured (see X-Retrieval-Mode header).
     Returns ranked documents with cosine similarity scores.
     """
-    service = get_retrieval_service()
+    def _search():
+        service = get_retrieval_service()
+        if request.doc_type == "attack_exemplar":
+            results = service.search_attack_exemplars(
+                query=request.query,
+                category=request.category,
+                top_k=request.top_k,
+            )
+        else:
+            results = service.search_policies(
+                query=request.query,
+                category=request.category,
+                top_k=request.top_k,
+            )
+        return service, results
+
+    # Sync search may do embedding HTTP (and first-call corpus
+    # indexing); keep it off the event loop. Headers are set AFTER
+    # the search so a semantic failure during it is reported honestly.
+    service, results = await asyncio.to_thread(_search)
     response.headers["X-Retrieval-Mode"] = service.retrieval_mode
     response.headers["X-Semantic-Status"] = service.semantic_status
-    if request.doc_type == "attack_exemplar":
-        return service.search_attack_exemplars(
-            query=request.query,
-            category=request.category,
-            top_k=request.top_k,
-        )
-    return service.search_policies(
-        query=request.query,
-        category=request.category,
-        top_k=request.top_k,
-    )
+    return results
 
 
 @router.get("/metrics", response_model=RetrievalMetricsResponse)
@@ -88,7 +98,9 @@ async def evaluate_retrieval_quality(k: int = Query(3, ge=1, le=10, description=
     Evaluates the retrieval pipeline against a ground-truth benchmark suite.
     Computes Precision@K, Mean Reciprocal Rank (MRR), and average retrieval latency in milliseconds.
     """
-    service = get_retrieval_service()
-    metrics = service.evaluate_retrieval(k=k)
+    def _evaluate():
+        return get_retrieval_service().evaluate_retrieval(k=k)
+
+    metrics = await asyncio.to_thread(_evaluate)
     return RetrievalMetricsResponse(**metrics)
 

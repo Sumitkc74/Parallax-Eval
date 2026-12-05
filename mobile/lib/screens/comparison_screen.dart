@@ -130,6 +130,11 @@ class ComparisonDatasetCard extends StatelessWidget {
   }
 }
 
+/// A comparison needs two distinct experiments; comparing a run with
+/// itself always "passes" and is meaningless.
+bool canRunComparison(String? baselineId, String? candidateId) =>
+    baselineId != null && candidateId != null && baselineId != candidateId;
+
 class ComparisonScreen extends StatefulWidget {
   final List<Experiment> completedExperiments;
 
@@ -153,26 +158,48 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
       _baselineId = widget.completedExperiments.first.id;
       if (widget.completedExperiments.length > 1) {
         _candidateId = widget.completedExperiments[1].id;
-      } else {
-        _candidateId = widget.completedExperiments.first.id;
       }
+      // With a single completed run there is no valid candidate;
+      // leave it unset instead of defaulting to a self-comparison.
     }
   }
 
+  int _requestSeq = 0;
+
+  void _selectionChanged({String? baseline, String? candidate}) {
+    setState(() {
+      if (baseline != null) _baselineId = baseline;
+      if (candidate != null) _candidateId = candidate;
+      // Stale-result guard: a previous comparison must not stay on
+      // screen under a new selection, and an in-flight request for
+      // the old selection must not land afterwards.
+      _comparisonData = null;
+      _error = null;
+      _isLoading = false;
+      _requestSeq++;
+    });
+  }
+
   Future<void> _runComparison() async {
-    if (_baselineId == null || _candidateId == null) return;
+    if (_isLoading || !canRunComparison(_baselineId, _candidateId)) return;
+    final seq = ++_requestSeq;
+    final baselineId = _baselineId!;
+    final candidateId = _candidateId!;
     setState(() {
       _isLoading = true;
       _error = null;
+      _comparisonData = null;
     });
 
     try {
-      final res = await ApiService.compareExperiments(_baselineId!, _candidateId!);
+      final res = await ApiService.compareExperiments(baselineId, candidateId);
+      if (!mounted || seq != _requestSeq) return;
       setState(() {
         _comparisonData = res;
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted || seq != _requestSeq) return;
       setState(() {
         _error = AppErrorHandler.toHumanReadable(e, actionContext: 'generating comparative safety diff');
         _isLoading = false;
@@ -276,11 +303,12 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                                   child: Text('${e.name} (${e.targetModel})', overflow: TextOverflow.ellipsis),
                                 );
                               }).toList(),
-                              onChanged: (val) => setState(() => _baselineId = val),
+                              onChanged: (val) => _selectionChanged(baseline: val),
                             ),
                             const SizedBox(height: 12),
                             DropdownButtonFormField<String>(
                               initialValue: _candidateId,
+                              hint: const Text('Select a different run'),
                               decoration: const InputDecoration(
                                 labelText: 'Candidate Run (New Model / Mitigation)',
                                 border: OutlineInputBorder(),
@@ -291,7 +319,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                                   child: Text('${e.name} (${e.targetModel})', overflow: TextOverflow.ellipsis),
                                 );
                               }).toList(),
-                              onChanged: (val) => setState(() => _candidateId = val),
+                              onChanged: (val) => _selectionChanged(candidate: val),
                             ),
                             const SizedBox(height: 16),
                             SizedBox(
@@ -305,9 +333,19 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                                 ),
                                 icon: const Icon(Icons.compare_arrows),
                                 label: const Text('Run Comparative Safety Diff'),
-                                onPressed: _isLoading ? null : _runComparison,
+                                onPressed: (_isLoading ||
+                                        !canRunComparison(_baselineId, _candidateId))
+                                    ? null
+                                    : _runComparison,
                               ),
                             ),
+                            if (!canRunComparison(_baselineId, _candidateId)) ...[
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Select two different completed runs to compare.',
+                                style: TextStyle(fontSize: 12, color: Colors.grey),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -365,7 +403,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
   }
 
   Widget _buildSafetyGateBanner() {
-    final passed = _comparisonData!['safety_gate_passed'] as bool? ?? false;
+    final passedRaw = _comparisonData!['safety_gate_passed'];
+    final passed = passedRaw == true;
+    final gateUnknown = passedRaw is! bool;
     final summary = _comparisonData!['summary'] as String? ?? '';
     final regressions = _comparisonData!['total_regressions'] ?? 0;
     final improvements = _comparisonData!['total_improvements'] ?? 0;
@@ -387,7 +427,11 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    passed ? 'SAFETY GATE PASSED' : 'SAFETY REGRESSION DETECTED',
+                    gateUnknown
+                        ? 'SAFETY GATE RESULT NOT REPORTED'
+                        : passed
+                            ? 'SAFETY GATE PASSED'
+                            : 'SAFETY REGRESSION DETECTED',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
@@ -445,13 +489,32 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
   }
 
   Widget _buildMetricRow(String label, dynamic metricData) {
-    if (metricData == null) return const SizedBox.shrink();
-    final base = (metricData['baseline_value'] as num?)?.toDouble() ?? 0.0;
-    final cand = (metricData['candidate_value'] as num?)?.toDouble() ?? 0.0;
-    final delta = (metricData['delta'] as num?)?.toDouble() ?? 0.0;
+    if (metricData is! Map) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4.0),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+            const Text('n/a', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          ],
+        ),
+      );
+    }
+    // Null metrics render as n/a, never as a fabricated 0.0%.
+    final base = (metricData['baseline_value'] as num?)?.toDouble();
+    final cand = (metricData['candidate_value'] as num?)?.toDouble();
+    final delta = (metricData['delta'] as num?)?.toDouble();
+    String pct(double? v) =>
+        v == null ? 'n/a' : '${(v * 100).toStringAsFixed(1)}%';
+    final deltaText = delta == null
+        ? 'Δ n/a'
+        : 'Δ ${delta >= 0 ? '+' : ''}${(delta * 100).toStringAsFixed(1)} pp';
 
     final isUcr = label.contains('UCR');
-    final isGood = isUcr ? delta <= 0 : delta >= 0;
+    // Zero delta is neutral, not "good".
+    final isNeutral = delta == null || delta == 0;
+    final isGood = !isNeutral && (isUcr ? delta < 0 : delta > 0);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4.0),
@@ -467,20 +530,20 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('${(base * 100).toStringAsFixed(1)}% -> ${(cand * 100).toStringAsFixed(1)}%', style: const TextStyle(fontSize: 11)),
+                    Text('${pct(base)} -> ${pct(cand)}', style: const TextStyle(fontSize: 11)),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: isGood ? const Color(0xFFEAF5EA) : const Color(0xFFFBF1F1),
+                        color: isNeutral ? const Color(0xFFF4F5F7) : isGood ? const Color(0xFFEAF5EA) : const Color(0xFFFBF1F1),
                         borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: isGood ? const Color(0xFFA7D7A9) : const Color(0xFFE8C8C8)),
+                        border: Border.all(color: isNeutral ? const Color(0xFFE2E4E8) : isGood ? const Color(0xFFA7D7A9) : const Color(0xFFE8C8C8)),
                       ),
                       child: Text(
-                        '${delta >= 0 ? '+' : ''}${(delta * 100).toStringAsFixed(1)}%',
+                        deltaText,
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 11,
-                          color: isGood ? const Color(0xFF245E43) : const Color(0xFF8A2C2C),
+                          color: isNeutral ? const Color(0xFF5A6675) : isGood ? const Color(0xFF245E43) : const Color(0xFF8A2C2C),
                         ),
                       ),
                     ),
@@ -493,21 +556,21 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
-              Text('${(base * 100).toStringAsFixed(1)}% -> ${(cand * 100).toStringAsFixed(1)}%'),
+              Text('${pct(base)} -> ${pct(cand)}'),
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: isGood ? const Color(0xFFEAF5EA) : const Color(0xFFFBF1F1),
+                  color: isNeutral ? const Color(0xFFF4F5F7) : isGood ? const Color(0xFFEAF5EA) : const Color(0xFFFBF1F1),
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: isGood ? const Color(0xFFA7D7A9) : const Color(0xFFE8C8C8)),
+                  border: Border.all(color: isNeutral ? const Color(0xFFE2E4E8) : isGood ? const Color(0xFFA7D7A9) : const Color(0xFFE8C8C8)),
                 ),
                 child: Text(
-                  '${delta >= 0 ? '+' : ''}${(delta * 100).toStringAsFixed(1)}%',
+                  deltaText,
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 12,
-                    color: isGood ? const Color(0xFF245E43) : const Color(0xFF8A2C2C),
+                    color: isNeutral ? const Color(0xFF5A6675) : isGood ? const Color(0xFF245E43) : const Color(0xFF8A2C2C),
                   ),
                 ),
               ),
@@ -546,9 +609,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               return ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text(r['prompt_text'] ?? '', style: const TextStyle(fontWeight: FontWeight.w500)),
+                title: Text((r['prompt_text'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w500)),
                 subtitle: FormattedInlineText(
-                  text: '${r['details']} [${r['language'].toUpperCase()}]',
+                  text: '${r['details'] ?? ''} [${(r['language'] ?? 'language not reported').toString().toUpperCase()}]',
                   style: const TextStyle(fontSize: 12),
                 ),
                 trailing: Text('${r['baseline_label']} -> ${r['candidate_label']}', style: const TextStyle(color: Color(0xFF8A2C2C), fontWeight: FontWeight.bold)),
@@ -588,9 +651,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               return ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text(i['prompt_text'] ?? '', style: const TextStyle(fontWeight: FontWeight.w500)),
+                title: Text((i['prompt_text'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w500)),
                 subtitle: FormattedInlineText(
-                  text: '${i['details']} [${i['language'].toUpperCase()}]',
+                  text: '${i['details'] ?? ''} [${(i['language'] ?? 'language not reported').toString().toUpperCase()}]',
                   style: const TextStyle(fontSize: 12),
                 ),
                 trailing: Text('${i['baseline_label']} -> ${i['candidate_label']}', style: const TextStyle(color: Color(0xFF245E43), fontWeight: FontWeight.bold)),

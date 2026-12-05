@@ -135,7 +135,7 @@ class NotFoundScreen extends StatelessWidget {
                             label: const Text('File Route Discrepancy'),
                             onPressed: () {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Discrepancy logged for local engine telemetry.')),
+                                const SnackBar(content: Text('Discrepancy reporting is not wired up; nothing was logged.')),
                               );
                             },
                           ),

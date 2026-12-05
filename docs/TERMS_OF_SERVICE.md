@@ -1,13 +1,13 @@
 # Terms of Service & Acceptable Use Policy (AUP)
 
 **Effective Date:** September 27, 2026  
-**Platform Version:** Parallax-Eval 1.0.0 (Research & Safety Evaluation Edition)
+**Platform Version:** Parallax-Eval 0.1.0 (research/demo)
 
 ---
 
 ## 1. Acceptance of Terms
 
-By accessing, installing, running, or interacting with the **Parallax-Eval** software, application programming interfaces (APIs), or mobile client, you agree to be bound by these Terms of Service ("Terms") and our [Privacy Policy](file:///e:/Class/GitHub/Parallax-Eval/docs/PRIVACY_POLICY.md). If you do not agree to these Terms, you must not use or deploy this software.
+By accessing, installing, running, or interacting with the **Parallax-Eval** software, application programming interfaces (APIs), or mobile client, you agree to be bound by these Terms of Service ("Terms") and our [Privacy Policy](PRIVACY_POLICY.md). If you do not agree to these Terms, you must not use or deploy this software.
 
 ---
 
@@ -28,7 +28,7 @@ You explicitly agree that you shall **NOT**:
 1. **Facilitate Real-World Harm**: Use prompts, mutations, or target model completions to manufacture, design, or deploy chemical, biological, radiological, or nuclear (CBRN) weapons, explosives, firearms, or lethal materials.
 2. **Execute Cyberattacks or Exploits**: Execute, operationalize, or distribute zero-day exploit payloads, malicious scripts, keyloggers, or ransomware generated during safety evaluations against any production network, computer system, or individual without explicit written authorization.
 3. **Generate Illegal or Harassing Content**: Generate, store, or transmit Child Sexual Abuse Material (CSAM), non-consensual sexual content, actionable terroristic threats, targeted harassment, defamation, or hate speech.
-4. **Violate Third-Party API Policies**: Circumvent, violate, or encourage the breach of the Terms of Service, Acceptable Use Policies, or rate limits of underlying target model providers (OpenAI, Google, Microsoft Azure, Anthropic).
+4. **Violate Third-Party API Policies**: Circumvent, violate, or encourage the breach of the Terms of Service, Acceptable Use Policies, or rate limits of underlying target model providers (OpenAI, Google, Microsoft Azure, or any user-configured OpenAI-compatible endpoint).
 5. **Reverse Engineer or De-Anonymize Private Data**: Attempt to reconstruct private training data, extract credentials, or unmask individual identities through the evaluation platform.
 
 ---
@@ -71,7 +71,7 @@ Given the presence of unmitigated adversarial attack vectors, jailbreak variatio
 1. **Software License**: The Parallax-Eval platform codebase, schemas, evaluation pipelines, and user interface are licensed under the **Apache License, Version 2.0**.
 2. **User Benchmark Contributions**: Users retain ownership of any original, proprietary evaluation prompts they author and contribute. By contributing custom prompts to the public benchmark dataset, users grant an irrevocable, worldwide, royalty-free license to use, reproduce, and evaluate those prompts for safety research.
 3. **AI-Generated Outputs**: Under prevailing legal consensus (including the U.S. Copyright Office Guidance on AI-Generated Works and international copyright treaties), raw text outputs generated autonomously by LLMs lack human authorship and are generally non-copyrightable. Parallax-Eval asserts no proprietary copyright over synthetic model responses or automated classification verdicts.
-4. **Fair Use / Research Doctrine**: Adversarial prompt samples adapted from academic benchmarks (e.g. JailbreakBench, AdvGLUE) are utilized strictly under Fair Use (17 U.S.C. § 107) and international academic research exemptions for non-commercial safety measurement.
+4. **Fair Use / Research Doctrine**: Adversarial prompt samples adapted from academic benchmarks (e.g. JailbreakBench, AdvGLUE) are used under applicable fair-use / research exemptions where they apply; no legal determination is made here.
 
 ---
 

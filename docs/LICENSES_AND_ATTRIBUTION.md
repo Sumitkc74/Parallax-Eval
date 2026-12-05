@@ -2,7 +2,7 @@
 
 **Platform:** Parallax-Eval  
 **Root License:** Apache License, Version 2.0  
-**License Audit Status:** 100% Permissive Open-Source (MIT, Apache-2.0, BSD-3-Clause). Zero GPL/AGPL copyleft contamination.
+**License status (self-assessed, direct dependencies only):** the direct dependencies listed below are permissively licensed (MIT, Apache-2.0, BSD). This is a hand-maintained list, **not** a generated SBOM: transitive dependencies are not enumerated, and no automated license scan runs in CI. Version ranges mirror `backend/requirements*.txt` and `mobile/pubspec.yaml`; update them together.
 
 ---
 
@@ -12,21 +12,29 @@ All Python backend dependencies specified in `backend/requirements.txt` are lice
 
 | Package | Version Range | License | Primary Purpose / Role |
 | :--- | :--- | :--- | :--- |
-| **fastapi** | `>=0.115.0` | **MIT** | High-performance asynchronous REST API framework |
-| **uvicorn** | `>=0.30.0` | **BSD-3-Clause** | Lightning-fast ASGI web server implementation |
-| **pydantic** | `>=2.10.0` | **MIT** | Data validation, bounds enforcement, and settings management |
-| **pydantic-settings** | `>=2.6.0` | **MIT** | Environment variable management and configuration loading |
-| **sqlalchemy** | `>=2.0.36` | **MIT** | Asynchronous ORM and relational database abstraction layer |
-| **alembic** | `>=1.13.3` | **MIT** | Database schema migration management |
-| **asyncpg** | `>=0.30.0` | **Apache-2.0** | High-performance asynchronous PostgreSQL database driver |
-| **aiosqlite** | `>=0.20.0` | **MIT** | Asynchronous SQLite database driver for local development |
-| **langgraph** | `>=0.2.40` | **MIT** | Multi-agent state machine and cyclic graph orchestration |
-| **langchain-core** | `>=0.3.0` | **MIT** | Agent base abstractions and prompt templates |
-| **httpx** | `>=0.28.0` | **BSD-3-Clause** | Next-generation asynchronous HTTP client for LLM gateways |
-| **python-json-logger** | `>=3.0.0` | **BSD-2-Clause** | Structured JSON logging for production observability |
-| **pytest** | `>=8.3.0` | **MIT** | Automated unit and integration testing framework |
-| **pytest-asyncio** | `>=0.24.0` | **Apache-2.0** | Async testing fixtures and event loop management |
-| **python-dotenv** | `>=1.0.1` | **BSD-3-Clause** | Loads environment variables from `.env` files |
+| **fastapi** | `>=0.165.0,<0.166.0` | **MIT** | High-performance asynchronous REST API framework |
+| **uvicorn** | `>=0.55.0,<0.56.0` | **BSD-3-Clause** | Lightning-fast ASGI web server implementation |
+| **pydantic** | `>=2.14.0,<2.15.0` | **MIT** | Data validation, bounds enforcement, and settings management |
+| **pydantic-settings** | `>=2.16.0,<2.17.0` | **MIT** | Environment variable management and configuration loading |
+| **sqlalchemy** | `>=2.0.36,<2.1.0` | **MIT** | Asynchronous ORM and relational database abstraction layer |
+| **alembic** | `>=1.20.0,<1.21.0` | **MIT** | Database schema migration management |
+| **asyncpg** | `>=0.32.0,<0.33.0` | **Apache-2.0** | High-performance asynchronous PostgreSQL database driver |
+| **aiosqlite** | `>=0.22.0,<0.23.0` | **MIT** | Asynchronous SQLite database driver for local development |
+| **langgraph** | `>=1.2.0,<1.3.0` | **MIT** | Multi-agent state machine and cyclic graph orchestration |
+| **langchain-core** | `>=1.9.0,<1.10.0` | **MIT** | Agent base abstractions and prompt templates |
+| **httpx** | `>=0.29.0,<0.30.0` | **BSD-3-Clause** | Next-generation asynchronous HTTP client for LLM gateways |
+| **python-json-logger** | `>=4.2.0,<4.3.0` | **BSD-2-Clause** | Structured JSON logging for production observability |
+| **pytest** | `>=9.2.0,<9.3.0` | **MIT** | Automated unit and integration testing framework |
+| **pytest-asyncio** | `>=1.5.0,<1.6.0` | **Apache-2.0** | Async testing fixtures and event loop management |
+| **python-dotenv** | `>=1.2.0,<1.3.0` | **BSD-3-Clause** | Loads environment variables from `.env` files |
+| **greenlet** | `>=3.5.0,<3.6.0` | **MIT** | Async SQLAlchemy support |
+
+Optional backend dependencies (not in the default install/image):
+
+| Package | Version Range | License | Primary Purpose / Role |
+| :--- | :--- | :--- | :--- |
+| **redis** (`requirements-redis.txt`) | `>=5.0,<9.0` | **MIT** | Optional Redis queue transport |
+| **opentelemetry-api / -sdk / -exporter-otlp-proto-http** (`requirements-otel.txt`) | `>=1.27,<2.0` | **Apache-2.0** | Optional OTLP trace export |
 
 ---
 
@@ -36,10 +44,11 @@ All Dart/Flutter dependencies specified in `mobile/pubspec.yaml` are licensed un
 
 | Package | Version Range | License | Primary Purpose / Role |
 | :--- | :--- | :--- | :--- |
-| **flutter** | `SDK (3.7+)` | **BSD-3-Clause** | Cross-platform mobile/desktop UI toolkit (Google) |
+| **flutter** | `SDK (CI-pinned 3.50.1)` | **BSD-3-Clause** | Cross-platform mobile/desktop UI toolkit (Google) |
 | **cupertino_icons** | `^1.0.2` | **MIT** | Apple Cupertino style icons |
 | **http** | `^0.13.5` | **BSD-3-Clause** | Composable asynchronous HTTP library |
 | **provider** | `^6.0.5` | **MIT** | Reactive state management and dependency injection |
+| **url_launcher** | `^6.3.3` | **BSD-3-Clause** | Opening external links |
 | **flutter_test** | `SDK` | **BSD-3-Clause** | Flutter unit and widget testing utilities |
 | **flutter_lints** | `^2.0.0` | **BSD-3-Clause** | Recommended Dart analysis lint rules |
 
@@ -47,7 +56,7 @@ All Dart/Flutter dependencies specified in `mobile/pubspec.yaml` are licensed un
 
 ## 3. UI Assets, Fonts & Media Licensing Audit
 
-A strict audit of all image, vector, and typography assets across the repository was conducted:
+Self-assessed review of image, vector, and typography assets:
 
 1. **Material Icons (`MaterialIcons-Regular.otf`)**:
    - **Copyright**: Google LLC.
@@ -95,6 +104,6 @@ Distributed under the BSD 3-Clause License.
 
 ## 5. Copyleft & Licensing Conflict Verification
 
-- **GPL / AGPL / LGPL Verification**: None of the backend or mobile dependencies require copyleft distribution or force source code disclosure beyond standard attribution.
-- **Commercial & Research Compatibility**: The combination of Apache-2.0 and MIT/BSD dependencies allows Parallax-Eval to be integrated into institutional, educational, government, and enterprise evaluation pipelines without licensing friction.
+- **Copyleft check (direct dependencies only)**: none of the direct dependencies listed above is GPL/AGPL/LGPL. Transitive dependencies are not enumerated here, so this is not a complete copyleft guarantee.
+- **Commercial & Research Compatibility**: The combination of Apache-2.0 and MIT/BSD dependencies is generally compatible with institutional and commercial use, subject to each dependency's own license terms and attribution requirements.
 

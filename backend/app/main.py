@@ -5,7 +5,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.router import api_v1_router
 from app.api.v1 import health
 from app.core.config import settings
-from app.core.middleware import RequestTracingMiddleware, SecurityHeadersMiddleware
+from app.core.middleware import (
+    BodySizeLimitMiddleware,
+    DocsProtectionMiddleware,
+    RequestTracingMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.core.security import RateLimitMiddleware
 from app.core.database import engine, Base, async_session_maker
 from app.core.logging import setup_logging, logger
@@ -67,9 +72,8 @@ app = FastAPI(
 
 # Configure Middleware
 # Note: In FastAPI/Starlette, the last added middleware is the outermost wrapper.
-app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(RateLimitMiddleware)
-app.add_middleware(RequestTracingMiddleware)
+# Last added = outermost. Security headers outermost so even 413/429/404
+# short-circuit responses carry them.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -78,6 +82,11 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-API-Key", "X-Idempotency-Key", "X-Request-ID"],
     expose_headers=["X-Request-ID", "Content-Disposition"],
 )
+app.add_middleware(RateLimitMiddleware)
+app.add_middleware(BodySizeLimitMiddleware)
+app.add_middleware(DocsProtectionMiddleware)
+app.add_middleware(RequestTracingMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 # Mount API routes
 app.include_router(api_v1_router, prefix=settings.API_V1_STR)

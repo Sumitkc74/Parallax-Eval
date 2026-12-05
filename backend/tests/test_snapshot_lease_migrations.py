@@ -180,7 +180,7 @@ async def test_db_cancellation_not_overwritten(test_db):
 
 
 @pytest.mark.asyncio
-async def test_recovered_custom_key_job_fails_explicitly(test_db):
+async def test_recovered_custom_key_job_requeues_not_fails(test_db):
     _, config = await _one_behavior_config(test_db)
     config["custom_api_key_configured"] = True
     config["custom_base_url"] = "http://localhost:11434/v1"
@@ -188,8 +188,10 @@ async def test_recovered_custom_key_job_fails_explicitly(test_db):
     await supervisor.run_once(TestSessionLocal, execute_experiment)
     async with TestSessionLocal() as s:
         done = await s.get(Experiment, exp.id)
-    assert done.status == "FAILED"
-    assert "transient" in (done.error_message or "")
+    # Missing transient key on this replica requeues for the creator
+    # replica instead of terminally failing.
+    assert done.status == "PENDING"
+    assert "requeued" in (done.error_message or "")
 
 
 def test_alembic_upgrade_and_check(tmp_path):

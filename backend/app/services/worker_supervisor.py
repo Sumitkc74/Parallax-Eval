@@ -18,6 +18,7 @@ Restart-safe execution model:
   Redis deliveries are harmless and keys never enter Redis.
 """
 import asyncio
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol, runtime_checkable
 
@@ -28,6 +29,12 @@ from app.models import Experiment
 
 LEASE_SECONDS = 180
 POLL_SECONDS = 5
+# Creator-replica transient keys expire eventually even if the job is
+# never claimed/cancelled on this process.
+TRANSIENT_KEY_TTL_SECONDS = 3600.0
+# Redis poison-job requeue cap (per process); after this the DB row is
+# left PENDING for startup/periodic recovery instead of hot-looping.
+REDIS_REQUEUE_MAX_FAILURES = 3
 
 
 def _now() -> datetime:
@@ -38,7 +45,7 @@ class WorkerSupervisor:
     def __init__(self):
         self._queue_backend: Optional["DbQueueBackend"] = None
         self._cancellation_events: Dict[str, asyncio.Event] = {}
-        self._transient_keys: Dict[str, str] = {}
+        self._transient_keys: Dict[str, tuple] = {}  # id -> (key, expires_at_monotonic)
         self._lock = asyncio.Lock()
         self._loop_task: Optional[asyncio.Task] = None
 
@@ -75,12 +82,39 @@ class WorkerSupervisor:
         return event.is_set() if event is not None else False
 
     # --- transient custom keys (never persisted) ---
-    def register_transient_key(self, experiment_id: str, key: Optional[str]) -> None:
+    def register_transient_key(
+        self, experiment_id: str, key: Optional[str],
+        ttl_seconds: float = TRANSIENT_KEY_TTL_SECONDS,
+    ) -> None:
+        self.purge_expired_transient_keys()
         if key:
-            self._transient_keys[experiment_id] = key
+            self._transient_keys[experiment_id] = (
+                key, time.monotonic() + max(0.0, float(ttl_seconds)),
+            )
+
+    def purge_expired_transient_keys(self) -> int:
+        now = time.monotonic()
+        expired = [
+            exp_id for exp_id, (_key, expires) in self._transient_keys.items()
+            if expires <= now
+        ]
+        for exp_id in expired:
+            del self._transient_keys[exp_id]
+        return len(expired)
+
+    def peek_transient_key(self, experiment_id: str) -> Optional[str]:
+        """Key without consuming it: the creator replica keeps it until
+        the job reaches a terminal state (or TTL), so a claim by a
+        replica without the key can requeue and this replica can still
+        run it later."""
+        self.purge_expired_transient_keys()
+        entry = self._transient_keys.get(experiment_id)
+        return entry[0] if entry else None
 
     def pop_transient_key(self, experiment_id: str) -> Optional[str]:
-        return self._transient_keys.pop(experiment_id, None)
+        self.purge_expired_transient_keys()
+        entry = self._transient_keys.pop(experiment_id, None)
+        return entry[0] if entry else None
 
     # --- recovery ---
     async def recover_zombie_experiments(self, session_factory) -> int:
@@ -111,11 +145,15 @@ class WorkerSupervisor:
         async with session_factory() as session:
             stmt = select(Experiment.id).where(
                 or_(
-                    (Experiment.status == "PENDING") & (Experiment.created_at <= cutoff),
+                    # Grace from last update: a requeued job (e.g.
+                    # missing transient key on this replica) backs off
+                    # instead of hot-looping, while a direct retry by
+                    # the creator replica can still claim immediately.
+                    (Experiment.status == "PENDING") & (Experiment.updated_at <= cutoff),
                     (Experiment.status == "RUNNING")
                     & or_(Experiment.lease_expires_at.is_(None), Experiment.lease_expires_at < now),
                 )
-            )
+            ).order_by(Experiment.created_at.asc(), Experiment.id.asc())
             return list((await session.execute(stmt)).scalars().all())
 
     # --- DB-backed worker loop ---
@@ -124,10 +162,21 @@ class WorkerSupervisor:
         ids = await self.claimable_experiment_ids(
             session_factory, pending_grace_seconds=pending_grace_seconds
         )
+        self.purge_expired_transient_keys()
         started = 0
         for exp_id in ids:
-            key = self.pop_transient_key(exp_id)
-            await runner(exp_id, session_factory=session_factory, custom_api_key=key, recovered=True)
+            # Poison-job isolation: one raising job must not starve
+            # later claimable jobs in the same pass.
+            try:
+                key = self.peek_transient_key(exp_id)
+                await runner(exp_id, session_factory=session_factory, custom_api_key=key, recovered=True)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.error(
+                    f"Worker run_once: experiment {exp_id} raised; continuing with later jobs.",
+                    exc_info=True,
+                )
             started += 1
         return started
 
@@ -272,6 +321,7 @@ class RedisQueueBackend:
             raise ValueError("REDIS_BLOCK_TIMEOUT_SECONDS must be > 0")
         self.block_timeout_seconds = float(block_timeout_seconds)
         self._loop_task: Optional[asyncio.Task] = None
+        self._failure_counts: Dict[str, int] = {}
 
     def _get_client(self):
         if self._client is not None:
@@ -333,7 +383,7 @@ class RedisQueueBackend:
         return len(ids)
 
     async def _run_one(self, experiment_id: str, session_factory, runner) -> None:
-        key = self._supervisor.pop_transient_key(experiment_id)
+        key = self._supervisor.peek_transient_key(experiment_id)
         await runner(
             experiment_id,
             session_factory=session_factory,
@@ -360,17 +410,48 @@ class RedisQueueBackend:
         """
         client = self._get_client()
         started = 0
+        failed: List[str] = []
         while True:
             item = await self._call("dequeue", client.lpop(self.queue_key))
             exp_id = self._decode(item)
             if exp_id is None:
-                return started
-            await self._run_one(exp_id, session_factory, runner)
+                break
             started += 1
+            try:
+                await self._run_one(exp_id, session_factory, runner)
+                self._failure_counts.pop(exp_id, None)
+            except asyncio.CancelledError:
+                # Popped but not run: put it back before propagating.
+                try:
+                    await self.enqueue(exp_id)
+                except Exception:
+                    logger.error(f"Redis requeue on cancel failed for {exp_id}", exc_info=True)
+                raise
+            except Exception:
+                # Poison isolation + pop-loss mitigation: collect and
+                # requeue AFTER the drain so later jobs run first and
+                # the failed job is not lost.
+                logger.error(
+                    f"Redis run_once: experiment {exp_id} raised; requeueing after drain.",
+                    exc_info=True,
+                )
+                failed.append(exp_id)
+        for exp_id in failed:
+            count = self._failure_counts.get(exp_id, 0) + 1
+            self._failure_counts[exp_id] = count
+            if count <= REDIS_REQUEUE_MAX_FAILURES:
+                await self.enqueue(exp_id)
+            else:
+                logger.error(
+                    f"Redis: experiment {exp_id} failed {count} times; "
+                    "leaving DB row PENDING for recovery instead of requeueing."
+                )
+        return started
 
     async def _loop(self, session_factory, runner) -> None:
         client = self._get_client()
         while True:
+            exp_id = None
             try:
                 item = await client.blpop(
                     self.queue_key, timeout=self.block_timeout_seconds
@@ -378,10 +459,41 @@ class RedisQueueBackend:
                 exp_id = self._decode(item)
                 if exp_id is not None:
                     await self._run_one(exp_id, session_factory, runner)
+                    self._failure_counts.pop(exp_id, None)
+                else:
+                    # Idle: periodically re-enqueue claimable DB rows.
+                    # Covers messages lost between pop and claim (crash)
+                    # and rows whose enqueue failed; duplicates are
+                    # harmless under the DB lease. Grace avoids flooding
+                    # duplicates for freshly-created rows.
+                    try:
+                        ids = await self._supervisor.claimable_experiment_ids(
+                            session_factory, pending_grace_seconds=60
+                        )
+                        for pending_id in ids:
+                            await self.enqueue(pending_id)
+                    except Exception:
+                        logger.warning("Redis periodic recovery failed", exc_info=True)
+                    self._supervisor.purge_expired_transient_keys()
             except asyncio.CancelledError:
+                if exp_id is not None:
+                    try:
+                        await self.enqueue(exp_id)
+                    except Exception:
+                        logger.error(f"Redis requeue on cancel failed for {exp_id}", exc_info=True)
                 raise
             except Exception as exc:  # keep the loop alive, but loudly
                 logger.error(f"Redis worker loop error: {exc}", exc_info=True)
+                if exp_id is not None:
+                    # Pop-loss mitigation: requeue to the tail (later
+                    # jobs run first), capped per process.
+                    count = self._failure_counts.get(exp_id, 0) + 1
+                    self._failure_counts[exp_id] = count
+                    if count <= REDIS_REQUEUE_MAX_FAILURES:
+                        try:
+                            await self.enqueue(exp_id)
+                        except Exception:
+                            logger.error(f"Redis requeue failed for {exp_id}", exc_info=True)
                 await asyncio.sleep(POLL_SECONDS)
 
     def start_loop(self, session_factory, runner) -> None:

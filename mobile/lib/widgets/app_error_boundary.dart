@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 class AppErrorBoundaryWidget extends StatelessWidget {
   final FlutterErrorDetails details;
 
-  const AppErrorBoundaryWidget({Key? key, required this.details}) : super(key: key);
+  /// Restarts the app UI. Wired in main() to re-run the root widget;
+  /// without it the reload button would be a no-op.
+  final VoidCallback? onReload;
+
+  const AppErrorBoundaryWidget({Key? key, required this.details, this.onReload}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +42,7 @@ class AppErrorBoundaryWidget extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'A rendering issue occurred while displaying this view. Your session and data remain intact.',
+                    'A rendering issue occurred while displaying this view. Reloading restarts the interface; unsaved form input may be lost.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 13, color: Color(0xFF5A6675), height: 1.4),
                   ),
@@ -48,7 +52,7 @@ class AppErrorBoundaryWidget extends StatelessWidget {
                       backgroundColor: const Color(0xFF1A283B),
                       foregroundColor: Colors.white,
                     ),
-                    onPressed: () {},
+                    onPressed: onReload,
                     child: const Text('Reload Interface'),
                   ),
                 ],

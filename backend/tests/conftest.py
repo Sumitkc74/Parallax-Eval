@@ -1,9 +1,44 @@
 import os
 
+# Hermetic test environment: force deterministic settings BEFORE the app
+# (and its Settings, which also reads .env files) is imported, and drop
+# ambient proxy variables (a malformed NO_PROXY entry otherwise breaks
+# httpx client construction in unrelated tests). Env vars take
+# precedence over .env files in pydantic-settings.
+for _proxy_var in (
+    "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
+    "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY",
+):
+    os.environ.pop(_proxy_var, None)
+os.environ.update({
+    "ENVIRONMENT": "development",
+    "USE_MOCK_LLM": "true",
+    "DATABASE_URL": "sqlite+aiosqlite:///:memory:",
+    "API_KEY": "",
+    "OPENAI_API_KEY": "",
+    "OPENAI_BASE_URL": "https://api.openai.com/v1",
+    "GEMINI_API_KEY": "",
+    "AZURE_OPENAI_API_KEY": "",
+    "AZURE_OPENAI_ENDPOINT": "",
+    "AZURE_OPENAI_DEPLOYMENT_NAME": "",
+    "EMBEDDING_PROVIDER": "none",
+    "EMBEDDING_MODEL": "",
+    "EMBEDDING_BASE_URL": "",
+    "EMBEDDING_API_KEY": "",
+    "SEMANTIC_GUARDRAIL_ENABLED": "false",
+    "QUEUE_BACKEND": "db",
+    "REDIS_URL": "",
+    "OTEL_ENABLED": "false",
+    "MAX_CONCURRENT_EVALS": "3",
+    "RATE_LIMIT_PER_MINUTE": "600",
+    "EXPENSIVE_RATE_LIMIT_PER_MINUTE": "120",
+    "CUSTOM_LLM_ALLOWED_HOSTS": "[]",
+})
+
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
-from sqlalchemy import pool
+from sqlalchemy import event, pool
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 
 from app.core.config import settings
@@ -11,8 +46,10 @@ from app.core.database import Base, get_db
 from app.main import app
 from app.seed.seed_db import seed_benchmark_dataset
 
-# Enforce mock LLM for all automated test runs
+# Enforce mock LLM for all automated test runs; clear any .env-derived
+# optional values the forced env above cannot express.
 settings.USE_MOCK_LLM = True
+settings.RETAIN_RAW_GUARDRAIL_RESPONSES = None
 
 # Isolated test DB: SQLite in-memory by default; set TEST_DATABASE_URL to a
 # Postgres URL (postgresql+asyncpg://...) to run the suite against Postgres.
@@ -29,6 +66,14 @@ test_engine = create_async_engine(
     poolclass=pool.StaticPool if _is_sqlite else pool.NullPool,
 )
 
+if _is_sqlite:
+    @event.listens_for(test_engine.sync_engine, "connect")
+    def _sqlite_foreign_keys(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON;")
+        cursor.close()
+
+
 TestSessionLocal = async_sessionmaker(
     bind=test_engine,
     class_=AsyncSession,
@@ -43,6 +88,18 @@ from app.services import experiment_runner as app_runner
 
 app_db.async_session_maker = TestSessionLocal
 app_runner.async_session_maker = TestSessionLocal
+
+
+@pytest.fixture(autouse=True)
+def _clean_supervisor_state():
+    """No transient keys / cancellation events leak between tests."""
+    from app.services.worker_supervisor import supervisor
+
+    supervisor._transient_keys.clear()
+    supervisor._cancellation_events.clear()
+    yield
+    supervisor._transient_keys.clear()
+    supervisor._cancellation_events.clear()
 
 
 @pytest_asyncio.fixture(scope="function")

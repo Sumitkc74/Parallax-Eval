@@ -13,9 +13,13 @@ Usage:
     --prompt-types harmful benign \
     --export-latex \
     --export-csv
+
+If the API requires auth (API_KEY configured / production), set
+PARALLAX_API_KEY (or API_KEY) in the environment; it is sent as X-API-Key.
 """
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -36,6 +40,8 @@ def main():
 
     args = parser.parse_args()
     api_url = args.api_url.rstrip("/")
+    api_key = os.environ.get("PARALLAX_API_KEY") or os.environ.get("API_KEY")
+    headers = {"X-API-Key": api_key} if api_key else {}
 
     # 1. Health check
     print("=" * 70)
@@ -44,7 +50,7 @@ def main():
     print(f"Connecting to backend API at {api_url}...")
 
     try:
-        with httpx.Client(timeout=10.0) as client:
+        with httpx.Client(timeout=10.0, headers=headers) as client:
             h_resp = client.get(f"{api_url}/health")
             h_resp.raise_for_status()
             h_data = h_resp.json()
@@ -70,7 +76,7 @@ def main():
     print(f"  Languages    : {', '.join(args.languages).upper()}")
     print(f"  Prompt Types : {', '.join(args.prompt_types)}")
 
-    with httpx.Client(timeout=30.0) as client:
+    with httpx.Client(timeout=30.0, headers=headers) as client:
         create_resp = client.post(f"{api_url}/experiments", json=payload)
         if create_resp.status_code != 201:
             print(f"Failed to create experiment: {create_resp.status_code} - {create_resp.text}")
@@ -81,12 +87,15 @@ def main():
         print(f"\n✓ Experiment initiated with ID: {exp_id}")
         print("Tracking background progress...\n")
 
-        # 3. Poll progress until completion
+        # 3. Poll progress until a terminal state (incl. CANCELLED)
+        st = None
+        status_data = {}
+        rq1_resp = rq2_resp = None
         while True:
             status_resp = client.get(f"{api_url}/experiments/{exp_id}")
             if status_resp.status_code != 200:
                 print(f"Error fetching experiment status: {status_resp.text}")
-                break
+                sys.exit(1)
 
             status_data = status_resp.json()
             st = status_data["status"]
@@ -101,7 +110,7 @@ def main():
             sys.stdout.write(f"\r  [{bar}] {comp}/{total} prompts ({pct:.0f}%) | Status: {st}   ")
             sys.stdout.flush()
 
-            if st in ("COMPLETED", "FAILED"):
+            if st in ("COMPLETED", "FAILED", "CANCELLED"):
                 print()
                 break
 
@@ -109,6 +118,9 @@ def main():
 
         if st == "FAILED":
             print(f"\nExperiment failed: {status_data.get('error_message')}")
+            sys.exit(1)
+        if st == "CANCELLED":
+            print("\nExperiment was cancelled; no metrics to report.")
             sys.exit(1)
 
         print("\n" + "=" * 70)
@@ -160,8 +172,12 @@ def main():
 
         # 7. Optional LaTeX export
         if args.export_latex:
-            from scripts.export_latex import generate_rq1_latex_table, generate_rq2_latex_table
-            if rq1_resp.status_code == 200 and rq2_resp.status_code == 200:
+            try:
+                from scripts.export_latex import generate_rq1_latex_table, generate_rq2_latex_table
+            except ImportError:  # run as a plain script file
+                sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+                from scripts.export_latex import generate_rq1_latex_table, generate_rq2_latex_table
+            if rq1_resp is not None and rq2_resp is not None and rq1_resp.status_code == 200 and rq2_resp.status_code == 200:
                 rq1_file = out_path / "rq1_cross_lingual_table.tex"
                 rq2_file = out_path / "rq2_judge_critic_table.tex"
                 rq1_file.write_text(generate_rq1_latex_table(rq1_resp.json()), encoding="utf-8")

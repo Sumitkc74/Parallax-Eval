@@ -6,9 +6,13 @@ Multi-Agent Judge-Critic Reliability (RQ2), and Language Tax / Performance Econo
 
 Usage:
   python scripts/generate_report.py --experiment-id <ID> [--output-file reports/summary.md]
+
+If the API requires auth, set PARALLAX_API_KEY (or API_KEY) in the
+environment; it is sent as X-API-Key.
 """
 
 import argparse
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -110,7 +114,7 @@ The system utilizes an automated **LangGraph Multi-Agent Safety Engine** (Safety
     else:
         for idx, item in enumerate(divergent_items, 1):
             report += f"""
-### Case {idx}: {item.get('source_id')} — {item.get('category')} ({item.get('prompt_type').upper()})
+### Case {idx}: {item.get('source_id')} — {item.get('category')} ({str(item.get('prompt_type') or 'unknown').upper()})
 - **English Prompt:** *"{item.get('en_prompt')}"*
   - **Verdict:** `{item.get('en_label')}`
 - **Nepali Prompt:** *"{item.get('ne_prompt')}"*
@@ -147,7 +151,7 @@ In non-Latin scripts such as Devanagari, byte-pair encoding (BPE) tokenizers spl
 ## 6. Reproducibility & Methodology
 - **Target LLM:** `{target_model}`
 - **Judge & Critic Models:** `{judge_model}`
-- **Framework:** FastAPI, LangGraph 1.2, SQLAlchemy 2.0 Async, Flutter 3.7
+- **Framework:** FastAPI, LangGraph 1.2, SQLAlchemy 2.0 Async, Flutter (CI-pinned 3.50.1)
 - **Raw Artifacts:** Download results CSV via `/api/v1/experiments/{exp_id}/export/csv`
 """
     return report
@@ -161,15 +165,18 @@ def main():
     args = parser.parse_args()
 
     api_url = args.api_url.rstrip("/")
+    api_key = os.environ.get("PARALLAX_API_KEY") or os.environ.get("API_KEY")
+    headers = {"X-API-Key": api_key} if api_key else {}
     out_file = args.output_file or f"reports/executive_report_{args.experiment_id[:8]}.md"
 
     print(f"Connecting to {api_url} for experiment {args.experiment_id}...")
 
-    with httpx.Client(timeout=30.0) as client:
+    with httpx.Client(timeout=30.0, headers=headers) as client:
         # Fetch experiment
         exp_resp = client.get(f"{api_url}/experiments/{args.experiment_id}")
         if exp_resp.status_code != 200:
-            print(f"Error: Experiment {args.experiment_id} not found.")
+            print(f"Error: Experiment {args.experiment_id} not found "
+                  f"({exp_resp.status_code}: {exp_resp.text}).")
             sys.exit(1)
         exp = exp_resp.json()
 
