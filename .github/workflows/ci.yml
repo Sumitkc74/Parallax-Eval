@@ -49,11 +49,72 @@ jobs:
           python -m app.cli verify-dataset
         working-directory: ./backend
 
+      - name: Alembic upgrade + check (SQLite)
+        env:
+          DATABASE_URL: "sqlite+aiosqlite:////tmp/parallax-ci.db"
+          USE_MOCK_LLM: "true"
+          PYTHONPATH: "."
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
+        working-directory: ./backend
+
       - name: Run Pytest Suite with Mock LLM
         env:
           DATABASE_URL: "sqlite+aiosqlite:///:memory:"
           USE_MOCK_LLM: "true"
           PYTHONPATH: "."
+        run: |
+          python -m pytest tests -v
+        working-directory: ./backend
+
+  test-postgres:
+    name: Run Pytest on Postgres
+    runs-on: ubuntu-24.04
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: parallax_user
+          POSTGRES_PASSWORD: "ci-${{ github.run_id }}-${{ github.run_attempt }}"
+          POSTGRES_DB: parallax_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: "postgresql+asyncpg://parallax_user:ci-${{ github.run_id }}-${{ github.run_attempt }}@localhost:5432/parallax_test_db"
+      TEST_DATABASE_URL: "postgresql+asyncpg://parallax_user:ci-${{ github.run_id }}-${{ github.run_attempt }}@localhost:5432/parallax_test_db"
+      USE_MOCK_LLM: "true"
+      PYTHONPATH: "."
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Alembic upgrade + check (Postgres)
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
+        working-directory: ./backend
+
+      - name: Run Pytest Suite on Postgres with Mock LLM
         run: |
           python -m pytest tests -v
         working-directory: ./backend
@@ -68,6 +129,8 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
+          # Pinned: floating stable drift broke analyzer/tests before.
+          flutter-version: "3.50.1"
           channel: "stable"
           cache: true
 
