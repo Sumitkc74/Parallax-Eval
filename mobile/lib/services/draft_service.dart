@@ -6,6 +6,8 @@
 
 import 'package:flutter/material.dart';
 
+import '../models/experiment.dart';
+
 class DraftService {
   // Singleton pattern
   DraftService._();
@@ -18,9 +20,19 @@ class DraftService {
   Map<String, dynamic>? customPromptDraft;
 
   /// Saves a draft for the experiment creation dialog.
+  ///
+  /// The copy preserves explicit null values, which matters for the
+  /// `retain_raw_guardrail_responses` tri-state: null (server default)
+  /// must not collapse into false (redact) across a draft round-trip.
   void saveExperimentDraft(Map<String, dynamic> data) {
     experimentDraft = Map<String, dynamic>.from(data);
   }
+
+  /// The create-experiment options (`use_rag_policy`, `critic_model`,
+  /// `retain_raw_guardrail_responses`) restored from the saved draft,
+  /// or their defaults when no draft / no such keys were saved.
+  CreateExperimentOptions get experimentCreateOptions =>
+      CreateExperimentOptions.fromDraft(experimentDraft);
 
   /// Clears the stored experiment draft.
   void clearExperimentDraft() {

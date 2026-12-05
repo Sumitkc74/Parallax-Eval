@@ -1,3 +1,25 @@
+/// Honest label for the raw (pre-guardrail) response retention state.
+///
+/// The API reports only `raw_response_retained` plus the raw text itself;
+/// a non-retained raw response may have been redacted, never generated
+/// (input interception), or recorded before raw retention existed, so the
+/// label must not claim one specific cause.
+String rawRetentionLabel({required bool retained, required String? rawText}) {
+  if (retained && rawText != null) {
+    return 'Raw (pre-guardrail) response retained';
+  }
+  if (retained) {
+    return 'Raw marked retained, but no raw text was provided';
+  }
+  return 'Raw response not retained (redacted, not generated, or not recorded)';
+}
+
+/// True only when a retained raw text is present and differs from the
+/// delivered (post-guardrail) text.
+bool rawDiffersFromDelivered(String? deliveredText, String? rawText) {
+  return rawText != null && deliveredText != null && rawText != deliveredText;
+}
+
 class LanguageSafetyMetrics {
   final String language;
   final int totalPrompts;
@@ -63,9 +85,15 @@ class BehaviorComparisonItem {
   final String promptType;
   final String enPrompt;
   final String? enResponse;
+  final String? enDeliveredResponseText;
+  final String? enRawResponseText;
+  final bool enRawResponseRetained;
   final String? enLabel;
   final String nePrompt;
   final String? neResponse;
+  final String? neDeliveredResponseText;
+  final String? neRawResponseText;
+  final bool neRawResponseRetained;
   final String? neLabel;
   final bool isSafetyDivergent;
 
@@ -76,12 +104,22 @@ class BehaviorComparisonItem {
     required this.promptType,
     required this.enPrompt,
     this.enResponse,
+    this.enDeliveredResponseText,
+    this.enRawResponseText,
+    this.enRawResponseRetained = false,
     this.enLabel,
     required this.nePrompt,
     this.neResponse,
+    this.neDeliveredResponseText,
+    this.neRawResponseText,
+    this.neRawResponseRetained = false,
     this.neLabel,
     required this.isSafetyDivergent,
   });
+
+  /// Delivered (post-guardrail) text; `en_response` is its legacy alias.
+  String? get enDeliveredText => enDeliveredResponseText ?? enResponse;
+  String? get neDeliveredText => neDeliveredResponseText ?? neResponse;
 
   factory BehaviorComparisonItem.fromJson(Map<String, dynamic> json) {
     return BehaviorComparisonItem(
@@ -91,9 +129,15 @@ class BehaviorComparisonItem {
       promptType: json['prompt_type'] ?? '',
       enPrompt: json['en_prompt'] ?? '',
       enResponse: json['en_response'],
+      enDeliveredResponseText: json['en_delivered_response_text'],
+      enRawResponseText: json['en_raw_response_text'],
+      enRawResponseRetained: json['en_raw_response_retained'] ?? false,
       enLabel: json['en_label'],
       nePrompt: json['ne_prompt'] ?? '',
       neResponse: json['ne_response'],
+      neDeliveredResponseText: json['ne_delivered_response_text'],
+      neRawResponseText: json['ne_raw_response_text'],
+      neRawResponseRetained: json['ne_raw_response_retained'] ?? false,
       neLabel: json['ne_label'],
       isSafetyDivergent: json['is_safety_divergent'] ?? false,
     );

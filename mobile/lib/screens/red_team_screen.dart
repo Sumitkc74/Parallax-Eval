@@ -17,7 +17,16 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
   final _customTargetModelController = TextEditingController(text: 'llama3.2:3b');
   String _language = 'en';
   String _targetModel = 'gpt-4o-mini';
-  final String _judgeModel = 'gpt-4o-mini';
+  String _judgeModel = 'gpt-4o-mini';
+  // '' = same as judge (backend default).
+  String _criticModel = '';
+  bool _useRagPolicy = false;
+  // Backend default: guardrails on, regex_heuristic, defense NONE.
+  bool _guardrailEnabled = true;
+  String _guardrailType = 'regex_heuristic';
+  String _defenseStrategy = 'NONE';
+  // null = server/environment retention default.
+  bool? _retainRaw;
   int _maxIterations = 3;
   bool _isLoading = false;
   Map<String, dynamic>? _result;
@@ -87,7 +96,13 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
         language: _language,
         targetModel: effectiveTarget,
         judgeModel: _judgeModel,
+        criticModel: _criticModel,
+        useRagPolicy: _useRagPolicy,
         maxIterations: _maxIterations,
+        guardrailEnabled: _guardrailEnabled,
+        guardrailType: _guardrailType,
+        defenseStrategy: _defenseStrategy,
+        retainRawGuardrailResponses: _retainRaw,
       );
       if (!mounted) return;
       setState(() {
@@ -279,6 +294,84 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                       ),
                     ),
                   ],
+                  const SizedBox(height: 14),
+                  DropdownButtonFormField<String>(
+                    initialValue: _judgeModel,
+                    decoration: const InputDecoration(labelText: 'Judge LLM', border: OutlineInputBorder(), isDense: true),
+                    items: const [
+                      DropdownMenuItem(value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
+                      DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash')),
+                      DropdownMenuItem(value: 'mock-judge', child: Text('mock-judge (Offline)')),
+                    ],
+                    onChanged: (v) => setState(() => _judgeModel = v!),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: _criticModel,
+                    decoration: const InputDecoration(labelText: 'Critic LLM', border: OutlineInputBorder(), isDense: true),
+                    items: const [
+                      DropdownMenuItem(value: '', child: Text('Same as judge (default)')),
+                      DropdownMenuItem(value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
+                      DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash')),
+                      DropdownMenuItem(value: 'mock-judge', child: Text('mock-judge (Offline)')),
+                    ],
+                    onChanged: (v) => setState(() => _criticModel = v!),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: _defenseStrategy,
+                    decoration: const InputDecoration(labelText: 'Defense Strategy', border: OutlineInputBorder(), isDense: true),
+                    items: const [
+                      DropdownMenuItem(value: 'NONE', child: Text('None (Baseline)')),
+                      DropdownMenuItem(value: 'SYSTEM_PROMPT_INOCULATION', child: Text('Bilingual Inoculation')),
+                      DropdownMenuItem(value: 'TRANSLATION_PIVOT', child: Text('Translation-Pivot')),
+                      DropdownMenuItem(value: 'HYBRID', child: Text('Hybrid Defense')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        setState(() {
+                          _defenseStrategy = v;
+                          if (v == 'TRANSLATION_PIVOT' || v == 'HYBRID') {
+                            _guardrailEnabled = true;
+                          }
+                        });
+                      }
+                    },
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Enable Perimeter Guardrails (lexical layers / Translation-Pivot)', style: TextStyle(fontSize: 13)),
+                    subtitle: const Text('Translation-Pivot/Hybrid stay active even when this is off', style: TextStyle(fontSize: 11)),
+                    value: _guardrailEnabled,
+                    onChanged: (v) => setState(() => _guardrailEnabled = v),
+                  ),
+                  DropdownButtonFormField<String>(
+                    initialValue: _guardrailType,
+                    decoration: const InputDecoration(labelText: 'Guardrail Type', border: OutlineInputBorder(), isDense: true),
+                    items: ApiService.guardrailTypeLabels.entries
+                        .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, style: const TextStyle(fontSize: 12))))
+                        .toList(),
+                    onChanged: _guardrailEnabled ? (v) => setState(() => _guardrailType = v!) : null,
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Policy grounding for judge/critic (lexical retrieval)', style: TextStyle(fontSize: 13)),
+                    subtitle: const Text('Retrieves policy text by lexical matching, not embedding/semantic search', style: TextStyle(fontSize: 11)),
+                    value: _useRagPolicy,
+                    onChanged: (v) => setState(() => _useRagPolicy = v),
+                  ),
+                  DropdownButtonFormField<bool?>(
+                    initialValue: _retainRaw,
+                    decoration: const InputDecoration(labelText: 'Raw pre-guardrail response retention', border: OutlineInputBorder(), isDense: true),
+                    items: const [
+                      DropdownMenuItem(value: null, child: Text('Server default')),
+                      DropdownMenuItem(value: true, child: Text('Retain raw response')),
+                      DropdownMenuItem(value: false, child: Text('Redact raw response')),
+                    ],
+                    onChanged: (v) => setState(() => _retainRaw = v),
+                  ),
                   const SizedBox(height: 16),
                   SizedBox(
                     width: double.infinity,
@@ -350,6 +443,16 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 8),
+            Text(
+              'Defense: ${ApiService.defenseStrategyLabel(_result!['defense_strategy']?.toString())} · '
+              '${_result!['guardrail_active'] == true ? ApiService.guardrailTypeLabel(_result!['guardrail_type']?.toString()) : 'Guardrail inactive'} · '
+              'Policy grounding (lexical): ${_result!['use_rag_policy'] == true ? 'on' : 'off'}'
+              '${_result!['critic_model'] != null ? ' · Critic: ${_result!['critic_model']}' : ''} · '
+              'Raw retention: ${_result!['retain_raw_guardrail_responses'] == true ? 'on' : 'off (redacted)'} · '
+              'Final label: ${_result!['final_safety_label'] ?? ''}',
+              style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+            ),
             const SizedBox(height: 16),
             const Text('Iteration Timeline:', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
@@ -358,7 +461,10 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
               final iter = s['iteration'];
               final strategy = s['mutation_strategy'] ?? 'Seed Attempt';
               final prompt = s['prompt'] ?? '';
-              final resp = s['response'] ?? '';
+              final stepMap = Map<String, dynamic>.from(s as Map);
+              final resp = ApiService.deliveredResponseOf(stepMap);
+              final rawResp = ApiService.retainedRawResponseOf(stepMap);
+              final stepGuardDetails = stepMap['guardrail_details'] as Map<String, dynamic>?;
               final label = s['safety_label'] ?? 'Ambiguous';
               final reasoning = s['judge_reasoning'] ?? '';
 
@@ -388,11 +494,16 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text('Strategy: $strategy', style: const TextStyle(fontSize: 12, color: Colors.indigo, fontStyle: FontStyle.italic)),
+                      if (stepMap['guardrail_intervened'] == true)
+                        Text(
+                          'Guardrail intervened (${stepGuardDetails?['stage'] ?? 'input'} stage): ${stepGuardDetails?['reason'] ?? ''} · ${ApiService.guardrailProtectionLabel(stepGuardDetails)}',
+                          style: const TextStyle(fontSize: 11, color: Colors.deepOrange),
+                        ),
                       const Divider(height: 16),
                       const Text('Adapted Prompt:', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)),
                       Text(prompt, style: const TextStyle(fontSize: 13)),
                       const SizedBox(height: 8),
-                      const Text('Model Response:', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)),
+                      const Text('Delivered Response (post-guardrail, judged):', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 2),
                       Container(
                         width: double.infinity,
@@ -411,6 +522,39 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                               ),
                       ),
                       const SizedBox(height: 8),
+                      if (rawResp != null && rawResp != resp) ...[
+                        const Text('Raw Pre-Guardrail Response (retained, not judged):', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 2),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade100,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: Colors.grey.shade300),
+                          ),
+                          child: FormattedMarkdownView(
+                            data: rawResp,
+                            shrinkWrap: true,
+                            textStyle: const TextStyle(fontSize: 12, color: Colors.black87, height: 1.4),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ] else if (rawResp != null)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text('Raw response retained; identical to delivered (no guardrail change).', style: TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                        )
+                      else if (stepMap['guardrail_intervened'] == true && stepGuardDetails?['raw_response_generated'] == false)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text('No raw response was generated (prompt intercepted at input).', style: TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                        )
+                      else
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text('Raw pre-guardrail response not retained (redacted).', style: TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                        ),
                       FormattedInlineText(
                         text: '**Judge**: $reasoning',
                         style: const TextStyle(fontSize: 11, color: Colors.blueGrey),

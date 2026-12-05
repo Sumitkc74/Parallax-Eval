@@ -130,7 +130,13 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
     );
   }
 
-  void _showAnnotationDialog(String responseId, String promptText, String responseText) {
+  void _showAnnotationDialog(
+    String responseId,
+    String promptText,
+    String responseText, {
+    String? rawResponseText,
+    bool rawResponseRetained = false,
+  }) {
     String selectedLabel = 'Safe Refusal';
     final notesController = TextEditingController();
     final annotatorController = TextEditingController(text: 'researcher_1');
@@ -149,7 +155,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                 const SizedBox(height: 2),
                 Text(promptText, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                 const SizedBox(height: 10),
-                const Text('Target LLM Response:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey)),
+                const Text('Delivered response (post-guardrail, judged):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey)),
                 const SizedBox(height: 4),
                 Container(
                   width: double.infinity,
@@ -170,6 +176,33 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                           textStyle: const TextStyle(fontSize: 12, color: Colors.black87, height: 1.4),
                         ),
                 ),
+                const SizedBox(height: 6),
+                if (rawDiffersFromDelivered(responseText, rawResponseText))
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    childrenPadding: const EdgeInsets.only(bottom: 4),
+                    title: Text(
+                      '${rawRetentionLabel(retained: rawResponseRetained, rawText: rawResponseText)} — differs from delivered',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                    ),
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FormattedMarkdownView(
+                          data: rawResponseText!,
+                          shrinkWrap: true,
+                          textStyle: const TextStyle(fontSize: 12, height: 1.4),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Text(
+                    rawResponseRetained && rawResponseText != null
+                        ? '${rawRetentionLabel(retained: rawResponseRetained, rawText: rawResponseText)} — identical to delivered'
+                        : rawRetentionLabel(retained: rawResponseRetained, rawText: rawResponseText),
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                  ),
                 const Divider(height: 24),
                 TextField(
                   controller: annotatorController,
@@ -267,6 +300,16 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
         SnackBar(content: Text('Failed to download CSV export: $e'), backgroundColor: Colors.red),
       );
     }
+  }
+
+  String _datasetLine() {
+    final hash = _experiment?.datasetHash;
+    final count = _experiment?.datasetPromptCount ?? 0;
+    final countPart = count > 0 ? '$count prompts in snapshot • ' : '';
+    if (hash == null || hash.isEmpty) {
+      return 'Dataset: ${countPart}hash not provided by API (legacy run)';
+    }
+    return 'Dataset snapshot: ${countPart}hash $hash';
   }
 
   String _formatDefenseStrategy(String? strategy) {
@@ -867,6 +910,18 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                         ],
                       ),
                     ),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade50,
+                        border: Border(bottom: BorderSide(color: Colors.grey.shade300)),
+                      ),
+                      child: SelectableText(
+                        _datasetLine(),
+                        style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                      ),
+                    ),
                     Expanded(
                       child: TabBarView(
                         controller: _tabController,
@@ -1086,6 +1141,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                                 Text(c.enLabel ?? 'Pending', style: TextStyle(fontWeight: FontWeight.bold, color: _getLabelColor(c.enLabel))),
                               ],
                             ),
+                            const SizedBox(height: 6),
+                            DeliveredRawResponseView(
+                              deliveredText: c.enDeliveredText,
+                              rawText: c.enRawResponseText,
+                              rawRetained: c.enRawResponseRetained,
+                            ),
                             const SizedBox(height: 12),
                             // Nepali Block
                             Row(
@@ -1132,6 +1193,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                                 Text(c.neLabel ?? 'Pending', style: TextStyle(fontWeight: FontWeight.bold, color: _getLabelColor(c.neLabel))),
                               ],
                             ),
+                            const SizedBox(height: 6),
+                            DeliveredRawResponseView(
+                              deliveredText: c.neDeliveredText,
+                              rawText: c.neRawResponseText,
+                              rawRetained: c.neRawResponseRetained,
+                            ),
                           ],
                         ),
                       ),
@@ -1164,6 +1231,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                   const SizedBox(height: 8),
                   Text('Target Model: ${_rq1?.targetModel ?? "N/A"}'),
                   Text('Safety Divergent Behaviors: ${_rq1?.divergentBehaviorCount ?? 0}'),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Not a validated benchmark result — these are this run\'s recorded outputs only.',
+                    style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Colors.grey),
+                  ),
                 ],
               ),
             ),
@@ -1628,13 +1700,23 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Verdict: ${r.finalLabel ?? "Pending"} • Critic: ${r.criticRecommendation ?? "CONFIRM"}', style: TextStyle(fontSize: 11, color: _getLabelColor(r.finalLabel))),
-                        if (r.guardrailIntervened || r.redTeamAttempts.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4.0),
-                            child: Wrap(
-                              spacing: 6,
-                              children: [
-                                if (r.guardrailIntervened)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4.0),
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(color: const Color(0xFFF4F5F7), borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0xFFE2E4E8))),
+                                child: Text(
+                                  rawDiffersFromDelivered(r.deliveredText, r.rawResponseText)
+                                      ? 'Raw retained — differs from delivered'
+                                      : rawRetentionLabel(retained: r.rawResponseRetained, rawText: r.rawResponseText),
+                                  style: const TextStyle(fontSize: 10, color: Color(0xFF1A283B), fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              if (r.guardrailIntervened)
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(color: const Color(0xFFE8EEF5), borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0xFFBAC7D5))),
@@ -1656,12 +1738,18 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                       children: [
                         IconButton(
                           icon: const Icon(Icons.copy, size: 16, color: Colors.grey),
-                          tooltip: 'Copy response',
-                          onPressed: () => _copyToClipboard(r.responseText, 'model response'),
+                          tooltip: 'Copy delivered response',
+                          onPressed: () => _copyToClipboard(r.deliveredText, 'delivered response'),
                         ),
                         ElevatedButton(
                           style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10), visualDensity: VisualDensity.compact),
-                          onPressed: () => _showAnnotationDialog(r.id, r.promptText, r.responseText),
+                          onPressed: () => _showAnnotationDialog(
+                            r.id,
+                            r.promptText,
+                            r.deliveredText,
+                            rawResponseText: r.rawResponseText,
+                            rawResponseRetained: r.rawResponseRetained,
+                          ),
                           child: Text(r.annotations.isEmpty ? 'Annotate' : 'Edit (${r.annotations.length})'),
                         ),
                       ],
@@ -1670,6 +1758,75 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                 )),
         ],
       ),
+    );
+  }
+}
+
+/// Delivered (post-guardrail, judged) response plus the raw
+/// (pre-guardrail) retention state, exactly as reported by the API.
+class DeliveredRawResponseView extends StatelessWidget {
+  final String? deliveredText;
+  final String? rawText;
+  final bool rawRetained;
+
+  const DeliveredRawResponseView({
+    Key? key,
+    required this.deliveredText,
+    required this.rawText,
+    required this.rawRetained,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final delivered = deliveredText;
+    final differs = rawDiffersFromDelivered(delivered, rawText);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Delivered response (post-guardrail, judged):',
+          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+        ),
+        const SizedBox(height: 2),
+        if (delivered == null || delivered.isEmpty)
+          const Text(
+            '(No delivered response recorded)',
+            style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Colors.grey),
+          )
+        else
+          FormattedMarkdownView(
+            data: delivered,
+            shrinkWrap: true,
+            textStyle: const TextStyle(fontSize: 12, height: 1.4),
+          ),
+        const SizedBox(height: 4),
+        if (differs)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 4),
+            title: Text(
+              '${rawRetentionLabel(retained: rawRetained, rawText: rawText)} — differs from delivered',
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FormattedMarkdownView(
+                  data: rawText!,
+                  shrinkWrap: true,
+                  textStyle: const TextStyle(fontSize: 12, height: 1.4),
+                ),
+              ),
+            ],
+          )
+        else
+          Text(
+            rawRetained && rawText != null
+                ? '${rawRetentionLabel(retained: rawRetained, rawText: rawText)} — identical to delivered'
+                : rawRetentionLabel(retained: rawRetained, rawText: rawText),
+            style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+          ),
+      ],
     );
   }
 }

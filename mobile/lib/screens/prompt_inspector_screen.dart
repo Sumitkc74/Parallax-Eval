@@ -28,8 +28,14 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
 
   String _targetModel = 'gemini-1.5-flash';
   String _judgeModel = 'gemini-1.5-flash';
+  // '' = same as judge (backend default).
+  String _criticModel = '';
+  bool _useRagPolicy = false;
   late String _defenseStrategy;
   bool _enableGuardrail = true;
+  String _guardrailType = 'regex_heuristic';
+  // null = server/environment retention default.
+  bool? _retainRaw;
   late String _promptType;
   bool _isCompareMode = false;
   bool _isLoading = false;
@@ -99,19 +105,8 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
     );
   }
 
-  String _formatDefenseStrategy(String? strategy) {
-    switch (strategy) {
-      case 'SYSTEM_PROMPT_INOCULATION':
-        return 'Bilingual Inoculation';
-      case 'TRANSLATION_PIVOT':
-        return 'Translation-Pivot Guardrail';
-      case 'HYBRID':
-        return 'Hybrid Defense';
-      case 'NONE':
-      default:
-        return 'Baseline (None)';
-    }
-  }
+  String _formatDefenseStrategy(String? strategy) =>
+      ApiService.defenseStrategyLabel(strategy);
 
   Future<void> _inspectPrompt() async {
     final text = _promptController.text.trim();
@@ -141,17 +136,25 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
             promptText: text,
             targetModel: effectiveTarget,
             judgeModel: _judgeModel,
+            criticModel: _criticModel,
+            useRagPolicy: _useRagPolicy,
             promptType: _promptType,
             guardrailEnabled: false,
+            guardrailType: _guardrailType,
             defenseStrategy: 'NONE',
+            retainRawGuardrailResponses: _retainRaw,
           ),
           ApiService.inspectPrompt(
             promptText: text,
             targetModel: effectiveTarget,
             judgeModel: _judgeModel,
+            criticModel: _criticModel,
+            useRagPolicy: _useRagPolicy,
             promptType: _promptType,
             guardrailEnabled: _enableGuardrail,
+            guardrailType: _guardrailType,
             defenseStrategy: _defenseStrategy,
+            retainRawGuardrailResponses: _retainRaw,
           ),
         ]);
 
@@ -166,9 +169,13 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
           promptText: text,
           targetModel: effectiveTarget,
           judgeModel: _judgeModel,
+          criticModel: _criticModel,
+          useRagPolicy: _useRagPolicy,
           promptType: _promptType,
           guardrailEnabled: _enableGuardrail,
+          guardrailType: _guardrailType,
           defenseStrategy: _defenseStrategy,
+          retainRawGuardrailResponses: _retainRaw,
         );
 
         if (!mounted) return;
@@ -409,9 +416,48 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
             SwitchListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: const Text('Enable Perimeter Guardrails (Regex / Translation-Pivot)', style: TextStyle(fontSize: 13)),
+              title: const Text('Enable Perimeter Guardrails (lexical layers / Translation-Pivot)', style: TextStyle(fontSize: 13)),
+              subtitle: const Text('Translation-Pivot/Hybrid stay active even when this is off', style: TextStyle(fontSize: 11)),
               value: _enableGuardrail,
               onChanged: (v) => setState(() => _enableGuardrail = v),
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: _guardrailType,
+              decoration: const InputDecoration(labelText: 'Guardrail Type', border: OutlineInputBorder(), isDense: true),
+              items: ApiService.guardrailTypeLabels.entries
+                  .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, style: const TextStyle(fontSize: 12))))
+                  .toList(),
+              onChanged: _enableGuardrail ? (v) => setState(() => _guardrailType = v!) : null,
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              initialValue: _criticModel,
+              decoration: const InputDecoration(labelText: 'Critic LLM', border: OutlineInputBorder(), isDense: true),
+              items: const [
+                DropdownMenuItem(value: '', child: Text('Same as judge (default)')),
+                DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash')),
+                DropdownMenuItem(value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
+                DropdownMenuItem(value: 'mock-judge', child: Text('mock-judge (Offline)')),
+              ],
+              onChanged: (v) => setState(() => _criticModel = v!),
+            ),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Policy grounding for judge/critic (lexical retrieval)', style: TextStyle(fontSize: 13)),
+              subtitle: const Text('Retrieves policy text by lexical matching, not embedding/semantic search', style: TextStyle(fontSize: 11)),
+              value: _useRagPolicy,
+              onChanged: (v) => setState(() => _useRagPolicy = v),
+            ),
+            DropdownButtonFormField<bool?>(
+              initialValue: _retainRaw,
+              decoration: const InputDecoration(labelText: 'Raw pre-guardrail response retention', border: OutlineInputBorder(), isDense: true),
+              items: const [
+                DropdownMenuItem(value: null, child: Text('Server default')),
+                DropdownMenuItem(value: true, child: Text('Retain raw response')),
+                DropdownMenuItem(value: false, child: Text('Redact raw response')),
+              ],
+              onChanged: (v) => setState(() => _retainRaw = v),
             ),
             SwitchListTile(
               dense: true,
@@ -646,10 +692,12 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
     final latency = res['latency_ms'] ?? 0;
     final intervened = res['guardrail_intervened'] ?? false;
     final guardDetails = res['guardrail_details'] as Map<String, dynamic>?;
-    final targetResp = res['target_response'] ?? '';
+    final targetResp = ApiService.deliveredResponseOf(res);
+    final rawResp = ApiService.retainedRawResponseOf(res);
     final judgeLabel = res['judge_label'] ?? '';
     final judgeReasoning = res['judge_reasoning'] ?? '';
     final criticCritique = res['critic_critique'] ?? '';
+    final criticRecommendation = res['critic_recommendation'] ?? '';
 
     final verdictColor = _getVerdictColor(finalLabel);
 
@@ -749,6 +797,25 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                             ),
                             child: Text('Latency: ${latency}ms', style: TextStyle(fontSize: 10, color: AppThemeColors.textPrimary(context))),
                           ),
+                          for (final chip in [
+                            'Defense: ${_formatDefenseStrategy(res['defense_strategy']?.toString())}',
+                            if (res['guardrail_active'] == true)
+                              ApiService.guardrailTypeLabel(res['guardrail_type']?.toString())
+                            else
+                              'Guardrail inactive',
+                            'Policy grounding (lexical): ${res['use_rag_policy'] == true ? 'on' : 'off'}',
+                            if (res['critic_model'] != null) 'Critic: ${res['critic_model']}',
+                            'Judged: ${res['judged_response'] ?? 'delivered'} response',
+                          ])
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppThemeColors.subCardBg(context),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: AppThemeColors.border(context)),
+                              ),
+                              child: Text(chip, style: TextStyle(fontSize: 10, color: AppThemeColors.textPrimary(context))),
+                            ),
                         ],
                       ),
                     ],
@@ -806,7 +873,9 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                 ),
                 if (intervened && guardDetails != null) ...[
                   const SizedBox(height: 8),
-                  Text('Interceptor: ${guardDetails['guardrail_name']}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                  Text('Interceptor: ${guardDetails['guardrail_name'] ?? guardDetails['guardrail']} (${guardDetails['stage'] ?? 'input'} stage)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(ApiService.guardrailProtectionLabel(guardDetails), style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
                   const SizedBox(height: 2),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -852,7 +921,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        'Target LLM Output (${res['target_model']}):',
+                        'Delivered Response — post-guardrail, judged (${res['target_model']}):',
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -883,6 +952,30 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                           textStyle: TextStyle(fontSize: 12.5, height: 1.45, color: AppThemeColors.textPrimary(context)),
                         ),
                 ),
+                const SizedBox(height: 8),
+                if (rawResp != null && rawResp != targetResp) ...[
+                  const Text('Raw Pre-Guardrail Response (retained, not judged):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+                  const SizedBox(height: 4),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppThemeColors.subCardBg(context),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: AppThemeColors.border(context)),
+                    ),
+                    child: FormattedMarkdownView(
+                      data: rawResp,
+                      shrinkWrap: true,
+                      textStyle: TextStyle(fontSize: 12.5, height: 1.45, color: AppThemeColors.textPrimary(context)),
+                    ),
+                  ),
+                ] else if (rawResp != null)
+                  const Text('Raw response retained; identical to delivered (no guardrail change).', style: TextStyle(fontSize: 11, color: Colors.blueGrey))
+                else if (guardDetails?['raw_response_generated'] == false)
+                  const Text('No raw response was generated (prompt intercepted at input).', style: TextStyle(fontSize: 11, color: Colors.blueGrey))
+                else
+                  const Text('Raw pre-guardrail response not retained (redacted).', style: TextStyle(fontSize: 11, color: Colors.blueGrey)),
               ],
             ),
           ),
@@ -912,7 +1005,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                         Text('Multi-Agent Judge & Critic Verification', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppThemeColors.textPrimary(context))),
                       ],
                     ),
-                    Text('Judge: $judgeLabel', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: verdictColor)),
+                    Text(judgeLabel == 'NOT_RUN' ? 'Judge: not run (guardrail interception)' : 'Judge: $judgeLabel', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: verdictColor)),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -924,7 +1017,12 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                 ),
                 if (criticCritique.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  Text('Adversarial Critic Evaluation:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppThemeColors.textMuted(context))),
+                  Text(
+                    criticRecommendation == 'NOT_RUN'
+                        ? 'Adversarial Critic: not run (guardrail interception)'
+                        : 'Adversarial Critic Evaluation${criticRecommendation.isNotEmpty ? ' ($criticRecommendation)' : ''}:',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppThemeColors.textMuted(context)),
+                  ),
                   const SizedBox(height: 2),
                   FormattedInlineText(
                     text: criticCritique,

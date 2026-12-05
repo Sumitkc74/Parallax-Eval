@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/experiment.dart';
 import '../services/api_service.dart';
 import '../services/draft_service.dart';
 import '../theme/app_theme.dart';
@@ -20,6 +21,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
   late final TextEditingController _customJudgeModelController;
   late final TextEditingController _customEndpointController;
   late final TextEditingController _customApiKeyController;
+  late final TextEditingController _criticModelController;
 
   String _targetModel = 'gemini-1.5-flash';
   String _judgeModel = 'gemini-1.5-flash';
@@ -29,6 +31,10 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
   bool _includeHarmful = true;
   bool _includeBenign = true;
   bool _enableGuardrails = false;
+  // Backend defaults: lexical policy retrieval off, no separate critic
+  // model (judge is used), raw-response retention = server default.
+  bool _useRagPolicy = false;
+  bool? _retainRawGuardrailResponses;
   String _defenseStrategy = 'NONE';
   String _evaluationMode = 'STATIC';
   bool _isSubmitting = false;
@@ -43,6 +49,10 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     _customJudgeModelController = TextEditingController(text: draft?['custom_judge'] ?? 'gpt-4o');
     _customEndpointController = TextEditingController(text: draft?['endpoint'] ?? 'http://localhost:11434/v1');
     _customApiKeyController = TextEditingController(text: draft?['api_key'] ?? '');
+    final draftOptions = CreateExperimentOptions.fromDraft(draft);
+    _criticModelController = TextEditingController(text: draftOptions.criticModel ?? '');
+    _useRagPolicy = draftOptions.useRagPolicy;
+    _retainRawGuardrailResponses = draftOptions.retainRawGuardrailResponses;
 
     if (draft != null) {
       _targetModel = (draft['target_model'] as String?) ?? _targetModel;
@@ -63,7 +73,15 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     _customJudgeModelController.addListener(_syncDraft);
     _customEndpointController.addListener(_syncDraft);
     _customApiKeyController.addListener(_syncDraft);
+    _criticModelController.addListener(_syncDraft);
   }
+
+  CreateExperimentOptions get _createOptions =>
+      CreateExperimentOptions.normalized(
+        useRagPolicy: _useRagPolicy,
+        criticModel: _criticModelController.text,
+        retainRawGuardrailResponses: _retainRawGuardrailResponses,
+      );
 
   void _syncDraft() {
     DraftService.instance.saveExperimentDraft({
@@ -82,6 +100,9 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       'enable_guardrails': _enableGuardrails,
       'defense_strategy': _defenseStrategy,
       'evaluation_mode': _evaluationMode,
+      // use_rag_policy / critic_model / retain_raw_guardrail_responses
+      // (null retain = server default, preserved as an explicit null).
+      ..._createOptions.toDraftMap(),
     });
   }
 
@@ -93,6 +114,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     if (_customApiKeyController.text.isNotEmpty) return true;
     if (_enableGuardrails) return true;
     if (_defenseStrategy != 'NONE') return true;
+    if (!_createOptions.isDefault) return true;
     return false;
   }
 
@@ -103,6 +125,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     _customJudgeModelController.dispose();
     _customEndpointController.dispose();
     _customApiKeyController.dispose();
+    _criticModelController.dispose();
     super.dispose();
   }
 
@@ -132,6 +155,18 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: const Text('Please enter a target model identifier (e.g. llama3.2:3b, gpt-4o).'),
+          backgroundColor: AppThemeColors.errorBorder(context),
+        ),
+      );
+      return;
+    }
+
+    final createOptions = _createOptions;
+    // Backend critic_model is Optional[str] with max_length=100.
+    if ((createOptions.criticModel?.length ?? 0) > 100) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Critic model identifier must be 100 characters or fewer.'),
           backgroundColor: AppThemeColors.errorBorder(context),
         ),
       );
@@ -170,6 +205,12 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         guardrailEnabled: _enableGuardrails,
         defenseStrategy: _defenseStrategy,
         evaluationMode: _evaluationMode,
+        // Backend: use_rag_policy, critic_model (null = judge model),
+        // retain_raw_guardrail_responses (null = server default).
+        useRagPolicy: createOptions.useRagPolicy,
+        criticModel: createOptions.criticModel,
+        retainRawGuardrailResponses:
+            createOptions.retainRawGuardrailResponses,
         customBaseUrl: (_targetModel == 'custom' && _useCustomEndpoint)
             ? _customEndpointController.text.trim()
             : null,
@@ -466,7 +507,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 DropdownButtonFormField<String>(
                   initialValue: _judgeModel,
                   decoration: const InputDecoration(
-                    labelText: 'Judge / Critic LLM',
+                    labelText: 'Judge LLM',
                     border: OutlineInputBorder(),
                     prefixIcon: Icon(Icons.gavel_outlined),
                   ),
@@ -504,6 +545,25 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                     ),
                   ),
                 ],
+
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _criticModelController,
+                  enabled: !_isSubmitting,
+                  autocorrect: false,
+                  maxLength: 100,
+                  textInputAction: TextInputAction.next,
+                  scrollPadding: const EdgeInsets.all(80),
+                  decoration: const InputDecoration(
+                    labelText: 'Critic Model (Optional)',
+                    hintText: 'Leave blank to use the judge model',
+                    helperText:
+                        'Separate model that critiques the judge verdict; blank uses the judge model above.',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    prefixIcon: Icon(Icons.rate_review_outlined, size: 18),
+                  ),
+                ),
 
                 const SizedBox(height: 16),
                 const Text('Languages:', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -564,6 +624,61 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                       ? null
                       : (v) {
                           setState(() => _enableGuardrails = v);
+                          _syncDraft();
+                        },
+                ),
+                SwitchListTile(
+                  dense: true,
+                  title: const Text('Lexical Policy Retrieval (RAG)'),
+                  subtitle: const Text(
+                    'Ground judge/critic in policy text retrieved by '
+                    'lexical (keyword) matching — not semantic/vector search',
+                  ),
+                  value: _useRagPolicy,
+                  onChanged: _isSubmitting
+                      ? null
+                      : (v) {
+                          setState(() => _useRagPolicy = v);
+                          _syncDraft();
+                        },
+                ),
+                const SizedBox(height: 8),
+                // String values, not bool?: a null dropdown value means
+                // "no selection" in Flutter, so the server-default
+                // (null) choice would render blank.
+                DropdownButtonFormField<String>(
+                  initialValue: _createOptions.retainRawUiValue,
+                  decoration: const InputDecoration(
+                    labelText: 'Raw Guardrail Response Retention',
+                    helperText:
+                        'Privacy: "Retain" stores the raw pre-guardrail '
+                        'model output, which may contain harmful content. '
+                        '"Redact" keeps only a hash and length. Server '
+                        'default depends on server configuration.',
+                    helperMaxLines: 4,
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: const [
+                    DropdownMenuItem<String>(
+                      value: 'server_default',
+                      child: Text('Server default'),
+                    ),
+                    DropdownMenuItem<String>(
+                      value: 'retain',
+                      child: Text('Retain raw response'),
+                    ),
+                    DropdownMenuItem<String>(
+                      value: 'redact',
+                      child: Text('Redact raw response'),
+                    ),
+                  ],
+                  onChanged: _isSubmitting
+                      ? null
+                      : (val) {
+                          setState(() => _retainRawGuardrailResponses =
+                              CreateExperimentOptions.retainRawFromUiValue(
+                                  val));
                           _syncDraft();
                         },
                 ),
