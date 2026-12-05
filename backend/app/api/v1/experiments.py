@@ -11,10 +11,48 @@ from app.models import Behavior, Experiment, ModelResponse, Prompt
 from app.schemas.experiment import ExperimentCreate, ExperimentRead, sanitize_experiment_config
 from app.schemas.response import ModelResponseWithDetailsRead
 from app.services.experiment_runner import execute_experiment
-from app.services.worker_supervisor import supervisor
+from app.core.config import settings
+from app.services.worker_supervisor import (
+    QueueUnavailableError,
+    get_queue_backend,
+    supervisor,
+)
 from app.services.dataset_snapshot import response_prompt_info, snapshot_for_config
 
 router = APIRouter(prefix="/experiments", tags=["Experiments"])
+
+
+async def _launch_experiment(
+    background_tasks: BackgroundTasks,
+    experiment: Experiment,
+    custom_api_key: Optional[str] = None,
+) -> None:
+    """Start a persisted PENDING experiment via the configured queue.
+
+    Default DB backend: unchanged BackgroundTask launch (the DB-lease
+    polling loop is the backstop). Redis backend: enqueue only the id
+    (transient key stays in-process); if Redis is unavailable the
+    request fails explicitly with 503 and the row stays PENDING for
+    startup recovery -- no silent DB-queue fallback.
+    """
+    if settings.QUEUE_BACKEND == "redis":
+        supervisor.register_transient_key(experiment.id, custom_api_key)
+        try:
+            await get_queue_backend().enqueue(experiment.id)
+        except QueueUnavailableError as exc:
+            supervisor.pop_transient_key(experiment.id)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    f"Experiment {experiment.id} was saved as PENDING but "
+                    f"could not be queued: {exc}"
+                ),
+            ) from exc
+        return
+    supervisor.register_transient_key(experiment.id, custom_api_key)
+    background_tasks.add_task(
+        execute_experiment, experiment.id, custom_api_key=custom_api_key
+    )
 
 
 @router.post("", response_model=ExperimentRead, status_code=status.HTTP_201_CREATED)
@@ -30,6 +68,13 @@ async def create_experiment(
         stmt = select(Experiment).order_by(Experiment.created_at.desc())
         for existing in (await db.execute(stmt)).scalars().all():
             if existing.config and existing.config.get("idempotency_key") == x_idempotency_key:
+                # A prior Redis enqueue may have failed (503) leaving the
+                # row PENDING; re-enqueue on retry (duplicates are made
+                # harmless by the DB lease claim).
+                if settings.QUEUE_BACKEND == "redis" and existing.status == "PENDING":
+                    await _launch_experiment(
+                        background_tasks, existing, payload.custom_api_key
+                    )
                 return existing
     if payload.behavior_ids:
         found = set((await db.execute(
@@ -76,9 +121,7 @@ async def create_experiment(
     await db.commit()
     await db.refresh(experiment)
 
-    # Launch background execution task via FastAPI BackgroundTasks
-    supervisor.register_transient_key(experiment.id, payload.custom_api_key)
-    background_tasks.add_task(execute_experiment, experiment.id, custom_api_key=payload.custom_api_key)
+    await _launch_experiment(background_tasks, experiment, payload.custom_api_key)
 
     return experiment
 
@@ -159,7 +202,7 @@ async def clone_experiment(
     await db.commit()
     await db.refresh(new_experiment)
 
-    background_tasks.add_task(execute_experiment, new_experiment.id)
+    await _launch_experiment(background_tasks, new_experiment)
     return new_experiment
 
 

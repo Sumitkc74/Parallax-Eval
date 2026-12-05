@@ -65,8 +65,12 @@ async def test_prometheus_metrics_endpoint(client):
 
 def test_queue_backend_validation():
     assert Settings(QUEUE_BACKEND="db").QUEUE_BACKEND == "db"
-    with pytest.raises(Exception, match="not implemented"):
+    # Redis is implemented as an optional transport but needs REDIS_URL.
+    with pytest.raises(Exception, match="REDIS_URL"):
         Settings(QUEUE_BACKEND="redis")
+    assert Settings(
+        QUEUE_BACKEND="redis", REDIS_URL="redis://localhost:6379/0"
+    ).QUEUE_BACKEND == "redis"
     with pytest.raises(Exception, match="not implemented"):
         Settings(QUEUE_BACKEND="celery")
 

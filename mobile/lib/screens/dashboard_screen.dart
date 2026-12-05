@@ -220,9 +220,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
             onPressed: () {
               final newUrl = controller.text.trim();
               if (newUrl.isNotEmpty) {
-                setState(() {
+                try {
+                  // Throws in release builds for loopback/emulator URLs.
                   ApiService.baseUrl = newUrl;
-                });
+                } on StateError catch (e) {
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(e.message),
+                      backgroundColor: const Color(0xFF8A2C2C),
+                    ),
+                  );
+                  return;
+                }
+                setState(() {});
                 Navigator.pop(ctx);
                 _loadDashboard();
               }

@@ -10,7 +10,11 @@ from app.core.security import RateLimitMiddleware
 from app.core.database import engine, Base, async_session_maker
 from app.core.logging import setup_logging, logger
 from app.seed.seed_db import seed_benchmark_dataset
-from app.services.worker_supervisor import supervisor
+from app.services.worker_supervisor import (
+    RedisQueueBackend,
+    get_queue_backend,
+    supervisor,
+)
 from app.services.experiment_runner import execute_experiment
 
 
@@ -30,14 +34,21 @@ async def lifespan(app: FastAPI):
     async with async_session_maker() as session:
         await seed_benchmark_dataset(session)
 
-    # Startup recovery + DB-backed worker loop: pending experiments and
+    # Startup recovery + worker loop: pending experiments and
     # expired-lease running experiments resume after a restart.
+    # QUEUE_BACKEND=db (default) polls rows; =redis transports ids via
+    # Redis (DB lease still claims) and fails startup explicitly when
+    # Redis/the optional package is unavailable -- no silent fallback.
+    queue_backend = get_queue_backend()
+    await queue_backend.ensure_available()
     await supervisor.recover_zombie_experiments(async_session_maker)
-    supervisor.start_loop(async_session_maker, execute_experiment)
+    if isinstance(queue_backend, RedisQueueBackend):
+        await queue_backend.recover_pending(async_session_maker)
+    queue_backend.start_loop(async_session_maker, execute_experiment)
 
     yield
 
-    await supervisor.stop_loop()
+    await queue_backend.stop_loop()
 
     logger.info(f"Shutting down {settings.PROJECT_NAME}")
     await engine.dispose()

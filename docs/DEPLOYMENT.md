@@ -45,7 +45,9 @@ curl -f http://localhost:8000/ready
 | `EMBEDDING_API_KEY` | `""` | Secret; sent only as Authorization header to `EMBEDDING_BASE_URL`, never logged/returned. |
 | `SEMANTIC_GUARDRAIL_ENABLED` | `false` | Adds embedding-cosine semantic check after lexical guardrails; requires embedding provider. |
 | `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` | `false` / `""` | Optional OTLP/HTTP trace export; needs `backend/requirements-otel.txt`. |
-| `QUEUE_BACKEND` | `db` | Only `db` (DB-lease worker) is implemented; other values fail startup. |
+| `QUEUE_BACKEND` | `db` | `db` (default DB-lease worker) or `redis` (optional transport, needs `REDIS_URL` + `backend/requirements-redis.txt`); other values fail startup. |
+| `REDIS_URL` | `""` | Required when `QUEUE_BACKEND=redis` (`redis://`/`rediss://`/`unix://`); may embed a password, never logged. |
+| `REDIS_QUEUE_KEY` / `REDIS_BLOCK_TIMEOUT_SECONDS` | `parallax:experiments` / `5.0` | Redis list key and worker BLPOP timeout. |
 
 ---
 
@@ -116,6 +118,18 @@ for a failed check. Retrieval likewise falls back labelled
 `X-Semantic-Status` headers on `/api/v1/retrieval/search` and the
 metrics payload).
 
+Threshold validation/calibration lives in
+`backend/app/services/semantic_calibration.py`: it scores a small
+hand-labelled fixture set (harmful requests paired with benign
+near-neighbours, EN+NE) and sweeps thresholds (confusion counts,
+precision/recall/F1/FPR, ROC AUC, recommended threshold). An
+injected/fake scorer only ever yields
+`validation_claim="injected_scorer_only"`; with no scorer injected, a
+real provider is used only when a provider, model, base URL, **and**
+`EMBEDDING_API_KEY` are configured -- otherwise the report is
+`status="not_validated"` with reasons and no network attempt, and no
+real-provider validation is claimed.
+
 ## OpenTelemetry export — optional
 
 `OTEL_ENABLED=true` plus `OTEL_EXPORTER_OTLP_ENDPOINT=<collector base
@@ -124,7 +138,11 @@ appended when absent). The SDK/exporter are optional dependencies:
 `pip install -r backend/requirements-otel.txt`. If the endpoint is
 unset or the packages are missing, export returns `False` with a
 one-time warning — spans are never reported as exported when they
-were not.
+were not. `backend/app/services/otel_harness.py` exercises the same
+export wiring against an in-memory fake collector and validates the
+OTLP/HTTP JSON payload shape; its reports always carry
+`real_collector_validated=False` and do not prove a real collector
+accepts the export.
 
 ## Raw guardrail response retention
 
@@ -136,19 +154,19 @@ per-experiment `retain_raw_guardrail_responses` value overrides both.
 
 ## Worker queue backend
 
-`QUEUE_BACKEND=db` (default) is the only implemented backend: a DB-lease
-polling worker. Setting `redis`/`celery`/anything else fails startup
-explicitly rather than silently falling back. Code-wise this sits
-behind a `QueueBackend` protocol (`DbQueueBackend` wraps the current
-supervisor; `RedisQueueBackend` is an explicit stub whose operations
-raise `NotImplementedError`).
-
-External-queue migration path: (1) keep experiment rows as the source of
-truth and publish only the experiment id; (2) claim via the existing lease
-conditional UPDATE so duplicate deliveries are harmless; (3) run workers as
-separate processes calling the same runner; (4) keep transient custom API
-keys out of the queue payload (they must never be persisted) — jobs needing
-one either run in-process or fail explicitly after recovery; (5) add
-dead-letter handling for attempts exceeding a cap; (6) implement the
-`QueueBackend` protocol for the chosen broker and only then relax the
-`QUEUE_BACKEND` settings validator.
+`QUEUE_BACKEND=db` (default) is a DB-lease polling worker and needs no
+extra dependency. `QUEUE_BACKEND=redis` is an optional transport:
+install `backend/requirements-redis.txt`, set `REDIS_URL`, and only the
+experiment id travels through a Redis list (`REDIS_QUEUE_KEY`, FIFO
+RPUSH/BLPOP). The experiment row stays the source of truth and the
+runner's lease conditional UPDATE still decides claims, so duplicate
+deliveries cannot double-run an experiment; on startup, claimable rows
+(PENDING or expired-lease RUNNING) are re-enqueued. Transient custom
+API keys never enter Redis -- they stay in the API process's memory, so
+a job needing one must be consumed by that process or it fails
+explicitly in the runner. Selecting `redis` without `REDIS_URL`, without
+the optional package, or with Redis unreachable fails explicitly
+(startup ping / HTTP 503 on create, row left PENDING) -- there is no
+silent fallback to the DB queue. Other values (e.g. `celery`) fail
+startup. There is no separate worker-process entrypoint or dead-letter
+queue yet.

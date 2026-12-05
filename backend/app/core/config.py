@@ -1,5 +1,5 @@
 from typing import List, Optional
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -61,9 +61,16 @@ class Settings(BaseSettings):
 
     # Background Execution
     MAX_CONCURRENT_EVALS: int = 3
-    # Only the DB-lease worker is implemented. External queue values fail
-    # explicitly instead of silently falling back (see docs/DEPLOYMENT.md).
+    # "db" (default) is the DB-lease polling worker. "redis" is an
+    # optional transport carrying only experiment ids (the DB lease
+    # still decides claims); it needs REDIS_URL plus the optional
+    # backend/requirements-redis.txt dependency and fails explicitly
+    # when either is unavailable -- never a silent DB fallback.
+    # REDIS_URL may embed a password: never log or return it.
     QUEUE_BACKEND: str = "db"
+    REDIS_URL: str = ""
+    REDIS_QUEUE_KEY: str = "parallax:experiments"
+    REDIS_BLOCK_TIMEOUT_SECONDS: float = 5.0
     # Optional OpenTelemetry export; off by default. The SDK/OTLP
     # exporter are optional deps (backend/requirements-otel.txt), not
     # bundled in requirements.txt. Enabled without them (or without an
@@ -132,13 +139,44 @@ class Settings(BaseSettings):
     @classmethod
     def _validate_queue_backend(cls, value: str) -> str:
         normalized = (value or "db").strip().lower()
-        if normalized != "db":
+        if normalized not in {"db", "redis"}:
             raise ValueError(
-                f"QUEUE_BACKEND={value!r} is not implemented; only 'db' "
-                "(DB-lease worker) is supported. See docs/DEPLOYMENT.md "
-                "for the external-queue migration path."
+                f"QUEUE_BACKEND={value!r} is not implemented; use 'db' "
+                "(default DB-lease worker) or 'redis' (optional, needs "
+                "REDIS_URL). See docs/DEPLOYMENT.md."
             )
         return normalized
+
+    @field_validator("REDIS_QUEUE_KEY")
+    @classmethod
+    def _validate_redis_queue_key(cls, value: str) -> str:
+        normalized = (value or "").strip()
+        if not normalized:
+            raise ValueError("REDIS_QUEUE_KEY must not be empty")
+        return normalized
+
+    @field_validator("REDIS_BLOCK_TIMEOUT_SECONDS")
+    @classmethod
+    def _validate_redis_block_timeout(cls, value: float) -> float:
+        if float(value) <= 0:
+            raise ValueError("REDIS_BLOCK_TIMEOUT_SECONDS must be > 0")
+        return float(value)
+
+    @model_validator(mode="after")
+    def _validate_redis_config(self):
+        if self.QUEUE_BACKEND == "redis":
+            url = (self.REDIS_URL or "").strip()
+            if not url:
+                raise ValueError(
+                    "QUEUE_BACKEND=redis requires REDIS_URL to be set; "
+                    "refusing to fall back to the DB queue silently."
+                )
+            if not url.lower().startswith(("redis://", "rediss://", "unix://")):
+                raise ValueError(
+                    "REDIS_URL must start with redis://, rediss://, or unix://"
+                )
+            self.REDIS_URL = url
+        return self
 
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:http/http.dart' as http;
 import '../models/experiment.dart';
 import '../models/analytics.dart';
@@ -8,10 +9,54 @@ class ApiService {
   // --dart-define=PARALLAX_API_URL=https://example.com/api/v1
   // --dart-define=PARALLAX_API_KEY=...
   // A key embedded in a distributed mobile app is not a public-client secret.
-  static String baseUrl = const String.fromEnvironment(
+  // The loopback default is for local debug/profile runs only: release
+  // builds must be given a real API URL (see validateBaseUrl).
+  static const String _configuredBaseUrl = String.fromEnvironment(
     'PARALLAX_API_URL',
     defaultValue: 'http://127.0.0.1:8000/api/v1',
   );
+  static String _baseUrl = _configuredBaseUrl;
+
+  /// Hosts that only ever reach the developer's own machine/emulator.
+  static const Set<String> _loopbackHosts = {
+    'localhost',
+    '127.0.0.1',
+    '10.0.2.2', // Android emulator alias for the host machine.
+    '::1',
+  };
+
+  static bool isLoopbackOrEmulatorUrl(String url) {
+    final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+    return _loopbackHosts.contains(host) || host.endsWith('.localhost');
+  }
+
+  /// Release guard: a shipped build pointing at localhost/127.0.0.1/
+  /// 10.0.2.2 can never reach a backend, so fail loudly instead of
+  /// failing every request. Debug/profile runs may use loopback.
+  static void validateBaseUrl(String url, {bool releaseMode = kReleaseMode}) {
+    if (releaseMode && isLoopbackOrEmulatorUrl(url)) {
+      throw StateError(
+        'Release builds must not use a loopback/emulator API URL '
+        '("$url"). Rebuild with '
+        '--dart-define=PARALLAX_API_URL=https://<your-api-host>/api/v1 '
+        'pointing at a reachable backend.',
+      );
+    }
+  }
+
+  /// Fail fast at startup (called from main) on a misconfigured release.
+  static void ensureReleaseSafeBaseUrl() => validateBaseUrl(_baseUrl);
+
+  static String get baseUrl {
+    validateBaseUrl(_baseUrl);
+    return _baseUrl;
+  }
+
+  static set baseUrl(String url) {
+    validateBaseUrl(url);
+    _baseUrl = url;
+  }
+
   static const String _apiKey = String.fromEnvironment('PARALLAX_API_KEY');
   static const Duration _timeout = Duration(seconds: 30);
   static const Duration _longTimeout = Duration(minutes: 3);

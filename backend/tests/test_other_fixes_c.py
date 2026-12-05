@@ -24,6 +24,7 @@ from app.services.tracing import ExecutionTrace, export_trace
 from app.services.worker_supervisor import (
     DbQueueBackend,
     QueueBackend,
+    QueueUnavailableError,
     RedisQueueBackend,
     WorkerSupervisor,
     get_queue_backend,
@@ -317,14 +318,18 @@ async def test_queue_backend_adapter():
     assert sup.queue_backend is db
     await db.enqueue("exp-1")  # DB row is the queue; no-op by design
 
-    redis = get_queue_backend("redis")
-    assert isinstance(redis, RedisQueueBackend) and not redis.implemented
-    with pytest.raises(NotImplementedError, match="not implemented"):
+    # Redis transport is implemented (optional dep); without REDIS_URL
+    # it fails explicitly instead of falling back to the DB queue.
+    redis = RedisQueueBackend(supervisor_instance=sup)
+    assert isinstance(redis, RedisQueueBackend) and redis.implemented
+    with pytest.raises(QueueUnavailableError, match="REDIS_URL"):
         await redis.enqueue("exp-1")
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(QueueUnavailableError, match="REDIS_URL"):
         redis.start_loop(None, None)
     with pytest.raises(ValueError, match="not implemented"):
         get_queue_backend("celery")
-    # Settings still reject redis at startup (existing behaviour kept).
-    with pytest.raises(Exception, match="not implemented"):
+    with pytest.raises(Exception, match="REDIS_URL"):
         Settings(QUEUE_BACKEND="redis")
+    assert Settings(
+        QUEUE_BACKEND="redis", REDIS_URL="redis://localhost:6379/0"
+    ).QUEUE_BACKEND == "redis"

@@ -86,13 +86,24 @@ class RetrievalService:
         Retrieval scores (lexical by default; semantic only when an embedding provider is configured) can be noisy (gibberish scores
         like real queries), so retrieval is category-anchored: search
         within the behaviour category, fall back to that category's
-        canonical policy when lexical overlap is zero, and use the benign
-        utility policy for benign prompts. Unknown harmful categories
+        canonical policy when lexical overlap is zero. Benign prompts use
+        their category's benign utility policy when the category is a known
+        benign one, and the generic benign utility policy otherwise (never
+        a harmful category's refusal policy). Unknown harmful categories
         return status="no_match" with no policy rather than grounding in
         an unrelated document. Returns {status, results, method} where
         results are SearchResult objects.
         """
-        effective_category = "benign" if prompt_type == "benign" else category
+        if prompt_type == "benign":
+            doc = self.policy_for_category(category)
+            effective_category = (
+                category
+                if doc is not None
+                and doc.metadata.get("prompt_type") == "benign"
+                else "benign"
+            )
+        else:
+            effective_category = category
         if effective_category:
             results = self.search_policies(
                 query=query or "", category=effective_category, top_k=top_k

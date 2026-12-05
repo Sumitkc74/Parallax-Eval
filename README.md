@@ -364,5 +364,8 @@ configured embedding provider) is enabled, and failed semantic checks
 fall back labelled `semantic_status=error`. Raw pre-guardrail responses
 are redacted by default in production/staging and retained in
 development (`RETAIN_RAW_GUARDRAIL_RESPONSES` unset); explicit
-true/false wins. The worker queue is the DB-lease backend only
-(`QUEUE_BACKEND=db`); external queues fail explicitly, not silently.
+true/false wins. The worker queue defaults to the DB-lease backend
+(`QUEUE_BACKEND=db`); an optional Redis transport
+(`QUEUE_BACKEND=redis`, `REDIS_URL`, `backend/requirements-redis.txt`)
+carries only experiment ids while the DB lease still claims, and
+unavailable Redis fails explicitly, not silently.

@@ -132,15 +132,20 @@ def _load_otel_components():
     }
 
 
-def _get_otel_tracer(settings):
+def _get_otel_tracer(settings, components=None):
     """Build (once) a tracer backed by an OTLP exporter, or None.
 
     Returns None -- with a one-time warning -- when no endpoint is
     configured or the optional SDK/exporter packages are missing.
     Never fabricates a successful export.
+
+    ``components`` injects the SDK/exporter classes (fake-collector
+    harness/tests); an injected build is never cached process-wide, so
+    it cannot pollute the real exporter path.
     """
     global _otel_tracer
-    if _otel_tracer is not None:
+    injected = components is not None
+    if not injected and _otel_tracer is not None:
         return _otel_tracer
     endpoint = (
         getattr(settings, "OTEL_EXPORTER_OTLP_ENDPOINT", "")
@@ -157,16 +162,17 @@ def _get_otel_tracer(settings):
     # OTLP/HTTP collectors expect the /v1/traces path.
     if not endpoint.rstrip("/").endswith("/v1/traces"):
         endpoint = endpoint.rstrip("/") + "/v1/traces"
-    try:
-        components = _load_otel_components()
-    except ImportError:
-        _warn_once(
-            "missing_sdk",
-            "OTEL_ENABLED is set but the OpenTelemetry SDK/OTLP exporter "
-            "is not installed (see backend/requirements-otel.txt); "
-            "traces are not exported.",
-        )
-        return None
+    if components is None:
+        try:
+            components = _load_otel_components()
+        except ImportError:
+            _warn_once(
+                "missing_sdk",
+                "OTEL_ENABLED is set but the OpenTelemetry SDK/OTLP exporter "
+                "is not installed (see backend/requirements-otel.txt); "
+                "traces are not exported.",
+            )
+            return None
     try:
         resource = components["Resource"].create(
             {"service.name": getattr(settings, "OTEL_SERVICE_NAME", "parallax-eval")}
@@ -178,7 +184,7 @@ def _get_otel_tracer(settings):
         provider.add_span_processor(
             components["SimpleSpanProcessor"](exporter)
         )
-        _otel_tracer = provider.get_tracer("parallax-eval")
+        tracer = provider.get_tracer("parallax-eval")
     except Exception as exc:
         _warn_once(
             "setup_failed",
@@ -186,10 +192,20 @@ def _get_otel_tracer(settings):
             "traces are not exported.",
         )
         return None
+    if injected:
+        # Injected (fake/harness) build: do not cache process-wide.
+        return tracer
+    _otel_tracer = tracer
     return _otel_tracer
 
 
-def export_trace(trace: ExecutionTrace, exporter=None) -> bool:
+def export_trace(
+    trace: ExecutionTrace,
+    exporter=None,
+    *,
+    settings_obj=None,
+    otel_components=None,
+) -> bool:
     """Optional OpenTelemetry export, gated by OTEL_ENABLED.
 
     An injected exporter (callable taking a list of span dicts) is used
@@ -198,15 +214,21 @@ def export_trace(trace: ExecutionTrace, exporter=None) -> bool:
     installed (backend/requirements-otel.txt), spans are exported via
     OTLP/HTTP. Missing endpoint/SDK/exporter returns False with a
     one-time warning rather than pretending spans were exported.
+
+    ``settings_obj`` / ``otel_components`` are injection seams for the
+    fake-collector harness (app.services.otel_harness); they exercise
+    this same wiring without a real collector or the optional SDK, and
+    an injected build is never cached as the real tracer.
     """
-    from app.core.config import settings
+    if settings_obj is None:
+        from app.core.config import settings as settings_obj
 
     if exporter is not None:
         exporter([span.model_dump() for span in trace.spans])
         return True
-    if not settings.OTEL_ENABLED:
+    if not settings_obj.OTEL_ENABLED:
         return False
-    tracer = _get_otel_tracer(settings)
+    tracer = _get_otel_tracer(settings_obj, components=otel_components)
     if tracer is None:
         return False
     try:

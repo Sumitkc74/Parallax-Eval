@@ -1,0 +1,6 @@
+# Optional Redis queue transport dependencies.
+# Install only when QUEUE_BACKEND=redis (with REDIS_URL set):
+#   pip install -r requirements-redis.txt
+# The default QUEUE_BACKEND=db needs none of this. Selecting redis
+# without this package fails explicitly; it never falls back silently.
+redis>=5.0,<9.0

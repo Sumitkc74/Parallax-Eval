@@ -16,3 +16,5 @@ pytest-asyncio>=1.5.0,<1.6.0
 python-dotenv>=1.2.0,<1.3.0
 # Optional OpenTelemetry SDK/OTLP exporter: see requirements-otel.txt
 # (not a hard dependency; OTEL_ENABLED without it fails explicitly).
+# Optional Redis queue transport: see requirements-redis.txt
+# (not a hard dependency; QUEUE_BACKEND=redis without it fails explicitly).
