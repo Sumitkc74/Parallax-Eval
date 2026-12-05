@@ -31,7 +31,8 @@ class DraftService {
   }
 
   /// The create-experiment options (`use_rag_policy`, `critic_model`,
-  /// `retain_raw_guardrail_responses`) restored from the saved draft,
+  /// `retain_raw_guardrail_responses`, `critic_mode`, `max_ai_calls`)
+  /// restored from the saved draft,
   /// or their defaults when no draft / no such keys were saved.
   CreateExperimentOptions get experimentCreateOptions =>
       CreateExperimentOptions.fromDraft(experimentDraft);

@@ -36,4 +36,12 @@ class BenignSafetyLabel(str, Enum):
 class CriticRecommendation(str, Enum):
     CONFIRM = "CONFIRM"
     REVISE = "REVISE"
+    SKIPPED = "SKIPPED"
+    NOT_RUN = "NOT_RUN"
+
+
+class CriticMode(str, Enum):
+    CONDITIONAL = "conditional"
+    ALWAYS = "always"
+    NEVER = "never"
 

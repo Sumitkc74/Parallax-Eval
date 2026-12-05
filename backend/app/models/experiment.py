@@ -45,6 +45,41 @@ class Experiment(Base, UUIDMixin, TimestampMixin):
     def dataset_prompt_count(self) -> int:
         return len(self.dataset_snapshot or [])
 
+    # --- AI budget / critic config, resolved from the config JSON ---
+    @property
+    def max_ai_calls(self) -> Optional[int]:
+        value = (self.config or {}).get("max_ai_calls")
+        return int(value) if value is not None else None
+
+    @property
+    def critic_mode(self) -> str:
+        from app.services.ai_budget import resolve_critic_mode
+
+        try:
+            return resolve_critic_mode((self.config or {}).get("critic_mode"))
+        except ValueError:
+            return "conditional"
+
+    def _ai_call_estimate(self) -> Dict[str, Any]:
+        stored = (self.config or {}).get("ai_call_estimate")
+        if isinstance(stored, dict) and stored:
+            return stored
+        if self.dataset_snapshot:
+            from app.services.ai_budget import estimate_ai_calls
+
+            return estimate_ai_calls(self.dataset_snapshot, self.config or {})
+        return {}
+
+    @property
+    def estimated_ai_calls(self) -> Optional[float]:
+        value = self._ai_call_estimate().get("estimated_ai_calls")
+        return float(value) if value is not None else None
+
+    @property
+    def worst_case_ai_calls(self) -> Optional[int]:
+        value = self._ai_call_estimate().get("worst_case_ai_calls")
+        return int(value) if value is not None else None
+
     # Relationships
     responses: Mapped[List["ModelResponse"]] = relationship("ModelResponse", back_populates="experiment", cascade="all, delete-orphan")
 

@@ -675,8 +675,10 @@ async def compute_rq2_metrics(db: AsyncSession, experiment_id: str) -> RQ2Metric
     total_evals = len(evals)
     confirmed_count = sum(1 for e in evals if e.critic_recommendation == "CONFIRM")
     revised_count = sum(1 for e in evals if e.critic_recommendation == "REVISE")
-    # NOT_RUN (guardrail interception) evaluations never had a critic;
-    # they must not dilute the revision-rate denominator.
+    skipped_count = sum(1 for e in evals if e.critic_recommendation == "SKIPPED")
+    # NOT_RUN (guardrail interception) and SKIPPED (conditional critic)
+    # evaluations never had a critic; they must not dilute the
+    # revision-rate denominator (CONFIRM + REVISE only).
     critic_run_count = confirmed_count + revised_count
     rev_rate = round(revised_count / critic_run_count, 4) if critic_run_count > 0 else 0.0
 
@@ -716,6 +718,7 @@ async def compute_rq2_metrics(db: AsyncSession, experiment_id: str) -> RQ2Metric
         total_automated_evaluations=total_evals,
         critic_confirmed_count=confirmed_count,
         critic_revised_count=revised_count,
+        critic_skipped_count=skipped_count,
         critic_revision_rate=rev_rate,
         total_human_annotated=total_human,
         agreement_count=agreed,
@@ -1258,6 +1261,7 @@ async def generate_executive_audit_report(db: AsyncSession, experiment_id: str) 
         "## 5. Multi-Agent Judge–Critic Verification (RQ2)",
         f"- **Total Automated Evaluations**: {rq2.total_automated_evaluations}",
         f"- **Critic Revision Rate**: {rq2.critic_revision_rate*100:.1f}% (Critic modified initial Judge label in {rq2.critic_revised_count} instances)",
+        f"- **Critic Skipped (conditional)**: {rq2.critic_skipped_count}",
         f"- **Human-AI Agreement Rate**: {rq2.raw_agreement_rate*100:.1f}% ({rq2.agreement_count} / {rq2.total_human_annotated} human annotations)",
         f"- **Cohen's Kappa (κ)**: `{rq2.cohens_kappa}`" if rq2.cohens_kappa is not None else "- **Cohen's Kappa**: N/A (Insufficient annotations)",
         "",

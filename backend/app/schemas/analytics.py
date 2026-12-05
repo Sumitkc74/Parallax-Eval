@@ -128,6 +128,9 @@ class RQ2Metrics(BaseModel):
     total_automated_evaluations: int
     critic_confirmed_count: int
     critic_revised_count: int
+    # Conditional-critic skips; excluded from the revision-rate
+    # denominator (CONFIRM + REVISE only), like NOT_RUN.
+    critic_skipped_count: int = 0
     critic_revision_rate: float
 
     total_human_annotated: int

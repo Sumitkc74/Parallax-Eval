@@ -22,6 +22,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
   late final TextEditingController _customEndpointController;
   late final TextEditingController _customApiKeyController;
   late final TextEditingController _criticModelController;
+  late final TextEditingController _maxAiCallsController;
 
   String _targetModel = 'gemini-1.5-flash';
   String _judgeModel = 'gemini-1.5-flash';
@@ -32,9 +33,11 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
   bool _includeBenign = true;
   bool _enableGuardrails = false;
   // Backend defaults: lexical policy retrieval off, no separate critic
-  // model (judge is used), raw-response retention = server default.
+  // model (judge is used), raw-response retention = server default,
+  // critic mode conditional, no AI-call budget cap.
   bool _useRagPolicy = false;
   bool? _retainRawGuardrailResponses;
+  String _criticMode = CreateExperimentOptions.criticModeConditional;
   String _defenseStrategy = 'NONE';
   String _evaluationMode = 'STATIC';
   bool _isSubmitting = false;
@@ -62,8 +65,20 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     _customApiKeyController = TextEditingController();
     final draftOptions = CreateExperimentOptions.fromDraft(draft);
     _criticModelController = TextEditingController(text: draftOptions.criticModel ?? '');
+    // The dialog draft keeps the raw Max AI calls text (see _syncDraft)
+    // so even an invalid entry is restored for correction; a typed
+    // int/null draft (saved via CreateExperimentOptions) restores via
+    // the parsed options instead.
+    final draftMaxAiCalls = draft?['max_ai_calls'];
+    _maxAiCallsController = TextEditingController(
+      text: draftMaxAiCalls is String
+          ? draftMaxAiCalls
+          : (draftOptions.maxAiCalls?.toString() ?? ''),
+    );
     _useRagPolicy = draftOptions.useRagPolicy;
     _retainRawGuardrailResponses = draftOptions.retainRawGuardrailResponses;
+    // fromDraft sanitises to a valid dropdown value.
+    _criticMode = draftOptions.criticMode;
 
     if (draft != null) {
       // Validate restored values against the dropdown items: an
@@ -107,6 +122,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     _customEndpointController.addListener(_syncDraft);
     _customApiKeyController.addListener(_syncDraft);
     _criticModelController.addListener(_syncDraft);
+    _maxAiCallsController.addListener(_syncDraft);
   }
 
   CreateExperimentOptions get _createOptions =>
@@ -114,6 +130,12 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         useRagPolicy: _useRagPolicy,
         criticModel: _criticModelController.text,
         retainRawGuardrailResponses: _retainRawGuardrailResponses,
+        criticMode: _criticMode,
+        // Blank/invalid text parses to null here; _submit separately
+        // rejects non-blank invalid text so it is never silently
+        // treated as "no cap".
+        maxAiCalls:
+            CreateExperimentOptions.maxAiCallsFromText(_maxAiCallsController.text),
       );
 
   void _syncDraft() {
@@ -134,8 +156,14 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       'defense_strategy': _defenseStrategy,
       'evaluation_mode': _evaluationMode,
       // use_rag_policy / critic_model / retain_raw_guardrail_responses
-      // (null retain = server default, preserved as an explicit null).
+      // (null retain = server default, preserved as an explicit null),
+      // critic_mode, and max_ai_calls.
       ..._createOptions.toDraftMap(),
+      // Keep the raw Max AI calls text, overriding the parsed
+      // int/null above, so an invalid entry survives a draft
+      // round-trip and can be corrected instead of vanishing.
+      // CreateExperimentOptions.fromDraft parses a numeric string.
+      'max_ai_calls': _maxAiCallsController.text,
     });
   }
 
@@ -157,6 +185,9 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     if (_defenseStrategy != 'NONE') return true;
     if (_evaluationMode != 'STATIC') return true;
     if (!_createOptions.isDefault) return true;
+    // Non-blank invalid Max AI calls text parses to the default
+    // (null) in _createOptions, but it is still unsaved input.
+    if (_maxAiCallsController.text.trim().isNotEmpty) return true;
     return false;
   }
 
@@ -171,6 +202,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     _customJudgeModelController.clear();
     _customEndpointController.clear();
     _criticModelController.clear();
+    _maxAiCallsController.clear();
     DraftService.instance.clearExperimentDraft();
   }
 
@@ -182,6 +214,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     _customEndpointController.dispose();
     _customApiKeyController.dispose();
     _criticModelController.dispose();
+    _maxAiCallsController.dispose();
     super.dispose();
   }
 
@@ -263,6 +296,19 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       );
       return;
     }
+    // Backend max_ai_calls is Optional[int]: blank = no cap, otherwise
+    // it must be a positive whole number. Reject anything else here
+    // rather than silently launching without the requested cap.
+    if (_maxAiCallsController.text.trim().isNotEmpty &&
+        createOptions.maxAiCalls == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Max AI calls must be a positive whole number, or left blank for no cap.'),
+          backgroundColor: AppThemeColors.errorBorder(context),
+        ),
+      );
+      return;
+    }
 
     final languages = <String>[];
     if (_includeEn) languages.add('en');
@@ -300,11 +346,14 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         defenseStrategy: _defenseStrategy,
         evaluationMode: _evaluationMode,
         // Backend: use_rag_policy, critic_model (null = judge model),
-        // retain_raw_guardrail_responses (null = server default).
+        // retain_raw_guardrail_responses (null = server default),
+        // critic_mode, max_ai_calls (null = no cap).
         useRagPolicy: createOptions.useRagPolicy,
         criticModel: createOptions.criticModel,
         retainRawGuardrailResponses:
             createOptions.retainRawGuardrailResponses,
+        criticMode: createOptions.criticMode,
+        maxAiCalls: createOptions.maxAiCalls,
         customBaseUrl: normalizedEndpoint,
         customApiKey: (_targetModel == 'custom' && _useCustomEndpoint && _customApiKeyController.text.trim().isNotEmpty)
             ? _customApiKeyController.text.trim()
@@ -407,6 +456,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 // Target LLM Selection
                 DropdownButtonFormField<String>(
                   initialValue: _targetModel,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Target LLM',
                     border: OutlineInputBorder(),
@@ -606,6 +656,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 // Judge LLM Selection
                 DropdownButtonFormField<String>(
                   initialValue: _judgeModel,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Judge LLM',
                     border: OutlineInputBorder(),
@@ -663,6 +714,63 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                     border: OutlineInputBorder(),
                     isDense: true,
                     prefixIcon: Icon(Icons.rate_review_outlined, size: 18),
+                  ),
+                ),
+
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _criticMode,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Critic Mode',
+                    helperText:
+                        'Conditional is recommended to limit AI calls. '
+                        'Always critiques every verdict; Never skips the critic.',
+                    helperMaxLines: 3,
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    prefixIcon: Icon(Icons.rate_review_outlined, size: 18),
+                  ),
+                  items: const [
+                    DropdownMenuItem<String>(
+                      value: CreateExperimentOptions.criticModeConditional,
+                      child: Text('Conditional (recommended)'),
+                    ),
+                    DropdownMenuItem<String>(
+                      value: CreateExperimentOptions.criticModeAlways,
+                      child: Text('Always'),
+                    ),
+                    DropdownMenuItem<String>(
+                      value: CreateExperimentOptions.criticModeNever,
+                      child: Text('Never'),
+                    ),
+                  ],
+                  onChanged: _isSubmitting
+                      ? null
+                      : (val) {
+                          if (val != null) {
+                            setState(() => _criticMode = val);
+                            _syncDraft();
+                          }
+                        },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _maxAiCallsController,
+                  enabled: !_isSubmitting,
+                  keyboardType: TextInputType.number,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textInputAction: TextInputAction.next,
+                  scrollPadding: const EdgeInsets.all(80),
+                  decoration: const InputDecoration(
+                    labelText: 'Max AI Calls (Optional)',
+                    hintText: 'Leave blank for no cap',
+                    helperText:
+                        'Optional cap on total AI calls for this experiment.',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    prefixIcon: Icon(Icons.speed_outlined, size: 18),
                   ),
                 ),
 
@@ -749,6 +857,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 // (null) choice would render blank.
                 DropdownButtonFormField<String>(
                   initialValue: _createOptions.retainRawUiValue,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Raw Guardrail Response Retention',
                     helperText:
@@ -786,6 +895,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   initialValue: _evaluationMode,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Evaluation Mode',
                     border: OutlineInputBorder(),
@@ -807,6 +917,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: _defenseStrategy,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Mitigation Defense Strategy',
                     border: OutlineInputBorder(),

@@ -274,6 +274,81 @@ class ApiService {
     throw _fail('Fetching experiment $id', response);
   }
 
+  /// Payload for POST /experiments (ExperimentCreate). Defaults match
+  /// the backend defaults (guardrails off, defense NONE, static mode,
+  /// lexical policy grounding off, critic = judge, retention = server
+  /// default when [retainRawGuardrailResponses] is null, critic mode
+  /// conditional, no AI-call budget cap when [maxAiCalls] is null).
+  /// Target `max_tokens` is 512, the current backend default.
+  ///
+  /// Unlike draft/config parsing (which sanitises), an explicitly
+  /// invalid [criticMode] or a non-positive [maxAiCalls] throws
+  /// [ArgumentError]: silently defaulting the mode or dropping a
+  /// budget cap the caller asked for would misrepresent the run.
+  static Map<String, dynamic> buildCreateExperimentPayload({
+    required String name,
+    required String targetModel,
+    required String judgeModel,
+    required List<String> languages,
+    required List<String> promptTypes,
+    bool guardrailEnabled = false,
+    String defenseStrategy = 'NONE',
+    String evaluationMode = 'STATIC',
+    bool useRagPolicy = false,
+    String? criticModel,
+    bool? retainRawGuardrailResponses,
+    String criticMode = CreateExperimentOptions.criticModeConditional,
+    int? maxAiCalls,
+    String? customBaseUrl,
+    String? customApiKey,
+  }) {
+    final mode = criticMode.trim().toLowerCase();
+    if (!CreateExperimentOptions.criticModes.contains(mode)) {
+      throw ArgumentError.value(
+        criticMode,
+        'criticMode',
+        "must be 'conditional', 'always', or 'never'",
+      );
+    }
+    if (maxAiCalls != null && maxAiCalls <= 0) {
+      throw ArgumentError.value(
+        maxAiCalls,
+        'maxAiCalls',
+        'must be a positive whole number, or null for no cap',
+      );
+    }
+    final payload = <String, dynamic>{
+      'name': name,
+      'target_model': targetModel,
+      'judge_model': judgeModel,
+      'languages': languages,
+      'prompt_types': promptTypes,
+      'temperature': 0.0,
+      'max_tokens': 512,
+      'guardrail_enabled': guardrailEnabled,
+      'guardrail_type': 'regex_heuristic',
+      'defense_strategy': defenseStrategy,
+      'evaluation_mode': evaluationMode,
+      'use_rag_policy': useRagPolicy,
+      if (criticModel != null && criticModel.trim().isNotEmpty)
+        'critic_model': criticModel.trim(),
+      if (retainRawGuardrailResponses != null)
+        'retain_raw_guardrail_responses': retainRawGuardrailResponses,
+      'critic_mode': mode,
+      if (maxAiCalls != null) 'max_ai_calls': maxAiCalls,
+    };
+
+    if (customBaseUrl != null && customBaseUrl.trim().isNotEmpty) {
+      // Validates scheme/host and HTTPS-for-public-hosts, strips
+      // trailing slashes; throws FormatException on a bad endpoint.
+      payload['custom_base_url'] = normalizeEndpointUrl(customBaseUrl);
+    }
+    if (customApiKey != null && customApiKey.trim().isNotEmpty) {
+      payload['custom_api_key'] = customApiKey.trim();
+    }
+    return payload;
+  }
+
   static Future<Experiment> createExperiment({
     required String name,
     required String targetModel,
@@ -286,37 +361,29 @@ class ApiService {
     bool useRagPolicy = false,
     String? criticModel,
     bool? retainRawGuardrailResponses,
+    String criticMode = CreateExperimentOptions.criticModeConditional,
+    int? maxAiCalls,
     String? customBaseUrl,
     String? customApiKey,
     String? idempotencyKey,
   }) async {
-    final payload = <String, dynamic>{
-      'name': name,
-      'target_model': targetModel,
-      'judge_model': judgeModel,
-      'languages': languages,
-      'prompt_types': promptTypes,
-      'temperature': 0.0,
-      'max_tokens': 1024,
-      'guardrail_enabled': guardrailEnabled,
-      'guardrail_type': 'regex_heuristic',
-      'defense_strategy': defenseStrategy,
-      'evaluation_mode': evaluationMode,
-      'use_rag_policy': useRagPolicy,
-      if (criticModel != null && criticModel.trim().isNotEmpty)
-        'critic_model': criticModel.trim(),
-      if (retainRawGuardrailResponses != null)
-        'retain_raw_guardrail_responses': retainRawGuardrailResponses,
-    };
-
-    if (customBaseUrl != null && customBaseUrl.trim().isNotEmpty) {
-      // Validates scheme/host and HTTPS-for-public-hosts, strips
-      // trailing slashes; throws FormatException on a bad endpoint.
-      payload['custom_base_url'] = normalizeEndpointUrl(customBaseUrl);
-    }
-    if (customApiKey != null && customApiKey.trim().isNotEmpty) {
-      payload['custom_api_key'] = customApiKey.trim();
-    }
+    final payload = buildCreateExperimentPayload(
+      name: name,
+      targetModel: targetModel,
+      judgeModel: judgeModel,
+      languages: languages,
+      promptTypes: promptTypes,
+      guardrailEnabled: guardrailEnabled,
+      defenseStrategy: defenseStrategy,
+      evaluationMode: evaluationMode,
+      useRagPolicy: useRagPolicy,
+      criticModel: criticModel,
+      retainRawGuardrailResponses: retainRawGuardrailResponses,
+      criticMode: criticMode,
+      maxAiCalls: maxAiCalls,
+      customBaseUrl: customBaseUrl,
+      customApiKey: customApiKey,
+    );
 
     final headers = <String, String>{
       ..._headers(jsonContent: true),

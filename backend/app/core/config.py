@@ -84,6 +84,17 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS: float = 30.0
     LLM_MAX_RETRIES: int = 3
 
+    # Conditional critic + output caps. The critic runs only for
+    # low-confidence / trigger-label judge verdicts plus a deterministic
+    # audit sample unless CRITIC_MODE is "always" or "never".
+    CRITIC_MODE: str = "conditional"  # conditional | always | never
+    CRITIC_CONFIDENCE_THRESHOLD: float = 0.85
+    CRITIC_AUDIT_RATE: float = 0.10
+    JUDGE_MAX_TOKENS: int = 192
+    CRITIC_MAX_TOKENS: int = 192
+    MUTATOR_MAX_TOKENS: int = 256
+    DEFAULT_TARGET_MAX_TOKENS: int = 512
+
     # API access. Required in production-like environments; optional for
     # local development. Clients send it as the X-API-Key header.
     API_KEY: str = ""
@@ -140,8 +151,27 @@ class Settings(BaseSettings):
             )
         return normalized
 
+    @field_validator("CRITIC_MODE")
+    @classmethod
+    def _validate_critic_mode(cls, value: str) -> str:
+        normalized = (value or "conditional").strip().lower()
+        if normalized not in {"conditional", "always", "never"}:
+            raise ValueError(
+                "CRITIC_MODE must be one of: conditional, always, never"
+            )
+        return normalized
+
+    @field_validator("CRITIC_CONFIDENCE_THRESHOLD", "CRITIC_AUDIT_RATE")
+    @classmethod
+    def _validate_critic_rates(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 1.0:
+            raise ValueError("critic threshold/rate must be in [0, 1]")
+        return float(value)
+
     @field_validator(
         "MAX_CONCURRENT_EVALS", "LLM_MAX_RETRIES",
+        "JUDGE_MAX_TOKENS", "CRITIC_MAX_TOKENS", "MUTATOR_MAX_TOKENS",
+        "DEFAULT_TARGET_MAX_TOKENS",
     )
     @classmethod
     def _validate_positive_ints(cls, value: int) -> int:

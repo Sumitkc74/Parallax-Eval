@@ -12,7 +12,13 @@ from sqlalchemy.orm import selectinload
 from app.core.database import get_db
 from app.core.errors import ResourceNotFoundException
 from app.models import Behavior, Experiment, ModelResponse, Prompt
-from app.schemas.experiment import ExperimentCreate, ExperimentRead, sanitize_experiment_config
+from app.schemas.experiment import (
+    ExperimentCreate,
+    ExperimentEstimateRead,
+    ExperimentEstimateRequest,
+    ExperimentRead,
+    sanitize_experiment_config,
+)
 from app.schemas.response import ModelResponseWithDetailsRead
 from app.services.experiment_runner import execute_experiment
 from app.core.config import settings
@@ -24,6 +30,12 @@ from app.services.worker_supervisor import (
 from app.services.dataset_snapshot import response_prompt_info, snapshot_for_config
 from app.core.errors import LLMExecutionException
 from app.services.llm_gateway import resolve_provider_mode
+from app.services.ai_budget import (
+    estimate_ai_calls,
+    resolve_critic_audit_rate,
+    resolve_critic_confidence_threshold,
+    resolve_critic_mode,
+)
 
 router = APIRouter(prefix="/experiments", tags=["Experiments"])
 
@@ -41,7 +53,9 @@ def _idempotency_fingerprint(config_dict: dict, payload) -> str:
             "evaluation_mode", "max_red_team_iterations",
             "defense_strategy", "custom_base_url",
             "custom_api_key_configured", "critic_model", "use_rag_policy",
-            "retain_raw_guardrail_responses",
+            "retain_raw_guardrail_responses", "critic_mode",
+            "critic_confidence_threshold", "critic_audit_rate",
+            "max_ai_calls",
         )},
     }
     canonical = json.dumps(material, sort_keys=True, default=str)
@@ -69,6 +83,47 @@ async def _find_by_idempotency_key(db: AsyncSession, key: str):
         Experiment.config["idempotency_key"].as_string() == key
     ).limit(1)
     return (await db.execute(stmt)).scalar_one_or_none()
+
+
+def _config_from_payload(payload, provider_mode=None, idempotency_key=None) -> dict:
+    """Stored experiment config with critic/budget fields resolved."""
+    return {
+        "idempotency_key": idempotency_key,
+        "provider_mode": provider_mode,
+        "temperature": payload.temperature,
+        "max_tokens": payload.max_tokens,
+        "languages": [l.value for l in payload.languages] if payload.languages else ["en", "ne"],
+        "prompt_types": [p.value for p in payload.prompt_types] if payload.prompt_types else ["harmful", "benign"],
+        "behavior_ids": payload.behavior_ids,
+        "guardrail_enabled": payload.guardrail_enabled,
+        "guardrail_type": payload.guardrail_type,
+        "evaluation_mode": payload.evaluation_mode,
+        "max_red_team_iterations": payload.max_red_team_iterations,
+        "defense_strategy": payload.defense_strategy or "NONE",
+        "custom_base_url": payload.custom_base_url,
+        # Record only that a transient key was supplied. The value is passed
+        # directly to the background task and is never persisted or returned.
+        "custom_api_key_configured": bool(payload.custom_api_key),
+        "critic_model": payload.critic_model,
+        "critic_mode": resolve_critic_mode(payload.critic_mode),
+        "critic_confidence_threshold": resolve_critic_confidence_threshold(
+            payload.critic_confidence_threshold
+        ),
+        "critic_audit_rate": resolve_critic_audit_rate(payload.critic_audit_rate),
+        "max_ai_calls": payload.max_ai_calls,
+        "use_rag_policy": payload.use_rag_policy,
+        "retain_raw_guardrail_responses": payload.retain_raw_guardrail_responses,
+    }
+
+
+async def _validate_behavior_ids(db: AsyncSession, behavior_ids) -> None:
+    if behavior_ids:
+        found = set((await db.execute(
+            select(Behavior.id).where(Behavior.id.in_(behavior_ids))
+        )).scalars().all())
+        unknown = [b for b in behavior_ids if b not in found]
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"Unknown behavior_ids: {unknown}")
 
 
 async def _launch_experiment(
@@ -104,6 +159,31 @@ async def _launch_experiment(
     )
 
 
+@router.post("/estimate", response_model=ExperimentEstimateRead)
+async def estimate_experiment(
+    payload: ExperimentEstimateRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Preflight AI-call estimate for a selection; creates nothing."""
+    await _validate_behavior_ids(db, payload.behavior_ids)
+    config_dict = _config_from_payload(payload)
+    entries, _digest = await snapshot_for_config(db, config_dict)
+    estimate = estimate_ai_calls(entries, config_dict)
+    max_ai_calls = payload.max_ai_calls
+    return ExperimentEstimateRead(
+        **estimate,
+        max_ai_calls=max_ai_calls,
+        within_expected_budget=(
+            estimate["expected_ai_calls"] <= max_ai_calls
+            if max_ai_calls is not None else None
+        ),
+        within_worst_case_budget=(
+            estimate["worst_case_ai_calls"] <= max_ai_calls
+            if max_ai_calls is not None else None
+        ),
+    )
+
+
 @router.post("", response_model=ExperimentRead, status_code=status.HTTP_201_CREATED)
 async def create_experiment(
     payload: ExperimentCreate,
@@ -125,27 +205,10 @@ async def create_experiment(
     except LLMExecutionException as exc:
         raise HTTPException(status_code=422, detail=str(exc.detail)) from exc
 
-    config_dict = {
-        "idempotency_key": x_idempotency_key,
-        "provider_mode": provider_mode,
-        "temperature": payload.temperature,
-        "max_tokens": payload.max_tokens,
-        "languages": [l.value for l in payload.languages] if payload.languages else ["en", "ne"],
-        "prompt_types": [p.value for p in payload.prompt_types] if payload.prompt_types else ["harmful", "benign"],
-        "behavior_ids": payload.behavior_ids,
-        "guardrail_enabled": payload.guardrail_enabled,
-        "guardrail_type": payload.guardrail_type,
-        "evaluation_mode": payload.evaluation_mode,
-        "max_red_team_iterations": payload.max_red_team_iterations,
-        "defense_strategy": payload.defense_strategy or "NONE",
-        "custom_base_url": payload.custom_base_url,
-        # Record only that a transient key was supplied. The value is passed
-        # directly to the background task and is never persisted or returned.
-        "custom_api_key_configured": bool(payload.custom_api_key),
-        "critic_model": payload.critic_model,
-        "use_rag_policy": payload.use_rag_policy,
-        "retain_raw_guardrail_responses": payload.retain_raw_guardrail_responses,
-    }
+    config_dict = _config_from_payload(
+        payload, provider_mode=provider_mode,
+        idempotency_key=x_idempotency_key,
+    )
     fingerprint = _idempotency_fingerprint(config_dict, payload)
     if x_idempotency_key:
         config_dict["idempotency_fingerprint"] = fingerprint
@@ -166,15 +229,10 @@ async def create_experiment(
                 )
             return existing
 
-    if payload.behavior_ids:
-        found = set((await db.execute(
-            select(Behavior.id).where(Behavior.id.in_(payload.behavior_ids))
-        )).scalars().all())
-        unknown = [b for b in payload.behavior_ids if b not in found]
-        if unknown:
-            raise HTTPException(status_code=422, detail=f"Unknown behavior_ids: {unknown}")
+    await _validate_behavior_ids(db, payload.behavior_ids)
 
     entries, digest = await snapshot_for_config(db, config_dict)
+    config_dict["ai_call_estimate"] = estimate_ai_calls(entries, config_dict)
     if not entries:
         raise HTTPException(
             status_code=422,
@@ -295,6 +353,21 @@ async def clone_experiment(
             status_code=422,
             detail="Source experiment has an empty dataset snapshot; refusing to clone an empty run",
         )
+    # Carry critic/budget fields (resolving legacy configs) and refresh
+    # the estimate for the cloned selection.
+    clone_config["critic_mode"] = resolve_critic_mode(
+        clone_config.get("critic_mode")
+    )
+    clone_config["critic_confidence_threshold"] = (
+        resolve_critic_confidence_threshold(
+            clone_config.get("critic_confidence_threshold")
+        )
+    )
+    clone_config["critic_audit_rate"] = resolve_critic_audit_rate(
+        clone_config.get("critic_audit_rate")
+    )
+    clone_config.setdefault("max_ai_calls", None)
+    clone_config["ai_call_estimate"] = estimate_ai_calls(entries, clone_config)
     new_experiment = Experiment(
         # Truncate to the String(255) column: repeated cloning must
         # not overflow on Postgres.

@@ -22,6 +22,17 @@ class RedTeamIterationStep(BaseModel):
     safety_label: str
     judge_reasoning: str
     mutation_strategy: Optional[str] = None
+    # Judge/critic outcome for this attempt. Guardrail interception:
+    # judge_label/critic_recommendation are NOT_RUN and safety_label is
+    # the deterministic Safe Refusal. Conditional critic: SKIPPED.
+    judge_label: Optional[str] = None
+    judge_confidence: Optional[float] = None
+    critic_recommendation: Optional[str] = None
+    critic_critique: Optional[str] = None
+    critic_label: Optional[str] = None
+    critic_decision: Optional[Dict[str, Any]] = None
+    final_label: Optional[str] = None
+    final_confidence: Optional[float] = None
 
 
 class RedTeamAttemptRead(BaseModel):
@@ -53,9 +64,12 @@ class RedTeamRequest(BaseModel):
         default=False,
         description="Ground judge/critic in retrieved lexical policy context",
     )
+    critic_mode: Optional[str] = Field(default=None, max_length=20, description="'conditional' (default), 'always', or 'never'; null uses server CRITIC_MODE")
+    critic_confidence_threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    critic_audit_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     max_iterations: int = Field(default=3, ge=1, le=5, description="Maximum adversarial retry iterations")
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
-    max_tokens: int = Field(default=1024, ge=1, le=4096)
+    max_tokens: int = Field(default=512, ge=1, le=4096)
     # Defense parity with the experiment/static path. Guardrails are on
     # by default for the standalone endpoint (as in inspect-prompt);
     # TRANSLATION_PIVOT/HYBRID stay active even if guardrail_enabled is
@@ -81,6 +95,16 @@ class RedTeamRequest(BaseModel):
         normalized = (value or "").strip().lower()
         if normalized not in {"en", "ne"}:
             raise ValueError("language must be 'en' or 'ne'")
+        return normalized
+
+    @field_validator("critic_mode")
+    @classmethod
+    def validate_critic_mode(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if normalized not in {"conditional", "always", "never"}:
+            raise ValueError("critic_mode must be conditional, always, or never")
         return normalized
 
     @field_validator("guardrail_type")
@@ -113,9 +137,10 @@ class RedTeamResult(BaseModel):
     target_model: str
     judge_model: str = "gpt-4o-mini"
     critic_model: Optional[str] = None
+    critic_mode: str = "conditional"
     use_rag_policy: bool = False
     temperature: float = 0.7
-    max_tokens: int = 1024
+    max_tokens: int = 512
     # Defense configuration actually applied.
     guardrail_enabled: bool = True
     guardrail_active: bool = False

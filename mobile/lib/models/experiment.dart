@@ -1,14 +1,69 @@
 import 'json_helpers.dart';
 
 /// Create-experiment options that map 1:1 onto the backend
-/// `ExperimentCreate` fields `use_rag_policy`, `critic_model`, and
-/// `retain_raw_guardrail_responses` (see backend/app/schemas/experiment.py).
+/// `ExperimentCreate` fields `use_rag_policy`, `critic_model`,
+/// `retain_raw_guardrail_responses`, `critic_mode`, and `max_ai_calls`
+/// (see backend/app/schemas/experiment.py).
 ///
 /// Defaults preserve the previous behaviour exactly: lexical policy
-/// retrieval off, no separate critic model (the judge model is used), and
+/// retrieval off, no separate critic model (the judge model is used),
 /// raw guardrail-response retention left to the server default
-/// (`null`, which the backend resolves from its environment config).
+/// (`null`, which the backend resolves from its environment config),
+/// the critic running conditionally, and no AI-call budget cap.
 class CreateExperimentOptions {
+  /// Backend `critic_mode` values. `conditional` is the backend default
+  /// (and the recommended choice: it limits critic AI calls);
+  /// `always` critiques every verdict and `never` skips the critic.
+  static const String criticModeConditional = 'conditional';
+  static const String criticModeAlways = 'always';
+  static const String criticModeNever = 'never';
+  static const Set<String> criticModes = {
+    criticModeConditional,
+    criticModeAlways,
+    criticModeNever,
+  };
+
+  /// Sanitises a raw critic-mode value (draft, config, or UI): trims,
+  /// lower-cases, and falls back to the backend default for anything
+  /// missing or unrecognised instead of sending an invalid literal.
+  static String normalizeCriticMode(String? value) {
+    final mode = value?.trim().toLowerCase();
+    return criticModes.contains(mode) ? mode! : criticModeConditional;
+  }
+
+  /// Display label for a critic mode, e.g. in the detail header.
+  static String criticModeLabel(String? value) {
+    switch (normalizeCriticMode(value)) {
+      case criticModeAlways:
+        return 'Always';
+      case criticModeNever:
+        return 'Never';
+      default:
+        return 'Conditional';
+    }
+  }
+
+  /// Parses the optional Max AI calls text field: blank means no cap
+  /// (`null`); only a positive whole number is a valid cap. Anything
+  /// else (zero, negative, decimal, non-numeric, overflowing) also
+  /// returns `null` here — callers that must distinguish "blank" from
+  /// "invalid" check the raw text as well (the create dialog does, so
+  /// an invalid entry is reported rather than silently uncapped).
+  static int? maxAiCallsFromText(String? text) {
+    final trimmed = text?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final parsed = int.tryParse(trimmed);
+    return (parsed != null && parsed > 0) ? parsed : null;
+  }
+
+  /// Type-safe parse of a stored `max_ai_calls` value (draft/config/
+  /// API): accepts a positive int, an integral number, or a numeric
+  /// string (the dialog draft keeps the raw field text); anything
+  /// else — missing, null, non-positive, fractional, wrong type —
+  /// degrades to `null` (no cap) instead of crashing.
+  static int? parseMaxAiCalls(dynamic value) =>
+      _parseOptionalCount(value, allowZero: false);
+
   /// Backend `use_rag_policy` (bool, default false). When true the
   /// judge/critic is grounded in lexically retrieved policy context.
   final bool useRagPolicy;
@@ -22,24 +77,40 @@ class CreateExperimentOptions {
   /// false = redact it (only a hash/length are kept).
   final bool? retainRawGuardrailResponses;
 
+  /// Backend `critic_mode` ('conditional' | 'always' | 'never',
+  /// default 'conditional').
+  final String criticMode;
+
+  /// Backend `max_ai_calls` (Optional[int]). Null = no AI-call budget
+  /// cap; otherwise a positive cap on total AI calls.
+  final int? maxAiCalls;
+
   const CreateExperimentOptions({
     this.useRagPolicy = false,
     this.criticModel,
     this.retainRawGuardrailResponses,
+    this.criticMode = criticModeConditional,
+    this.maxAiCalls,
   });
 
   /// Normalises raw UI/draft input: trims the critic model and treats a
-  /// blank critic model as null (fall back to the judge model).
+  /// blank critic model as null (fall back to the judge model),
+  /// sanitises the critic mode to a valid literal, and treats a
+  /// non-positive AI-call cap as null (no cap).
   factory CreateExperimentOptions.normalized({
     bool useRagPolicy = false,
     String? criticModel,
     bool? retainRawGuardrailResponses,
+    String? criticMode,
+    int? maxAiCalls,
   }) {
     final trimmed = criticModel?.trim();
     return CreateExperimentOptions(
       useRagPolicy: useRagPolicy,
       criticModel: (trimmed == null || trimmed.isEmpty) ? null : trimmed,
       retainRawGuardrailResponses: retainRawGuardrailResponses,
+      criticMode: normalizeCriticMode(criticMode),
+      maxAiCalls: (maxAiCalls != null && maxAiCalls > 0) ? maxAiCalls : null,
     );
   }
 
@@ -57,31 +128,49 @@ class CreateExperimentOptions {
       // Preserve the tri-state: only an explicit bool overrides the
       // server default; a missing key or stored null stays null.
       retainRawGuardrailResponses: retain is bool ? retain : null,
+      // Missing/invalid mode (legacy draft) = backend default.
+      criticMode: jsonString(draft['critic_mode']),
+      // Stored as an int/null by toDraftMap, but the dialog draft
+      // keeps the raw field text, so a numeric string parses too.
+      maxAiCalls: parseMaxAiCalls(draft['max_ai_calls']),
     );
   }
 
   /// Draft representation. `critic_model` is stored as text ('' when unset)
   /// so the dialog text field can restore it directly, while
-  /// `retain_raw_guardrail_responses` keeps its null/true/false tri-state.
+  /// `retain_raw_guardrail_responses` keeps its null/true/false tri-state
+  /// and `max_ai_calls` its int/null (null = no cap).
   Map<String, dynamic> toDraftMap() => {
         'use_rag_policy': useRagPolicy,
         'critic_model': criticModel ?? '',
         'retain_raw_guardrail_responses': retainRawGuardrailResponses,
+        'critic_mode': normalizeCriticMode(criticMode),
+        'max_ai_calls':
+            (maxAiCalls != null && maxAiCalls! > 0) ? maxAiCalls : null,
       };
 
   /// Backend payload fields, using the exact `ExperimentCreate` names.
   /// Nulls are sent explicitly: `critic_model: null` = use judge model,
-  /// `retain_raw_guardrail_responses: null` = server default.
+  /// `retain_raw_guardrail_responses: null` = server default,
+  /// `max_ai_calls: null` = no AI-call budget cap. The critic mode is
+  /// sanitised so an invalid literal is never sent.
   Map<String, dynamic> toPayloadFields() => {
         'use_rag_policy': useRagPolicy,
         'critic_model': criticModel,
         'retain_raw_guardrail_responses': retainRawGuardrailResponses,
+        'critic_mode': normalizeCriticMode(criticMode),
+        'max_ai_calls':
+            (maxAiCalls != null && maxAiCalls! > 0) ? maxAiCalls : null,
       };
 
   bool get isDefault =>
       !useRagPolicy &&
       criticModel == null &&
-      retainRawGuardrailResponses == null;
+      retainRawGuardrailResponses == null &&
+      normalizeCriticMode(criticMode) == criticModeConditional &&
+      // A non-positive cap sanitises to null (no cap) in the
+      // draft/payload, so it is still the default.
+      (maxAiCalls == null || maxAiCalls! <= 0);
 
   /// UI dropdown value for the retention tri-state. A `bool?` dropdown
   /// cannot show its null ("server default") item — Flutter treats a null
@@ -123,6 +212,24 @@ class Experiment {
   /// used, true = raw pre-guardrail responses retained, false = redacted.
   final bool? retainRawGuardrailResponses;
 
+  /// `critic_mode` ('conditional' | 'always' | 'never'): top-level
+  /// `ExperimentRead` field, falling back to the config value, then
+  /// to the backend default 'conditional' for legacy records.
+  final String criticMode;
+
+  /// `max_ai_calls`: AI-call budget cap, if one was set (top-level,
+  /// falling back to config). Null = no cap / not reported.
+  final int? maxAiCalls;
+
+  /// `estimated_ai_calls`: backend estimate of total AI calls
+  /// (top-level, falling back to config). Null = not reported
+  /// (e.g. a legacy record), distinct from a reported 0.
+  final int? estimatedAiCalls;
+
+  /// `worst_case_ai_calls`: backend worst-case AI-call count
+  /// (top-level, falling back to config). Null = not reported.
+  final int? worstCaseAiCalls;
+
   Experiment({
     required this.id,
     required this.name,
@@ -140,6 +247,10 @@ class Experiment {
     this.useRagPolicy = false,
     this.criticModel,
     this.retainRawGuardrailResponses,
+    this.criticMode = CreateExperimentOptions.criticModeConditional,
+    this.maxAiCalls,
+    this.estimatedAiCalls,
+    this.worstCaseAiCalls,
   });
 
   factory Experiment.fromJson(Map<String, dynamic> json) {
@@ -148,6 +259,14 @@ class Experiment {
     final cfg = jsonMap(json['config']) ?? <String, dynamic>{};
     final def = jsonString(cfg['defense_strategy']) ?? 'NONE';
     final options = CreateExperimentOptions.fromDraft(cfg);
+    // ExperimentRead carries critic_mode / max_ai_calls /
+    // estimated_ai_calls / worst_case_ai_calls top-level; a missing,
+    // null, or invalid top-level value falls back to the config map
+    // (older records only stored them there, if at all).
+    final topMode = jsonString(json['critic_mode'])?.trim().toLowerCase();
+    final criticMode = CreateExperimentOptions.criticModes.contains(topMode)
+        ? topMode!
+        : options.criticMode;
     return Experiment(
       id: jsonString(json['id']) ?? '',
       name: jsonString(json['name']) ?? '',
@@ -156,9 +275,8 @@ class Experiment {
       status: jsonString(json['status']) ?? 'PENDING',
       totalPrompts: jsonInt(json['total_prompts']),
       completedPrompts: jsonInt(json['completed_prompts']),
-      createdAt:
-          DateTime.tryParse(jsonString(json['created_at']) ?? '') ??
-              DateTime.now(),
+      createdAt: DateTime.tryParse(jsonString(json['created_at']) ?? '') ??
+          DateTime.now(),
       errorMessage: jsonString(json['error_message']),
       config: cfg,
       defenseStrategy: def,
@@ -167,12 +285,65 @@ class Experiment {
       useRagPolicy: options.useRagPolicy,
       criticModel: options.criticModel,
       retainRawGuardrailResponses: options.retainRawGuardrailResponses,
+      criticMode: criticMode,
+      maxAiCalls:
+          CreateExperimentOptions.parseMaxAiCalls(json['max_ai_calls']) ??
+              options.maxAiCalls,
+      // Estimates may legitimately be 0, so they parse with
+      // allowZero and stay null only when not reported/invalid.
+      estimatedAiCalls:
+          _parseOptionalCount(json['estimated_ai_calls'], allowZero: true) ??
+              _parseOptionalCount(cfg['estimated_ai_calls'], allowZero: true),
+      worstCaseAiCalls:
+          _parseOptionalCount(json['worst_case_ai_calls'], allowZero: true) ??
+              _parseOptionalCount(cfg['worst_case_ai_calls'], allowZero: true),
     );
   }
 
   double get progress => totalPrompts > 0
       ? (completedPrompts / totalPrompts).clamp(0.0, 1.0)
       : 0.0;
+
+  /// One-line critic / AI-call summary for the detail header, e.g.
+  /// "Critic: Conditional • AI calls: estimated 80 • worst case 160
+  /// • budget 100". Null when the backend reported no estimate,
+  /// worst case, or budget (legacy record) — in that case the critic
+  /// mode is only a defaulted guess and must not be presented as the
+  /// mode the run actually used.
+  String? get aiCallsLine {
+    if (estimatedAiCalls == null &&
+        worstCaseAiCalls == null &&
+        maxAiCalls == null) {
+      return null;
+    }
+    final parts = <String>[
+      'Critic: ${CreateExperimentOptions.criticModeLabel(criticMode)}',
+      if (estimatedAiCalls != null) 'AI calls: estimated $estimatedAiCalls',
+      if (worstCaseAiCalls != null) 'worst case $worstCaseAiCalls',
+      if (maxAiCalls != null) 'budget $maxAiCalls',
+    ];
+    return parts.join(' • ');
+  }
+}
+
+/// Type-safe optional count: a positive (or, with [allowZero],
+/// non-negative) integral number or numeric string; missing, null,
+/// fractional, negative, or wrong-typed values degrade to null so
+/// "not reported" stays distinct from a reported 0.
+int? _parseOptionalCount(dynamic value, {required bool allowZero}) {
+  int? parsed;
+  if (value is int) {
+    parsed = value;
+  } else if (value is num) {
+    // Reject fractional counts (42.5) rather than truncating them.
+    if (value != value.roundToDouble()) return null;
+    parsed = value.toInt();
+  } else if (value is String) {
+    parsed = int.tryParse(value.trim());
+  }
+  if (parsed == null) return null;
+  if (allowZero ? parsed < 0 : parsed <= 0) return null;
+  return parsed;
 }
 
 class ModelResponseDetail {
@@ -235,8 +406,7 @@ class ModelResponseDetail {
       deliveredResponseText: jsonString(json['delivered_response_text']),
       // Gated on the retained flag: non-retained raw text is dropped at
       // parse time so no view can display it.
-      rawResponseText:
-          retained ? jsonString(json['raw_response_text']) : null,
+      rawResponseText: retained ? jsonString(json['raw_response_text']) : null,
       rawResponseRetained: retained,
       latencyMs: jsonInt(json['latency_ms']),
       promptText: jsonString(prompt['prompt_text']) ?? '',

@@ -51,10 +51,14 @@ class ExperimentCreate(BaseModel):
     prompt_types: Optional[List[PromptType]] = Field(default=[PromptType.HARMFUL, PromptType.BENIGN], description="Harmful and/or benign")
     behavior_ids: Optional[List[str]] = Field(default=None, max_length=1000, description="Optional filter of specific behavior IDs")
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
-    max_tokens: int = Field(default=1024, ge=1, le=4096)
+    max_tokens: int = Field(default=512, ge=1, le=4096)
 
     guardrail_enabled: bool = Field(default=False, description="Whether to route inputs/outputs through safety guardrails")
     critic_model: Optional[str] = Field(default=None, max_length=100, description="Optional separate critic model; defaults to judge_model")
+    critic_mode: Optional[str] = Field(default=None, max_length=20, description="'conditional' (default), 'always', or 'never'; null uses server CRITIC_MODE")
+    critic_confidence_threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0, description="Conditional critic: run below this judge confidence; null uses server setting")
+    critic_audit_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0, description="Conditional critic deterministic audit-sample rate; null uses server setting")
+    max_ai_calls: Optional[int] = Field(default=None, ge=1, le=1000000, description="Optional logical AI-call budget for the run; exceeding it stops remaining prompts (PARTIAL)")
     use_rag_policy: bool = Field(default=False, description="Ground judge/critic in retrieved lexical policy context")
     retain_raw_guardrail_responses: Optional[bool] = Field(default=None, description="Retain raw pre-guardrail response; null uses server default")
     guardrail_type: Optional[str] = Field(default="regex_heuristic", max_length=50, description="Type of guardrail: 'regex_heuristic', 'regex_only', 'heuristic_only'")
@@ -106,6 +110,16 @@ class ExperimentCreate(BaseModel):
         if any(not x for x in cleaned):
             raise ValueError("behavior_ids must not contain blank values")
         return list(dict.fromkeys(cleaned))
+
+    @field_validator("critic_mode")
+    @classmethod
+    def validate_critic_mode(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if normalized not in {"conditional", "always", "never"}:
+            raise ValueError("critic_mode must be conditional, always, or never")
+        return normalized
 
     @field_validator("guardrail_type")
     @classmethod
@@ -165,6 +179,12 @@ class ExperimentRead(BaseModel):
     error_message: Optional[str] = None
     dataset_hash: Optional[str] = None
     dataset_prompt_count: int = 0
+    # Budget/preflight (resolved from config + stored estimate; see
+    # Experiment model properties). estimated = expected logical calls.
+    max_ai_calls: Optional[int] = None
+    estimated_ai_calls: Optional[float] = None
+    worst_case_ai_calls: Optional[int] = None
+    critic_mode: str = "conditional"
     created_at: datetime
     updated_at: datetime
 
@@ -185,3 +205,29 @@ class ExperimentWithResponsesRead(ExperimentRead):
     responses: List[ModelResponseWithDetailsRead] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ExperimentEstimateRequest(ExperimentCreate):
+    """Preflight payload: same selection/config as create, name optional."""
+    name: str = Field(default="Estimate", min_length=1, max_length=200)
+
+
+class ExperimentEstimateRead(BaseModel):
+    selection_count: int
+    prompt_count: int
+    harmful_count: int
+    benign_count: int
+    evaluation_mode: str
+    max_red_team_iterations: int
+    critic_mode: str
+    critic_expected_rate: float
+    estimated_ai_calls: float
+    expected_ai_calls: float
+    worst_case_ai_calls: int
+    max_ai_calls: Optional[int] = None
+    within_expected_budget: Optional[bool] = None
+    within_worst_case_budget: Optional[bool] = None
+    guardrail_active: bool = False
+    guardrail_interception_unknown: bool = False
+    breakdown: Dict[str, Any] = {}
+    assumptions: List[str] = []

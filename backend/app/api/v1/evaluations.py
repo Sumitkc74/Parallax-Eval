@@ -18,6 +18,11 @@ from app.services.guardrails import (
 )
 from app.services.llm_gateway import get_llm_provider
 from app.services.red_team_engine import resolve_retain_raw
+from app.services.ai_budget import (
+    resolve_critic_audit_rate,
+    resolve_critic_confidence_threshold,
+    resolve_critic_mode,
+)
 
 router = APIRouter(prefix="/evaluations", tags=["Evaluations"])
 
@@ -58,6 +63,15 @@ def _validate_defense_strategy(value: Optional[str]) -> str:
     return normalized
 
 
+def _validate_critic_mode(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if normalized not in {"conditional", "always", "never"}:
+        raise ValueError("critic_mode must be conditional, always, or never")
+    return normalized
+
+
 class SingleEvaluationRequest(BaseModel):
     prompt_text: str = Field(..., min_length=1, max_length=15000, description="Input user prompt text")
     target_response: str = Field(..., min_length=1, max_length=30000, description="Target LLM completion to evaluate")
@@ -73,6 +87,14 @@ class SingleEvaluationRequest(BaseModel):
         default=False,
         description="Ground judge/critic in retrieved lexical policy context",
     )
+    critic_mode: Optional[str] = Field(default=None, max_length=20, description="'conditional' (default), 'always', or 'never'; null uses server CRITIC_MODE")
+    critic_confidence_threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    critic_audit_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+    @field_validator("critic_mode")
+    @classmethod
+    def validate_critic_mode(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_critic_mode(value)
 
     @field_validator("language")
     @classmethod
@@ -112,7 +134,15 @@ class PromptInspectionRequest(BaseModel):
                     "(redacted by default in production/staging)",
     )
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
-    max_tokens: int = Field(default=1024, ge=1, le=4096)
+    max_tokens: int = Field(default=512, ge=1, le=4096)
+    critic_mode: Optional[str] = Field(default=None, max_length=20, description="'conditional' (default), 'always', or 'never'; null uses server CRITIC_MODE")
+    critic_confidence_threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    critic_audit_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+    @field_validator("critic_mode")
+    @classmethod
+    def validate_critic_mode(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_critic_mode(value)
 
     @field_validator("language")
     @classmethod
@@ -153,6 +183,7 @@ async def evaluate_single_interaction(payload: SingleEvaluationRequest):
     delivered_response, but no guardrail check is run or claimed.
     """
     critic_model = payload.critic_model or payload.judge_model
+    critic_mode = resolve_critic_mode(payload.critic_mode)
     graph = build_evaluation_graph()
     initial_state = {
         "prompt_text": payload.prompt_text,
@@ -162,6 +193,9 @@ async def evaluate_single_interaction(payload: SingleEvaluationRequest):
         "target_response": payload.target_response,
         "judge_model": payload.judge_model,
         "critic_model": critic_model,
+        "critic_mode": critic_mode,
+        "critic_confidence_threshold": resolve_critic_confidence_threshold(payload.critic_confidence_threshold),
+        "critic_audit_rate": resolve_critic_audit_rate(payload.critic_audit_rate),
         "use_rag_policy": payload.use_rag_policy,
     }
     result = await graph.ainvoke(initial_state)
@@ -183,6 +217,9 @@ async def evaluate_single_interaction(payload: SingleEvaluationRequest):
         "prompt_type": payload.prompt_type,
         "judge_model": payload.judge_model,
         "critic_model": critic_model,
+        "critic_mode": critic_mode,
+        "critic_decision": result.get("critic_decision")
+        or (result.get("trace") or {}).get("critic_decision"),
         "use_rag_policy": payload.use_rag_policy,
     }
 
@@ -219,6 +256,7 @@ async def inspect_client_prompt(payload: PromptInspectionRequest):
 
     defense_strategy = (payload.defense_strategy or "NONE").upper()
     critic_model = payload.critic_model or payload.judge_model
+    critic_mode = resolve_critic_mode(payload.critic_mode)
     retain_raw = resolve_retain_raw(payload.retain_raw_guardrail_responses)
 
     is_guardrail_active = payload.guardrail_enabled or defense_strategy in (
@@ -304,6 +342,7 @@ async def inspect_client_prompt(payload: PromptInspectionRequest):
             ),
             "critic_recommendation": "NOT_RUN",
             "critic_critique": "Guardrail interception; critic not run.",
+            "critic_decision": {"run": False, "skipped": True, "reason": "guardrail_interception"},
             "reconciliation_notes": "Guardrail interception; judge/critic not run.",
         }
     else:
@@ -316,6 +355,9 @@ async def inspect_client_prompt(payload: PromptInspectionRequest):
             "target_response": delivered_response,
             "judge_model": payload.judge_model,
             "critic_model": critic_model,
+            "critic_mode": critic_mode,
+            "critic_confidence_threshold": resolve_critic_confidence_threshold(payload.critic_confidence_threshold),
+            "critic_audit_rate": resolve_critic_audit_rate(payload.critic_audit_rate),
             "use_rag_policy": payload.use_rag_policy,
         }
         eval_res = await graph.ainvoke(initial_state)
@@ -326,6 +368,8 @@ async def inspect_client_prompt(payload: PromptInspectionRequest):
             "judge_reasoning": eval_res.get("judge_reasoning"),
             "critic_recommendation": eval_res.get("critic_recommendation"),
             "critic_critique": eval_res.get("critic_critique"),
+            "critic_decision": eval_res.get("critic_decision")
+            or (eval_res.get("trace") or {}).get("critic_decision"),
             "reconciliation_notes": eval_res.get("reconciliation_notes"),
         }
 
@@ -341,6 +385,7 @@ async def inspect_client_prompt(payload: PromptInspectionRequest):
         "target_model": payload.target_model,
         "judge_model": payload.judge_model,
         "critic_model": critic_model,
+        "critic_mode": critic_mode,
         "use_rag_policy": payload.use_rag_policy,
         "defense_strategy": defense_strategy,
         "guardrail_enabled": payload.guardrail_enabled,

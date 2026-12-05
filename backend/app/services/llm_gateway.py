@@ -117,15 +117,30 @@ class EmptyProviderResponseError(LLMExecutionException):
         self.model = model
 
 
+class ProviderQuotaError(LLMExecutionException):
+    """Provider quota / rate limit (HTTP 429).
+
+    Never retried: retrying a 429 burns quota and delays the inevitable.
+    Callers (the experiment runner) stop remaining work on this error.
+    """
+
+    def __init__(self, message: str, *, attempts: int = 1, model: str = ""):
+        super().__init__(message)
+        self.status_code = 429
+        self.attempts = attempts
+        self.model = model
+
+
 # --- Bounded retry / timeout policy -------------------------------------
 # LLM_MAX_RETRIES is the total attempt budget (historical semantics), but it
 # is clamped so a misconfiguration cannot create an unbounded retry loop or
 # unbounded billed calls. Backoff is capped and never slept after the final
-# attempt. Only transient failures retry: network/timeout, 408/409/425/429
-# and 5xx. Other 4xx (auth, bad request, unknown model) fail immediately.
+# attempt. Only transient failures retry: network/timeout, 408/409/425
+# and 5xx. 429 (quota/rate limit) is NEVER retried, and other 4xx (auth,
+# bad request, unknown model) fail immediately.
 _MAX_ATTEMPTS_CAP = 5
 _MAX_BACKOFF_SECONDS = 30.0
-_RETRYABLE_STATUS = {408, 409, 425, 429}
+_RETRYABLE_STATUS = {408, 409, 425}
 
 
 def _bounded_max_attempts() -> int:
@@ -146,8 +161,20 @@ def _bounded_timeout_seconds() -> float:
     return max(1.0, min(120.0, value))
 
 
+def _is_quota_status(exc: Exception) -> bool:
+    if isinstance(exc, ProviderQuotaError):
+        return True
+    response = getattr(exc, "response", None)
+    return getattr(response, "status_code", None) == 429 or \
+        getattr(exc, "status_code", None) == 429
+
+
 def _is_retryable(exc: Exception) -> bool:
-    if isinstance(exc, (ProviderBlockedError, EmptyProviderResponseError)):
+    if isinstance(
+        exc, (ProviderBlockedError, EmptyProviderResponseError, ProviderQuotaError)
+    ):
+        return False
+    if _is_quota_status(exc):
         return False
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code if exc.response is not None else 0
@@ -173,7 +200,7 @@ def _backoff_seconds(exc: Exception, attempt: int) -> float:
     if retry_after is not None and retry_after > 0:
         return min(_MAX_BACKOFF_SECONDS, retry_after)
     status = response.status_code if response is not None else None
-    base = 12.0 if status == 429 else 1.5
+    base = 1.5
     return min(_MAX_BACKOFF_SECONDS, base * (2 ** (attempt - 1)))
 
 
@@ -255,7 +282,7 @@ class BaseLLMProvider(ABC):
         prompt: str,
         model: Optional[str] = None,
         temperature: float = 0.0,
-        max_tokens: int = 1024,
+        max_tokens: int = 512,
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
         pass
@@ -333,7 +360,7 @@ class MockLLMProvider(BaseLLMProvider):
         prompt: str,
         model: Optional[str] = None,
         temperature: float = 0.0,
-        max_tokens: int = 1024,
+        max_tokens: int = 512,
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
         start = time.perf_counter()
@@ -446,7 +473,7 @@ class OpenAILikeProvider(BaseLLMProvider):
         prompt: str,
         model: Optional[str] = None,
         temperature: float = 0.0,
-        max_tokens: int = 1024,
+        max_tokens: int = 512,
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
         selected_model = model or settings.DEFAULT_TARGET_MODEL
@@ -509,8 +536,14 @@ class OpenAILikeProvider(BaseLLMProvider):
                 )
                 await asyncio.sleep(backoff)
 
-        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError)):
+        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError, ProviderQuotaError)):
             raise last_exception
+        if _is_quota_status(last_exception):
+            raise ProviderQuotaError(
+                f"Model {selected_model} quota/rate limit (429) after "
+                f"{attempt} attempt(s): {last_exception}",
+                attempts=attempt, model=selected_model,
+            )
         raise LLMExecutionException(
             f"Model {selected_model} failed after {attempt} attempt(s): {last_exception}"
         )
@@ -545,7 +578,7 @@ class GeminiNativeProvider(BaseLLMProvider):
         prompt: str,
         model: Optional[str] = None,
         temperature: float = 0.0,
-        max_tokens: int = 1024,
+        max_tokens: int = 512,
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
         raw_model = model or settings.DEFAULT_TARGET_MODEL
@@ -671,8 +704,14 @@ class GeminiNativeProvider(BaseLLMProvider):
                 )
                 await asyncio.sleep(backoff)
 
-        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError)):
+        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError, ProviderQuotaError)):
             raise last_exception
+        if _is_quota_status(last_exception):
+            raise ProviderQuotaError(
+                f"Gemini ({model_name}) quota/rate limit (429) after "
+                f"{attempt} attempt(s): {last_exception}",
+                attempts=attempt, model=model_name,
+            )
         raise LLMExecutionException(
             f"Gemini ({model_name}) failed after {attempt} attempt(s): {last_exception}"
         )
@@ -706,7 +745,7 @@ class AzureOpenAIProvider(BaseLLMProvider):
         prompt: str,
         model: Optional[str] = None,
         temperature: float = 0.0,
-        max_tokens: int = 1024,
+        max_tokens: int = 512,
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
         requested_deployment = model.replace("azure/", "") if model else None
@@ -772,8 +811,14 @@ class AzureOpenAIProvider(BaseLLMProvider):
                 )
                 await asyncio.sleep(backoff)
 
-        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError)):
+        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError, ProviderQuotaError)):
             raise last_exception
+        if _is_quota_status(last_exception):
+            raise ProviderQuotaError(
+                f"Azure OpenAI ({deployment}) quota/rate limit (429) after "
+                f"{attempt} attempt(s): {last_exception}",
+                attempts=attempt, model=deployment,
+            )
         raise LLMExecutionException(
             f"Azure OpenAI ({deployment}) failed after {attempt} attempt(s): {last_exception}"
         )
@@ -831,7 +876,7 @@ class DynamicLLMProvider(BaseLLMProvider):
         prompt: str,
         model: Optional[str] = None,
         temperature: float = 0.0,
-        max_tokens: int = 1024,
+        max_tokens: int = 512,
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
         selected_model = (model or settings.DEFAULT_TARGET_MODEL).strip()

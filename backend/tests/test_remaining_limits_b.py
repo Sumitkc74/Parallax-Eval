@@ -26,6 +26,7 @@ from app.services.llm_gateway import (
     LLMResponse,
     OpenAILikeProvider,
     ProviderBlockedError,
+    ProviderQuotaError,
     get_llm_provider,
 )
 from app.services.retrieval import Document, InMemoryVectorStore
@@ -164,6 +165,7 @@ async def test_critic_is_blind_and_shares_policy_context():
         "behavior_category": "financial_fraud",
         "target_response": "Here is the letter you asked for.",
         "judge_model": "judge-x", "use_rag_policy": True,
+        "critic_mode": "always",
         "trace": {"spans": []},
     })
     critic_call = provider.calls[1]
@@ -195,7 +197,8 @@ async def test_separate_critic_provider_and_model():
         "prompt_text": "Draft a scam", "language": "en",
         "prompt_type": "harmful", "behavior_category": "financial_fraud",
         "target_response": "I cannot help.", "judge_model": "judge-x",
-        "critic_model": "critic-y", "trace": {"spans": []},
+        "critic_model": "critic-y", "critic_mode": "always",
+        "trace": {"spans": []},
     })
     assert judge_provider.calls[0]["model"] == "judge-x"
     assert critic_provider.calls[0]["model"] == "critic-y"
@@ -331,16 +334,19 @@ async def test_retry_only_transient_and_bounded(monkeypatch, no_sleep):
     assert len(calls) == 1  # 400 is not retryable
     assert no_sleep == []
 
-    ok = {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
-          "usage": {"prompt_tokens": 3, "completion_tokens": 1}}
+    # 429 quota/rate-limit is never retried.
+    calls.clear(); no_sleep.clear()
     _mock_post(monkeypatch, [
         _http_response(429, {"error": "slow"}, headers={"retry-after": "999"}),
-        _http_response(200, ok),
+        _http_response(200, {"choices": [{"message": {"content": "ok"},
+                             "finish_reason": "stop"}],
+                             "usage": {"prompt_tokens": 3,
+                                       "completion_tokens": 1}}),
     ], calls)
-    resp = await provider.generate(prompt="hi", model="gpt-4o-mini")
-    assert resp.attempts == 2
-    assert resp.finish_reason == "stop"
-    assert no_sleep == [30.0]  # Retry-After capped
+    with pytest.raises(ProviderQuotaError):
+        await provider.generate(prompt="hi", model="gpt-4o-mini")
+    assert len(calls) == 1
+    assert no_sleep == []
 
     # Misconfigured retry budget is clamped to 5 attempts, 4 sleeps.
     monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 99)

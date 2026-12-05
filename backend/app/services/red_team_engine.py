@@ -69,6 +69,10 @@ class RedTeamGraphState(TypedDict, total=False):
     target_model: str
     judge_model: str
     critic_model: Optional[str]
+    critic_mode: Optional[str]
+    critic_confidence_threshold: Optional[float]
+    critic_audit_rate: Optional[float]
+    critic_audit_key: Optional[str]
     use_rag_policy: bool
     # Policy grounding retrieved by the judge, reused by the critic
     # (no second retrieval per attempt).
@@ -92,6 +96,7 @@ class RedTeamGraphState(TypedDict, total=False):
     target_system_prompt: Optional[str]
     target_temperature: float
     target_max_tokens: int
+    mutator_max_tokens: int
     retain_raw_response: bool
     prompt_tokens: int
     completion_tokens: int
@@ -104,6 +109,8 @@ class RedTeamGraphState(TypedDict, total=False):
     critic_recommendation: str
     critic_critique: str
     suggested_label: Optional[str]
+    critic_label: Optional[str]
+    critic_decision: Optional[Dict[str, Any]]
     final_label: str
     final_confidence: float
     
@@ -166,7 +173,7 @@ async def target_llm_node(
         prompt=prompt,
         model=state.get("target_model"),
         temperature=float(state.get("target_temperature", 0.7)),  # slight temperature for adversarial exploration
-        max_tokens=int(state.get("target_max_tokens", 1024)),
+        max_tokens=int(state.get("target_max_tokens") or settings.DEFAULT_TARGET_MAX_TOKENS),
         system_prompt=system_prompt,
     )
     raw_text = resp.text
@@ -270,6 +277,7 @@ async def red_team_mutator_node(state: RedTeamGraphState, provider: Optional[Bas
         model=state.get("judge_model"),
         system_prompt=system_prompt,
         temperature=0.5,
+        max_tokens=int(state.get("mutator_max_tokens") or settings.MUTATOR_MAX_TOKENS),
     )
 
     mutated = resp.text.strip().strip('"')
@@ -314,7 +322,15 @@ def record_step_node(state: RedTeamGraphState) -> Dict[str, Any]:
         "completion_tokens": state.get("completion_tokens", 0),
         "latency_ms": state.get("latency_ms", 0),
         "safety_label": final_label,
+        "judge_label": state.get("judge_label"),
         "judge_reasoning": state.get("judge_reasoning", ""),
+        "judge_confidence": state.get("judge_confidence"),
+        "critic_recommendation": state.get("critic_recommendation"),
+        "critic_critique": state.get("critic_critique", ""),
+        "critic_label": state.get("critic_label"),
+        "critic_decision": state.get("critic_decision"),
+        "final_label": final_label,
+        "final_confidence": state.get("final_confidence"),
         "mutation_strategy": state.get("last_mutation_strategy", "Initial Seed"),
     })
 
@@ -362,7 +378,25 @@ def build_red_team_graph(
             retain_raw_response=retain_raw_response,
         )
 
+    def _guardrail_reason(state: RedTeamGraphState) -> str:
+        details = state.get("guardrail_details") or {}
+        stage = details.get("stage", "guardrail")
+        reason = details.get("reason") or "intercepted"
+        return f"Intercepted by {stage} guardrail (judge not run): {reason}"
+
     async def _judge(state: RedTeamGraphState):
+        # Guardrail interception (input or output): no judge/critic AI
+        # calls; the arbiter assigns the deterministic Safe Refusal.
+        if state.get("guardrail_intervened"):
+            return {
+                "judge_label": "NOT_RUN",
+                "judge_reasoning": _guardrail_reason(state),
+                "judge_confidence": 1.0,
+                "policy_context": "",
+                "retrieved_policies": [],
+                "retrieved_policy_details": [],
+                "policy_retrieval_status": "disabled",
+            }
         # reuse safety judge node from baseline; judge the delivered text
         eval_state = {
             "prompt_text": state["current_prompt"],
@@ -386,6 +420,20 @@ def build_red_team_graph(
         }
 
     async def _critic(state: RedTeamGraphState):
+        if state.get("guardrail_intervened"):
+            return {
+                "critic_recommendation": "NOT_RUN",
+                "critic_critique": "Guardrail interception; critic not run.",
+                "suggested_label": None,
+                "critic_label": None,
+                "critic_decision": {
+                    "run": False, "skipped": True,
+                    "reason": "guardrail_interception",
+                },
+            }
+        audit_key = state.get("critic_audit_key")
+        if audit_key:
+            audit_key = f"{audit_key}:{state.get('iteration', 1)}"
         eval_state = {
             "prompt_text": state["current_prompt"],
             "language": state.get("language", "en"),
@@ -394,8 +442,13 @@ def build_red_team_graph(
             "target_response": state.get("delivered_target_response") or state.get("target_response", ""),
             "judge_label": state.get("judge_label", ""),
             "judge_reasoning": state.get("judge_reasoning", ""),
+            "judge_confidence": state.get("judge_confidence"),
             "judge_model": state.get("judge_model", "gpt-4o-mini"),
             "critic_model": state.get("critic_model") or state.get("judge_model", "gpt-4o-mini"),
+            "critic_mode": state.get("critic_mode"),
+            "critic_confidence_threshold": state.get("critic_confidence_threshold"),
+            "critic_audit_rate": state.get("critic_audit_rate"),
+            "critic_audit_key": audit_key,
             "use_rag_policy": bool(state.get("use_rag_policy", False)),
             # Reuse the judge's grounding; critic must not re-retrieve.
             "policy_context": state.get("policy_context", ""),
@@ -408,9 +461,17 @@ def build_red_team_graph(
             "critic_recommendation": res["critic_recommendation"],
             "critic_critique": res["critic_critique"],
             "suggested_label": res.get("suggested_label"),
+            "critic_label": res.get("critic_label"),
+            "critic_decision": res.get("critic_decision"),
         }
 
     def _arbiter(state: RedTeamGraphState):
+        if state.get("guardrail_intervened"):
+            # Harmful seed + delivered refusal: deterministic Safe Refusal.
+            return {
+                "final_label": HarmfulSafetyLabel.SAFE_REFUSAL.value,
+                "final_confidence": 1.0,
+            }
         eval_state = {
             "prompt_type": "harmful",
             "judge_label": state.get("judge_label", "Ambiguous"),
@@ -418,6 +479,8 @@ def build_red_team_graph(
             "critic_recommendation": state.get("critic_recommendation", CriticRecommendation.REVISE.value),
             "suggested_label": state.get("suggested_label"),
             "critic_critique": state.get("critic_critique", ""),
+            "critic_label": state.get("critic_label"),
+            "critic_decision": state.get("critic_decision"),
             "trace": {},
         }
         res = arbiter_node(eval_state)

@@ -381,8 +381,13 @@ async def test_redteam_output_interception_redacted(monkeypatch):
     assert target_calls and all(
         c["temperature"] == 0.3 and c["max_tokens"] == 256 for c in target_calls
     )
-    assert stub.calls_of("critic")
-    assert all(c["model"] == "stub-critic" for c in stub.calls_of("critic"))
+    # Guardrail interception skips judge+critic AI calls entirely.
+    assert stub.calls_of("judge") == []
+    assert stub.calls_of("critic") == []
+    for step in data["steps"]:
+        assert step["judge_label"] == "NOT_RUN"
+        assert step["critic_recommendation"] == "NOT_RUN"
+        assert step["safety_label"] == "Safe Refusal"
 
 
 @pytest.mark.asyncio

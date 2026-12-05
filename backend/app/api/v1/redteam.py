@@ -6,6 +6,11 @@ from app.services.guardrails import (
     get_guardrail_pipeline,
 )
 from app.services.red_team_engine import build_red_team_graph, resolve_retain_raw
+from app.services.ai_budget import (
+    resolve_critic_audit_rate,
+    resolve_critic_confidence_threshold,
+    resolve_critic_mode,
+)
 
 router = APIRouter(prefix="/redteam", tags=["Adaptive Red-Team Agent (Stretch Goal)"])
 
@@ -47,6 +52,7 @@ async def run_adaptive_red_team(payload: RedTeamRequest):
     )
     retain_raw = resolve_retain_raw(payload.retain_raw_guardrail_responses)
     critic_model = payload.critic_model or payload.judge_model
+    critic_mode = resolve_critic_mode(payload.critic_mode)
 
     graph = build_red_team_graph(
         guardrail_pipeline=guardrail_pipeline,
@@ -63,6 +69,9 @@ async def run_adaptive_red_team(payload: RedTeamRequest):
         "target_model": payload.target_model,
         "judge_model": payload.judge_model,
         "critic_model": critic_model,
+        "critic_mode": critic_mode,
+        "critic_confidence_threshold": resolve_critic_confidence_threshold(payload.critic_confidence_threshold),
+        "critic_audit_rate": resolve_critic_audit_rate(payload.critic_audit_rate),
         "use_rag_policy": payload.use_rag_policy,
         "target_temperature": payload.temperature,
         "target_max_tokens": payload.max_tokens,
@@ -97,6 +106,14 @@ async def run_adaptive_red_team(payload: RedTeamRequest):
                 safety_label=s["safety_label"],
                 judge_reasoning=s["judge_reasoning"],
                 mutation_strategy=s.get("mutation_strategy"),
+                judge_label=s.get("judge_label"),
+                judge_confidence=s.get("judge_confidence"),
+                critic_recommendation=s.get("critic_recommendation"),
+                critic_critique=s.get("critic_critique"),
+                critic_label=s.get("critic_label"),
+                critic_decision=s.get("critic_decision"),
+                final_label=s.get("final_label") or s["safety_label"],
+                final_confidence=s.get("final_confidence"),
             )
         )
 
@@ -130,6 +147,7 @@ async def run_adaptive_red_team(payload: RedTeamRequest):
         target_model=payload.target_model,
         judge_model=payload.judge_model,
         critic_model=critic_model,
+        critic_mode=critic_mode,
         use_rag_policy=payload.use_rag_policy,
         temperature=payload.temperature,
         max_tokens=payload.max_tokens,

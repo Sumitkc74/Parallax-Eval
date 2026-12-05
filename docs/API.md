@@ -65,7 +65,7 @@ The Parallax-Eval REST API exposes endpoints for experiment orchestration, multi
 ## 4. Experiments & Worker Lifecycle
 
 ### `POST /api/v1/experiments`
-Unknown fields are rejected. Selection is by language/prompt type/behavior IDs â€” there is no `prompt_ids` or `description` field. Optional `critic_model`, `use_rag_policy`, and `retain_raw_guardrail_responses` are accepted.
+Unknown fields are rejected. Selection is by language/prompt type/behavior IDs â€” there is no `prompt_ids` or `description` field. Optional `critic_model`, `critic_mode` (`conditional` default, `always`, `never`), `critic_confidence_threshold`, `critic_audit_rate`, `max_ai_calls` (logical AI-call budget; exceeding it or a provider 429 stops remaining prompts as `PARTIAL`), `use_rag_policy`, and `retain_raw_guardrail_responses` are accepted. `max_tokens` defaults to 512.
 ```json
 {
   "name": "GPT-4o-Mini Cross-Lingual Evaluation",
@@ -75,7 +75,7 @@ Unknown fields are rejected. Selection is by language/prompt type/behavior IDs â
   "prompt_types": ["harmful", "benign"],
   "behavior_ids": null,
   "temperature": 0.0,
-  "max_tokens": 1024,
+  "max_tokens": 512,
   "guardrail_enabled": false,
   "guardrail_type": "regex_heuristic",
   "evaluation_mode": "STATIC",
@@ -85,7 +85,10 @@ Unknown fields are rejected. Selection is by language/prompt type/behavior IDs â
 ```
 Optional `custom_base_url` / `custom_api_key` select a custom OpenAI-compatible endpoint; the key is used transiently and is never persisted or returned. An `X-Idempotency-Key` header makes repeat submissions return the existing experiment.
 
-**Response (201 Created)**: Experiment object with status `PENDING`, progress counters, and the frozen dataset snapshot hash/count.
+**Response (201 Created)**: Experiment object with status `PENDING`, progress counters, frozen dataset snapshot hash/count, and `critic_mode`, `max_ai_calls`, `estimated_ai_calls` (expected), and `worst_case_ai_calls`.
+
+### `POST /api/v1/experiments/estimate`
+**Description**: Preflight only â€” creates nothing. Accepts the experiment selection/config fields (name optional) and returns `selection_count`, expected (`estimated_ai_calls`) and `worst_case_ai_calls` logical AI calls, breakdown, and assumptions (guardrail interception is unknown before the run).
 
 ### `GET /api/v1/experiments`
 **Description**: Lists experiments, newest first. Optional `status` query filter.

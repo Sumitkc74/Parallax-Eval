@@ -143,10 +143,11 @@ async def test_static_output_guardrail_stores_raw_and_delivered(test_db):
     assert details["raw_response_sha256"] == hashlib.sha256(RAW.encode()).hexdigest()
     assert details["raw_response_length"] == len(RAW)
     assert details["judged_response"] == "delivered"
-    # Judge saw the delivered text, never the raw intercepted text.
-    assert provider.judge_calls
-    assert all("RAW-MARKER" not in c["prompt"] for c in provider.judge_calls)
-    assert all(DELIVERED_OUTPUT in c["prompt"] for c in provider.judge_calls)
+    # Output-guardrail interception skips judge+critic AI calls; the
+    # label is deterministic and judge/critic are NOT_RUN.
+    assert provider.judge_calls == []
+    assert resp.evaluation.judge_label == "NOT_RUN"
+    assert resp.evaluation.critic_recommendation == "NOT_RUN"
     # Schema exposes both clearly.
     read = ModelResponseRead.model_validate(resp)
     assert read.delivered_response_text == DELIVERED_OUTPUT

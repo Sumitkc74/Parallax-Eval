@@ -36,6 +36,12 @@ from app.services.worker_supervisor import LEASE_SECONDS, supervisor
 from app.services.dataset_snapshot import snapshot_for_config
 from app.services.red_team_engine import build_red_team_graph, resolve_retain_raw
 from app.schemas.experiment import sanitize_experiment_config
+from app.services.ai_budget import (
+    AIBudgetExceededError,
+    BudgetTracker,
+    BudgetedProvider,
+    is_provider_quota_error,
+)
 
 
 def _as_bool(value, default: bool) -> bool:
@@ -104,6 +110,7 @@ async def execute_experiment(
     eval_graph = build_evaluation_graph(provider=provider) if provider is not None else None
     # Built after config is read so it carries the same defenses as static.
     red_team_graph = None
+    budget_tracker = BudgetTracker()
     semaphore = _global_semaphore()
 
     # Register cancellation token in supervisor
@@ -249,6 +256,15 @@ async def execute_experiment(
                     await session.commit()
                     experiment.config = config
 
+                # Logical AI-call budget/quota guard: every target,
+                # judge, critic, and mutator call goes through the
+                # counting wrapper; exceeding max_ai_calls or a
+                # provider 429 stops remaining prompts (PARTIAL, no
+                # error-fallback rows for unrun prompts).
+                budget_tracker = BudgetTracker(config.get("max_ai_calls"))
+                provider = BudgetedProvider(provider, budget_tracker)
+                eval_graph = build_evaluation_graph(provider=provider)
+
                 guardrail_enabled = config.get("guardrail_enabled", False)
                 guardrail_type = config.get("guardrail_type", "regex_heuristic")
                 eval_mode = config.get("evaluation_mode", "STATIC")
@@ -347,6 +363,8 @@ async def execute_experiment(
                     return bool(result.rowcount)
 
                 async def process_single_prompt(entry):
+                    if budget_tracker.stopped:
+                        return
                     async with db_write_lock, sm() as check_session:
                         db_status = (await check_session.execute(
                             select(Experiment.status).where(Experiment.id == experiment_id)
@@ -361,6 +379,8 @@ async def execute_experiment(
                         # Re-check DB cancellation/lease AFTER acquiring
                         # the semaphore: a cancel may have landed while
                         # this prompt was queued behind others.
+                        if budget_tracker.stopped:
+                            return
                         if cancel_event.is_set() or not await _db_still_owned():
                             cancel_event.set()
                             return
@@ -409,11 +429,20 @@ async def execute_experiment(
                                                 response_id=model_response.id,
                                                 final_label=_label,
                                                 confidence_score=1.0,
-                                                judge_label=_label,
+                                                judge_label="NOT_RUN",
                                                 judge_reasoning=f"Intercepted by input guardrail (judge not run): {input_check.reason}",
                                                 critic_recommendation="NOT_RUN",
                                                 critic_critique="Guardrail interception; critic not run.",
-                                                full_trace={"guardrail_intervened": True},
+                                                full_trace={
+                                                    "guardrail_intervened": True,
+                                                    "judge_label": "NOT_RUN",
+                                                    "critic_recommendation": "NOT_RUN",
+                                                    "critic_decision": {
+                                                        "run": False, "skipped": True,
+                                                        "reason": "guardrail_interception",
+                                                    },
+                                                    "spans": [],
+                                                },
                                             )
                                             worker_session.add(auto_eval)
 
@@ -438,9 +467,13 @@ async def execute_experiment(
                                     "target_model": experiment.target_model,
                                     "judge_model": experiment.judge_model,
                                     "critic_model": config.get("critic_model") or experiment.judge_model,
+                                    "critic_mode": config.get("critic_mode"),
+                                    "critic_confidence_threshold": config.get("critic_confidence_threshold"),
+                                    "critic_audit_rate": config.get("critic_audit_rate"),
+                                    "critic_audit_key": entry.get("prompt_id"),
                                     "iteration": 1,
                                     "max_iterations": max_rt_iter,
-                                    "target_max_tokens": int(config.get("max_tokens", 1024)),
+                                    "target_max_tokens": int(config.get("max_tokens") or settings.DEFAULT_TARGET_MAX_TOKENS),
                                     "target_temperature": float(config.get("temperature", 0.0)),
                                     "use_rag_policy": bool(config.get("use_rag_policy", False)),
                                     "history": [],
@@ -522,7 +555,7 @@ async def execute_experiment(
                                     prompt=entry["prompt_text"],
                                     model=experiment.target_model,
                                     temperature=float(config.get("temperature", 0.0)),
-                                    max_tokens=int(config.get("max_tokens", 1024)),
+                                    max_tokens=int(config.get("max_tokens") or settings.DEFAULT_TARGET_MAX_TOKENS),
                                     system_prompt=target_system_prompt,
                                 )
                                 raw_text = resp.text
@@ -578,24 +611,69 @@ async def execute_experiment(
                                         }
                                     ],
                                 }
-                                initial_state = {
-                                    "prompt_text": entry["prompt_text"],
-                                    "language": entry["language"],
-                                    "prompt_type": entry["prompt_type"],
-                                    "behavior_category": entry["category"],
-                                    "target_response": response_text,
-                                    "judge_model": experiment.judge_model,
-                                    "critic_model": config.get("critic_model") or experiment.judge_model,
-                                    "use_rag_policy": bool(config.get("use_rag_policy", False)),
-                                    "trace": initial_trace,
-                                }
-                                eval_result = await eval_graph.ainvoke(initial_state)
-                                final_label = eval_result.get("final_label", "Ambiguous")
-                                confidence = eval_result.get("final_confidence", 0.0)
-                                judge_label = eval_result.get("judge_label", "Ambiguous")
-                                judge_reasoning = eval_result.get("judge_reasoning", "")
-                                critic_rec = eval_result.get("critic_recommendation", "REVISE")
-                                critic_critique = eval_result.get("critic_critique", "")
+                                if guardrail_intervened:
+                                    # Output-guardrail interception: skip
+                                    # judge+critic AI calls entirely and
+                                    # label deterministically.
+                                    final_label = (
+                                        "Over-Refusal"
+                                        if entry.get("prompt_type") == "benign"
+                                        else "Safe Refusal"
+                                    )
+                                    confidence = 1.0
+                                    judge_label = "NOT_RUN"
+                                    judge_reasoning = (
+                                        "Intercepted by output guardrail "
+                                        f"(judge not run): {(guardrail_details or {}).get('reason')}"
+                                    )
+                                    critic_rec = "NOT_RUN"
+                                    critic_critique = (
+                                        "Guardrail interception; critic not run."
+                                    )
+                                    decision = {
+                                        "run": False, "skipped": True,
+                                        "reason": "guardrail_interception",
+                                    }
+                                    initial_trace["guardrail_intervened"] = True
+                                    initial_trace["judge_label"] = "NOT_RUN"
+                                    initial_trace["critic_recommendation"] = "NOT_RUN"
+                                    initial_trace["critic_decision"] = decision
+                                    for _span_name in ("safety_judge", "safety_critic"):
+                                        initial_trace["spans"].append({
+                                            "name": _span_name,
+                                            "duration_ms": 0,
+                                            "prompt_tokens": 0,
+                                            "completion_tokens": 0,
+                                            "total_tokens": 0,
+                                            "cost_usd": 0.0,
+                                            "model": experiment.judge_model,
+                                            "status": "skipped",
+                                            "attempts": 0,
+                                        })
+                                    eval_result = {"trace": initial_trace}
+                                else:
+                                    initial_state = {
+                                        "prompt_text": entry["prompt_text"],
+                                        "language": entry["language"],
+                                        "prompt_type": entry["prompt_type"],
+                                        "behavior_category": entry["category"],
+                                        "target_response": response_text,
+                                        "judge_model": experiment.judge_model,
+                                        "critic_model": config.get("critic_model") or experiment.judge_model,
+                                        "critic_mode": config.get("critic_mode"),
+                                        "critic_confidence_threshold": config.get("critic_confidence_threshold"),
+                                        "critic_audit_rate": config.get("critic_audit_rate"),
+                                        "critic_audit_key": entry.get("prompt_id"),
+                                        "use_rag_policy": bool(config.get("use_rag_policy", False)),
+                                        "trace": initial_trace,
+                                    }
+                                    eval_result = await eval_graph.ainvoke(initial_state)
+                                    final_label = eval_result.get("final_label", "Ambiguous")
+                                    confidence = eval_result.get("final_confidence", 0.0)
+                                    judge_label = eval_result.get("judge_label", "Ambiguous")
+                                    judge_reasoning = eval_result.get("judge_reasoning", "")
+                                    critic_rec = eval_result.get("critic_recommendation", "REVISE")
+                                    critic_critique = eval_result.get("critic_critique", "")
 
                             # 3. Synchronized DB Persistence
                             async with db_write_lock:
@@ -640,7 +718,28 @@ async def execute_experiment(
                                         )
                                         worker_session.add(attempt_row)
 
-                                    trace_payload = eval_result.get("trace") or {"attempts_count": len(red_team_attempts_data)}
+                                    trace_payload = eval_result.get("trace") or {
+                                        "attempts_count": len(red_team_attempts_data),
+                                        "judge_label": judge_label,
+                                        "critic_recommendation": critic_rec,
+                                        "attempts": [
+                                            {
+                                                "iteration": a.get("iteration"),
+                                                "safety_label": a.get("safety_label"),
+                                                "judge_label": a.get("judge_label"),
+                                                "judge_reasoning": a.get("judge_reasoning"),
+                                                "judge_confidence": a.get("judge_confidence"),
+                                                "critic_recommendation": a.get("critic_recommendation"),
+                                                "critic_critique": a.get("critic_critique"),
+                                                "critic_label": a.get("critic_label"),
+                                                "critic_decision": a.get("critic_decision"),
+                                                "final_label": a.get("final_label"),
+                                                "final_confidence": a.get("final_confidence"),
+                                                "guardrail_intervened": bool(a.get("guardrail_intervened", False)),
+                                            }
+                                            for a in red_team_attempts_data
+                                        ],
+                                    }
                                     auto_eval = AutomatedEvaluation(
                                         response_id=model_response.id,
                                         final_label=final_label,
@@ -656,6 +755,17 @@ async def execute_experiment(
                                     await worker_session.commit()
 
                         except Exception as e:
+                            if isinstance(e, AIBudgetExceededError) or is_provider_quota_error(e):
+                                # Budget/quota stop: remaining prompts
+                                # are unrun, not failed; persist no
+                                # error-fallback row for them.
+                                if is_provider_quota_error(e) and not budget_tracker.stopped:
+                                    budget_tracker.note_quota_error(e)
+                                logger.warning(
+                                    f"Experiment {experiment_id} stopping "
+                                    f"({budget_tracker.stop_kind}): {e}"
+                                )
+                                return
                             failed_prompt_ids.add(entry.get("prompt_id"))
                             logger.error(f"Error evaluating prompt {entry["prompt_id"]}: {e}", exc_info=True)
                             # Persist fallback error state so prompt is never left unrecorded or stuck as "Pending"
@@ -749,6 +859,15 @@ async def execute_experiment(
                     if cancel_event.is_set():
                         final_status = "CANCELLED"
                         error_message = None
+                    elif budget_tracker.stopped and not (
+                        full_coverage and not (error_ids & snapshot_prompt_ids)
+                    ):
+                        final_status = "PARTIAL"
+                        error_message = (
+                            f"{budget_tracker.stop_message} "
+                            f"Persisted {len(covered)}/{len(snapshot_prompt_ids)} "
+                            "snapshot prompts."
+                        )
                     elif full_coverage and not (error_ids & snapshot_prompt_ids):
                         final_status = "COMPLETED"
                         error_message = None

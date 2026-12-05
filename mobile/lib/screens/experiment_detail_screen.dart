@@ -1054,6 +1054,22 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                         style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
                       ),
                     ),
+                    // Critic mode + AI-call estimate/budget, when the
+                    // backend reported them (null for legacy records,
+                    // where the mode would only be a defaulted guess).
+                    if (_experiment?.aiCallsLine != null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade50,
+                          border: Border(bottom: BorderSide(color: Colors.grey.shade300)),
+                        ),
+                        child: SelectableText(
+                          _experiment!.aiCallsLine!,
+                          style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                        ),
+                      ),
                     Expanded(
                       child: TabBarView(
                         controller: _tabController,

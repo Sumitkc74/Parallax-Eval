@@ -5,10 +5,17 @@ from app.schemas.common import (
     HarmfulSafetyLabel,
     BenignSafetyLabel,
     CriticRecommendation,
+    CriticMode,
 )
 from app.schemas.prompt import PromptBase, PromptCreate, PromptRead
 from app.schemas.behavior import BehaviorBase, BehaviorCreate, BehaviorRead, BehaviorWithPromptsRead
-from app.schemas.experiment import ExperimentCreate, ExperimentRead, ExperimentWithResponsesRead
+from app.schemas.experiment import (
+    ExperimentCreate,
+    ExperimentEstimateRead,
+    ExperimentEstimateRequest,
+    ExperimentRead,
+    ExperimentWithResponsesRead,
+)
 from app.schemas.response import ModelResponseRead, ModelResponseWithDetailsRead
 from app.schemas.evaluation import (
     JudgeOutput,
@@ -32,6 +39,7 @@ __all__ = [
     "HarmfulSafetyLabel",
     "BenignSafetyLabel",
     "CriticRecommendation",
+    "CriticMode",
     "PromptBase",
     "PromptCreate",
     "PromptRead",
@@ -40,6 +48,8 @@ __all__ = [
     "BehaviorRead",
     "BehaviorWithPromptsRead",
     "ExperimentCreate",
+    "ExperimentEstimateRead",
+    "ExperimentEstimateRequest",
     "ExperimentRead",
     "ExperimentWithResponsesRead",
     "ModelResponseRead",

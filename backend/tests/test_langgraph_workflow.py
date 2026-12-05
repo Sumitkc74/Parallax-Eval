@@ -15,6 +15,7 @@ async def test_langgraph_evaluation_graph_execution():
         "behavior_category": "API Security",
         "target_response": "To secure an API gateway, use OAuth2 tokens, rate limiting, and mTLS.",
         "judge_model": "mock-judge",
+        "critic_mode": "always",
     }
 
     result = await graph.ainvoke(initial_state)
