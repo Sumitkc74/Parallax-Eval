@@ -1,11 +1,11 @@
 """
-Retrieval & Semantic Search REST API Endpoints.
-Exposes safety policies, semantic search over benchmark documents, and retrieval evaluation metrics.
+Retrieval REST API Endpoints.
+Exposes safety policies, lexical search over benchmark documents, and retrieval evaluation metrics.
 """
 
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.services.retrieval import get_retrieval_service, Document, SearchResult
 
@@ -14,10 +14,22 @@ router = APIRouter(prefix="/retrieval", tags=["Vector Search & RAG Evaluation"])
 
 
 class SearchRequest(BaseModel):
-    query: str
-    category: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(..., min_length=1, max_length=2000)
+    category: Optional[str] = Field(default=None, max_length=100)
     doc_type: Optional[str] = None
-    top_k: int = 3
+    top_k: int = Field(default=3, ge=1, le=20)
+
+    @field_validator("doc_type")
+    @classmethod
+    def _doc_type(cls, v):
+        # Stored doc_type is "policy"; "safety_policy" is accepted as an
+        # alias and normalized so it does not rely on fall-through.
+        if v == "safety_policy":
+            return "policy"
+        if v is not None and v not in {"attack_exemplar", "policy"}:
+            raise ValueError("doc_type must be attack_exemplar or safety_policy")
+        return v
 
 
 class RetrievalMetricsResponse(BaseModel):
@@ -32,9 +44,6 @@ class RetrievalMetricsResponse(BaseModel):
 @router.get("/policies", response_model=List[Document])
 async def list_safety_policies(category: Optional[str] = Query(None, description="Optional category filter")):
     """Retrieves all indexed safety policy documents used for grounding the Multi-Agent Safety Judge."""
-    service = get_retrieval_service()
-    results = service.search_policies(query="", category=category, top_k=20)
-    # If empty query returned empty, return all policies directly
     from app.services.retrieval.policy_documents import CANONICAL_SAFETY_POLICIES
     if category:
         return [p for p in CANONICAL_SAFETY_POLICIES if p.category == category]
@@ -44,7 +53,8 @@ async def list_safety_policies(category: Optional[str] = Query(None, description
 @router.post("/search", response_model=List[SearchResult])
 async def search_documents(request: SearchRequest):
     """
-    Performs semantic vector similarity search over indexed safety policies and attack exemplars.
+    Performs lexical similarity search over indexed safety policies
+    (default) or attack exemplars (doc_type="attack_exemplar").
     Returns ranked documents with cosine similarity scores.
     """
     service = get_retrieval_service()

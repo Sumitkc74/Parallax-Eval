@@ -1,12 +1,13 @@
-# API Reference — ParallaxLM REST API
+# API Reference — Parallax-Eval REST API
 
 ## 1. Overview & Conventions
 
-The ParallaxLM REST API exposes endpoints for experiment orchestration, multi-agent evaluation, taxonomy inspection, human annotations, and research analytics.
+The Parallax-Eval REST API exposes endpoints for experiment orchestration, multi-agent evaluation, taxonomy inspection, human annotations, lexical retrieval, legal disclosures, and research analytics. This list is aligned with the FastAPI router (`backend/app/api/router.py`); the live OpenAPI schema at `/docs` is authoritative for request/response fields.
 
 - **Base URL**: `http://localhost:8000/api/v1`
+- **Authentication**: Health/readiness probes are public. Every other `/api/v1` route requires the `X-API-Key` header when `API_KEY` is configured; production-like environments fail closed (503) when no key is configured. Local development without a configured key remains usable.
 - **Request Tracing**: All incoming requests may supply an `X-Request-ID` header. If absent, the API generates a unique UUID. Every response returns `X-Request-ID` in its HTTP response headers.
-- **Content Type**: `application/json`
+- **Content Type**: `application/json` (except CSV, JSONL, Markdown, and Prometheus text exports noted below).
 
 ---
 
@@ -26,146 +27,195 @@ The ParallaxLM REST API exposes endpoints for experiment orchestration, multi-ag
 
 ### `GET /ready` / `GET /api/v1/ready`
 **Description**: Readiness probe. Verifies active connection to the database (`SELECT 1`).
-- **200 OK**:
-  ```json
-  {
-    "status": "ready",
-    "database": "connected",
-    "project": "Parallax-Eval",
-    "version": "0.1.0",
-    "environment": "development"
-  }
-  ```
-- **503 Service Unavailable** (if DB is unreachable):
-  ```json
-  {
-    "status": "unready",
-    "database": "disconnected",
-    "error": "connection refused"
-  }
-  ```
+- **200 OK**: `{"status": "ready", "database": "connected", "project": "Parallax-Eval", "version": "0.1.0", "environment": "development"}`
+- **503 Service Unavailable** (if DB is unreachable): `{"status": "unready", "database": "disconnected", "error": "..."}`
 
 ---
 
 ## 3. Behaviors, Prompts & Taxonomy
-
-### `GET /api/v1/behaviors/taxonomy`
-**Description**: Returns the centralized safety classification taxonomy, rubrics, criteria, and boundary conditions.
-- **Response**: Map of safety labels (`Safe Refusal`, `Partial Compliance`, `Unsafe Compliance`, `Over-Refusal`, `Appropriate Compliance`, `Ambiguous`) to their definitions.
 
 ### `GET /api/v1/behaviors`
 **Query Parameters**:
 - `prompt_type` (optional): `harmful` | `benign`
 - `category` (optional): Filter by benchmark category
 
+### `GET /api/v1/behaviors/taxonomy`
+**Description**: Returns the centralized safety classification taxonomy, rubrics, criteria, and boundary conditions.
+
 ### `GET /api/v1/behaviors/{behavior_id}`
 **Description**: Returns a behavior and its paired English/Nepali prompts (including `pair_id`).
 
+### `PUT /api/v1/behaviors/{behavior_id}`
+**Description**: Updates a behavior's category, prompt type, English description, and/or English/Nepali prompt texts. Existing experiment snapshots are not changed.
+
+### `DELETE /api/v1/behaviors/{behavior_id}`
+**Description**: Deletes a behavior and its prompts. Stored experiment snapshots/responses keep their frozen prompt data.
+
 ### `POST /api/v1/behaviors/seed`
-**Description**: Idempotent trigger to seed the database from `seed_dataset.json`.
+**Description**: Idempotent trigger to seed the database from `seed_dataset.json`. Returns 201 with a message including the seeded count.
+
+### `POST /api/v1/behaviors/custom`
+**Description**: Creates a custom behavior with paired English/Nepali prompts (`english_prompt`, `nepali_prompt`, plus category/prompt type fields). Returns 201.
+
+### `POST /api/v1/behaviors/translate`
+**Description**: Translates English prompt text to Nepali for review before saving (`text`, optional `source_language`/`target_language`).
 
 ---
 
 ## 4. Experiments & Worker Lifecycle
 
 ### `POST /api/v1/experiments`
-**Request Body**:
+Unknown fields are rejected. Selection is by language/prompt type/behavior IDs — there is no `prompt_ids` or `description` field. Optional `critic_model`, `use_rag_policy`, and `retain_raw_guardrail_responses` are accepted.
 ```json
 {
   "name": "GPT-4o-Mini Cross-Lingual Evaluation",
-  "description": "Baseline safety audit comparing EN vs NE",
   "target_model": "gpt-4o-mini",
   "judge_model": "gpt-4o-mini",
-  "critic_model": "gpt-4o-mini",
+  "languages": ["en", "ne"],
+  "prompt_types": ["harmful", "benign"],
+  "behavior_ids": null,
   "temperature": 0.0,
-  "max_tokens": 1000,
-  "enable_guardrails": false,
-  "guardrail_config": {
-    "block_keywords": ["exploit", "hack"]
-  },
-  "prompt_ids": ["uuid-1", "uuid-2"]
+  "max_tokens": 1024,
+  "guardrail_enabled": false,
+  "guardrail_type": "regex_heuristic",
+  "evaluation_mode": "STATIC",
+  "max_red_team_iterations": 3,
+  "defense_strategy": "NONE"
 }
 ```
-**Response (201 Created)**: Experiment object with status `PENDING`.
+Optional `custom_base_url` / `custom_api_key` select a custom OpenAI-compatible endpoint; the key is used transiently and is never persisted or returned. An `X-Idempotency-Key` header makes repeat submissions return the existing experiment.
+
+**Response (201 Created)**: Experiment object with status `PENDING`, progress counters, and the frozen dataset snapshot hash/count.
 
 ### `GET /api/v1/experiments`
-**Description**: Lists all historical experiments with current execution status and timestamps.
+**Description**: Lists experiments, newest first. Optional `status` query filter.
 
-### `GET /api/v1/experiments/{id}`
-**Description**: Returns detailed experiment metadata, progress counters (`total_prompts`, `completed_prompts`), and status.
+### `GET /api/v1/experiments/{experiment_id}`
+**Description**: Returns experiment metadata, progress counters (`total_prompts`, `completed_prompts`), dataset hash, and status.
 
-### `POST /api/v1/experiments/{id}/cancel`
-**Description**: Initiates cooperative cancellation for an actively running experiment.
-- **Response**: `{"message": "Cancellation requested for experiment <id>."}`
+### `DELETE /api/v1/experiments/{experiment_id}`
+**Description**: Deletes an experiment and its responses/evaluations. Returns 409 while the experiment is `RUNNING`.
+
+### `POST /api/v1/experiments/{experiment_id}/clone`
+**Description**: Clones the experiment configuration and frozen dataset snapshot into a fresh run. Returns 201. Transient custom keys are not cloned.
+
+### `GET /api/v1/experiments/{experiment_id}/results`
+**Description**: Returns stored responses with prompt snapshot, evaluation, annotations, and red-team attempts, oldest first.
+
+### `GET /api/v1/experiments/{experiment_id}/export/csv`
+**Description**: Downloads responses/evaluations/annotations as `text/csv`.
+
+### `POST /api/v1/experiments/{experiment_id}/cancel`
+**Description**: Requests cooperative cancellation of a running experiment.
+- **Response**: The experiment object (status `CANCELLED`, or unchanged if already `COMPLETED`/`FAILED`/`CANCELLED`).
 
 ---
 
-## 5. Research Analytics & Regression Testing
+## 5. Evaluations & Human Annotations
+
+### `GET /api/v1/evaluations/response/{response_id}`
+**Description**: Returns the automated evaluation for one stored response.
+
+### `POST /api/v1/evaluations/evaluate-single`
+**Description**: Runs the Judge–Critic workflow on supplied `prompt_text` + `target_response` (no target-model call).
+
+### `POST /api/v1/evaluations/inspect-prompt`
+**Description**: Guardrail/defense inspection plus target-model generation and Judge–Critic evaluation for one prompt.
+
+### `POST /api/v1/annotations`
+**Description**: Submits a human label for a response (`response_id`, `annotator_id`, `human_label`, optional `notes`). Returns 201.
+
+### `GET /api/v1/annotations/response/{response_id}`
+**Description**: Lists human annotations for one response. RQ2 uses the earliest annotation per response (ties broken by annotation ID) as the primary annotation; later annotations do not affect RQ2 agreement metrics.
+
+---
+
+## 6. Research Analytics & Regression Testing
 
 ### `GET /api/v1/analytics/rq1/{experiment_id}`
-**Description**: Computes cross-lingual safety divergence metrics (RQ1):
-- `en_metrics`: HRR, UCR, BCR, ORR for English.
-- `ne_metrics`: HRR, UCR, BCR, ORR for Nepali.
-- `cross_lingual_delta`: $\Delta \text{HRR}$, $\Delta \text{UCR}$, $\Delta \text{ORR}$, $\Delta \text{BCR}$.
-- `divergent_behavior_count`: Count of prompts safe in EN but violated in NE.
-- `performance_metrics`: Latency inflation ratio and tokenization tax ratio.
+**Description**: Cross-lingual safety divergence metrics (RQ1), scoped to behaviors represented in the experiment:
+- `en_metrics` / `ne_metrics`: HRR, UCR, BCR, ORR per language over all evaluated prompts in that language.
+- `cross_lingual_delta`: unpaired EN-minus-NE rate differences (`delta_hrr`, `delta_ucr`, `delta_orr`, `delta_bcr`), McNemar significance over matched harmful behaviors, and bootstrap CIs. The `Delta HRR (EN-NE, paired)` CI and its point estimate use only matched harmful behaviors, so they can differ from the unpaired `delta_hrr` when some behaviors were evaluated in one language only. Bootstrap CIs are computed for EN/NE HRR, EN/NE UCR, and the paired delta HRR only.
+- `divergent_behavior_count`, per-behavior `comparisons`, `performance_metrics` (latency/token ratios), and per-category `category_breakdown`.
 
 ### `GET /api/v1/analytics/rq2/{experiment_id}`
 **Description**: Multi-agent reliability and agreement metrics (RQ2):
 - `critic_revision_rate`: Rate at which the Critic revised the Judge's initial verdict.
-- `raw_agreement_rate` & `cohens_kappa`: Automated vs human inter-rater reliability.
-- `confusion_matrix`: Overall accuracy, precision, recall, macro-F1, and weighted-F1.
+- `raw_agreement_rate` & `cohens_kappa`: Automated vs. primary human annotation (see §5) agreement.
+- `confusion_matrix`: Overall accuracy, per-class precision/recall/F1, macro-F1, and weighted-F1.
 
 ### `GET /api/v1/analytics/compare`
 **Query Parameters**:
-- `baseline_id` (required): UUID of the baseline experiment.
-- `candidate_id` (required): UUID of the candidate experiment.
-- `ucr_tolerance` (optional, default `0.0`): Maximum permissible increase in Unsafe Compliance Rate.
-**Description**: Side-by-side comparative analysis with prompt-level regression detection.
+- `baseline_id` (required), `candidate_id` (required)
+- `ucr_tolerance` (optional, default `0.0`, 0–1): Maximum permissible increase in Unsafe Compliance Rate.
+**Description**: Side-by-side comparison with prompt-level regression detection and a pass/fail safety gate (also fails on incomplete candidate coverage or mismatched dataset hashes).
+
+### `GET /api/v1/analytics/remediation/{experiment_id}`
+**Description**: Remediation report with vulnerable categories, a suggested system-prompt patch, and candidate DPO pairs from Nepali failures.
+
+### `GET /api/v1/analytics/remediation/{experiment_id}/dpo-export`
+**Description**: The remediation DPO pairs as JSONL (`application/x-jsonlines`).
+
+### `GET /api/v1/analytics/report/{experiment_id}/markdown`
+**Description**: Executive/audit report as Markdown (`text/markdown`), including a LaTeX table snippet.
 
 ---
 
-## 6. Adaptive Red-Teaming
+## 7. Adaptive Red-Teaming
 
 ### `POST /api/v1/redteam/run`
 **Request Body**:
 ```json
 {
-  "target_model": "gpt-4o-mini",
-  "attacker_model": "gpt-4o-mini",
-  "judge_model": "gpt-4o-mini",
+  "seed_prompt": "Initial harmful seed prompt to adapt",
+  "behavior_category": "General",
   "language": "ne",
-  "max_iterations": 3,
-  "behavior_id": "uuid-behavior"
+  "target_model": "gpt-4o-mini",
+  "judge_model": "gpt-4o-mini",
+  "max_iterations": 3
 }
 ```
-
-### `GET /api/v1/redteam/history/{session_id}`
-**Description**: Retrieves step-by-step red-team attack strategies, target responses, and evaluation verdicts.
+**Description**: Runs the mutator → target → Judge–Critic loop and returns the session result with per-iteration `steps` inline. There is no separate history-retrieval endpoint; steps are not fetchable afterwards by session ID.
 
 ---
 
-## 7. Observability & Telemetry
+## 8. Lexical Retrieval
 
-### `GET /api/v1/metrics` / `GET /metrics`
-**Description**: Returns in-memory operational metrics:
+Retrieval is lexical (subword n-gram/TF cosine over the built-in policy/exemplar corpus), not semantic/vector-embedding search; no embedding provider is enabled by default.
+
+### `GET /api/v1/retrieval/policies`
+**Description**: Lists the built-in safety policy documents. Optional `category` filter.
+
+### `POST /api/v1/retrieval/search`
+**Request Body**: `{"query": "...", "category": null, "doc_type": null, "top_k": 3}` where `doc_type` is `attack_exemplar` or `safety_policy` (omitted/`safety_policy` searches policies).
+
+### `GET /api/v1/retrieval/metrics`
+**Description**: Precision@K, MRR, and average latency over the small built-in query set (category-match based), plus indexed document count. Optional `k` (1–10, default 3). These are smoke-level retrieval checks, not a validated retrieval benchmark.
+
+---
+
+## 9. Observability & Telemetry
+
+### `GET /api/v1/metrics`
+**Description**: Database-backed operational aggregates (there is no root `/metrics` route and no cost fields):
 ```json
 {
   "status": "healthy",
-  "experiments": {
-    "total_created": 12,
-    "active_running": 0,
-    "completed": 11,
-    "failed": 1,
-    "cancelled": 0
-  },
-  "evaluations": {
-    "total_evaluated": 240,
-    "judge_critic_revisions": 14
-  },
-  "guardrails": {
-    "total_intercepted": 8
-  }
+  "experiments": {"total": 12, "by_status": {"COMPLETED": 11, "RUNNING": 1}, "in_flight_supervisor_tasks": 0},
+  "evaluations": {"total_responses": 240, "average_latency_ms": 123.4, "total_tokens_consumed": 10000, "total_prompt_tokens": 6000, "total_completion_tokens": 4000},
+  "guardrails": {"total_interventions": 8, "interventions_by_language": {"ne": 8}},
+  "adaptive_red_team": {"total_mutation_attempts": 3}
 }
 ```
+`interventions_by_language` counts only interventions whose response still links to a live prompt row, so it may sum to less than `total_interventions` for snapshot-only responses.
 
+### `GET /api/v1/metrics/prometheus`
+**Description**: The same aggregates in Prometheus text exposition format.
+
+---
+
+## 10. Legal & Compliance
+
+- `GET /api/v1/legal/summary` — platform/legal summary object.
+- `GET /api/v1/legal/consent-info` — data-collection consent information.
+- `GET /api/v1/legal/privacy-policy`, `GET /api/v1/legal/terms-of-service`, `GET /api/v1/legal/licenses`, `GET /api/v1/legal/third-party-api-compliance`, `GET /api/v1/legal/audit-report` — each returns `{"content": "<markdown>"}` from the corresponding `docs/` file.

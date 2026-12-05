@@ -1,13 +1,13 @@
 from datetime import datetime, timezone
 from typing import List, Optional
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.errors import ResourceNotFoundException
-from app.models import Experiment, ModelResponse, Prompt
+from app.models import Behavior, Experiment, ModelResponse, Prompt
 from app.schemas.experiment import ExperimentCreate, ExperimentRead, sanitize_experiment_config
 from app.schemas.response import ModelResponseWithDetailsRead
 from app.services.experiment_runner import execute_experiment
@@ -27,18 +27,17 @@ async def create_experiment(
     """Creates a new safety evaluation experiment and begins execution in the background."""
     # Idempotency check: prevent duplicate background tasks on double submission
     if x_idempotency_key:
-        stmt = (
-            select(Experiment)
-            .where(
-                Experiment.name == payload.name,
-                Experiment.target_model == payload.target_model,
-                Experiment.status.in_(["PENDING", "RUNNING"]),
-            )
-            .order_by(Experiment.created_at.desc())
-        )
-        existing = (await db.execute(stmt)).scalars().first()
-        if existing and existing.config and existing.config.get("idempotency_key") == x_idempotency_key:
-            return existing
+        stmt = select(Experiment).order_by(Experiment.created_at.desc())
+        for existing in (await db.execute(stmt)).scalars().all():
+            if existing.config and existing.config.get("idempotency_key") == x_idempotency_key:
+                return existing
+    if payload.behavior_ids:
+        found = set((await db.execute(
+            select(Behavior.id).where(Behavior.id.in_(payload.behavior_ids))
+        )).scalars().all())
+        unknown = [b for b in payload.behavior_ids if b not in found]
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"Unknown behavior_ids: {unknown}")
 
     config_dict = {
         "idempotency_key": x_idempotency_key,
@@ -56,6 +55,9 @@ async def create_experiment(
         # Record only that a transient key was supplied. The value is passed
         # directly to the background task and is never persisted or returned.
         "custom_api_key_configured": bool(payload.custom_api_key),
+        "critic_model": payload.critic_model,
+        "use_rag_policy": payload.use_rag_policy,
+        "retain_raw_guardrail_responses": payload.retain_raw_guardrail_responses,
     }
 
     entries, digest = await snapshot_for_config(db, config_dict)
@@ -111,7 +113,10 @@ async def delete_experiment(experiment_id: str, db: AsyncSession = Depends(get_d
     exp = result.scalar_one_or_none()
     if not exp:
         raise ResourceNotFoundException("Experiment", experiment_id)
-
+    if exp.status == "RUNNING":
+        raise HTTPException(status_code=409, detail="Cancel the running experiment before deleting it")
+    await supervisor.request_cancellation(experiment_id)
+    supervisor.pop_transient_key(experiment_id)
     await db.delete(exp)
     await db.commit()
     return {"status": "deleted", "id": experiment_id}
@@ -131,7 +136,11 @@ async def clone_experiment(
         raise ResourceNotFoundException("Experiment", experiment_id)
 
     clone_config = sanitize_experiment_config(source_exp.config)
-    if source_exp.dataset_snapshot:
+    # Transient custom keys are never persisted, so a clone cannot reuse one;
+    # clear the flag instead of creating a clone guaranteed to fail.
+    clone_config["custom_api_key_configured"] = False
+    clone_config.pop("idempotency_key", None)
+    if source_exp.dataset_snapshot is not None:
         entries, digest = list(source_exp.dataset_snapshot), source_exp.dataset_hash
     else:
         entries, digest = await snapshot_for_config(db, clone_config)
@@ -157,6 +166,9 @@ async def clone_experiment(
 @router.get("/{experiment_id}/results", response_model=List[ModelResponseWithDetailsRead])
 async def get_experiment_results(experiment_id: str, db: AsyncSession = Depends(get_db)):
     """Retrieves all model responses, prompts, and evaluations for an experiment."""
+    exp = (await db.execute(select(Experiment).where(Experiment.id == experiment_id))).scalar_one_or_none()
+    if not exp:
+        raise ResourceNotFoundException("Experiment", experiment_id)
     stmt = (
         select(ModelResponse)
         .where(ModelResponse.experiment_id == experiment_id)
@@ -280,6 +292,7 @@ async def cancel_experiment(experiment_id: str, db: AsyncSession = Depends(get_d
 
     # Signal active background task to abort gracefully
     await supervisor.request_cancellation(experiment_id)
+    supervisor.pop_transient_key(experiment_id)
 
     exp.status = "CANCELLED"
     exp.lease_owner = None

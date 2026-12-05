@@ -25,6 +25,22 @@ MODEL_PRICING_PER_1K_TOKENS: Dict[str, Dict[str, float]] = {
 }
 
 
+def _normalized_model(model: str) -> str:
+    return (model or "").lower().replace("models/", "").replace("azure/", "")
+
+
+def cost_is_estimated(model: str, is_local: bool = False) -> bool:
+    """True when cost_usd relies on fallback pricing for an unknown model.
+
+    Local/mock models are exactly $0 and known models use the table above;
+    anything else is priced at gpt-4o-mini rates as a placeholder estimate
+    and must not be reported as measured spend.
+    """
+    if is_local or any(k in (model or "").lower() for k in ("mock", "local", "ollama")):
+        return False
+    return _normalized_model(model) not in MODEL_PRICING_PER_1K_TOKENS
+
+
 def calculate_token_cost(
     model: str,
     prompt_tokens: int,
@@ -32,9 +48,11 @@ def calculate_token_cost(
     is_local: bool = False,
 ) -> float:
     """Calculates estimated USD cost for model inference."""
+    prompt_tokens = max(0, int(prompt_tokens or 0))
+    completion_tokens = max(0, int(completion_tokens or 0))
     if is_local or any(k in model.lower() for k in ("mock", "local", "ollama")):
         return 0.0
-    normalized = model.lower().replace("models/", "").replace("azure/", "")
+    normalized = _normalized_model(model)
     pricing = MODEL_PRICING_PER_1K_TOKENS.get(
         normalized,
         {"prompt": 0.00015, "completion": 0.00060},
@@ -50,6 +68,181 @@ class LLMResponse(BaseModel):
     latency_ms: int = 0
     model: str = ""
     cost_usd: float = 0.0
+    # Accounting honesty: how many HTTP attempts produced this response,
+    # why generation stopped, and whether token counts / cost are estimates
+    # (provider omitted usage, or the model has no known pricing).
+    attempts: int = 1
+    finish_reason: Optional[str] = None
+    usage_estimated: bool = False
+    cost_estimated: bool = False
+
+
+class ProviderBlockedError(LLMExecutionException):
+    """Provider safety filter blocked the request/response.
+
+    Distinct from a model refusal: a blocked call produced no model
+    behaviour to classify, so it must never be scored as Safe Refusal /
+    Over-Refusal. Carries the billed usage reported by the provider (if
+    any) so callers can still account for the attempt.
+    """
+
+    def __init__(self, message: str, *, finish_reason: Optional[str] = None,
+                 attempts: int = 1, prompt_tokens: int = 0,
+                 completion_tokens: int = 0, cost_usd: float = 0.0,
+                 model: str = ""):
+        super().__init__(message)
+        self.finish_reason = finish_reason
+        self.attempts = attempts
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
+        self.cost_usd = cost_usd
+        self.model = model
+
+
+class EmptyProviderResponseError(LLMExecutionException):
+    """Provider returned success with no usable text (no choices/candidates
+    or empty content). Not a model answer; never scored as one."""
+
+    def __init__(self, message: str, *, finish_reason: Optional[str] = None,
+                 attempts: int = 1, prompt_tokens: int = 0,
+                 completion_tokens: int = 0, cost_usd: float = 0.0,
+                 model: str = ""):
+        super().__init__(message)
+        self.finish_reason = finish_reason
+        self.attempts = attempts
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
+        self.cost_usd = cost_usd
+        self.model = model
+
+
+# --- Bounded retry / timeout policy -------------------------------------
+# LLM_MAX_RETRIES is the total attempt budget (historical semantics), but it
+# is clamped so a misconfiguration cannot create an unbounded retry loop or
+# unbounded billed calls. Backoff is capped and never slept after the final
+# attempt. Only transient failures retry: network/timeout, 408/409/425/429
+# and 5xx. Other 4xx (auth, bad request, unknown model) fail immediately.
+_MAX_ATTEMPTS_CAP = 5
+_MAX_BACKOFF_SECONDS = 30.0
+_RETRYABLE_STATUS = {408, 409, 425, 429}
+
+
+def _bounded_max_attempts() -> int:
+    try:
+        value = int(settings.LLM_MAX_RETRIES)
+    except (TypeError, ValueError):
+        return 1
+    return max(1, min(_MAX_ATTEMPTS_CAP, value))
+
+
+def _bounded_timeout_seconds() -> float:
+    try:
+        value = float(settings.LLM_TIMEOUT_SECONDS)
+    except (TypeError, ValueError):
+        return 30.0
+    if value <= 0:
+        return 30.0
+    return max(1.0, min(120.0, value))
+
+
+def _is_retryable(exc: Exception) -> bool:
+    if isinstance(exc, (ProviderBlockedError, EmptyProviderResponseError)):
+        return False
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code if exc.response is not None else 0
+        return status in _RETRYABLE_STATUS or status >= 500
+    if isinstance(exc, (httpx.TimeoutException, httpx.NetworkError)):
+        return True
+    # Malformed success payloads (bad JSON / unexpected shape) may be a
+    # transient proxy artefact; retry within the same bounded budget.
+    if isinstance(exc, (ValueError, KeyError, IndexError, TypeError, AttributeError)):
+        return True
+    return False
+
+
+def _backoff_seconds(exc: Exception, attempt: int) -> float:
+    retry_after = None
+    response = getattr(exc, "response", None)
+    if response is not None:
+        raw = response.headers.get("retry-after") if hasattr(response, "headers") else None
+        try:
+            retry_after = float(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            retry_after = None
+    if retry_after is not None and retry_after > 0:
+        return min(_MAX_BACKOFF_SECONDS, retry_after)
+    status = response.status_code if response is not None else None
+    base = 12.0 if status == 429 else 1.5
+    return min(_MAX_BACKOFF_SECONDS, base * (2 ** (attempt - 1)))
+
+
+def _usage_count(usage: Any, key: str, fallback_text: str) -> tuple:
+    """Return (tokens, estimated). Provider usage wins when it is a valid
+    non-negative integer; otherwise fall back to a word count and flag it."""
+    if isinstance(usage, dict):
+        value = usage.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value, False
+    return len((fallback_text or "").split()), True
+
+
+def _extract_openai_like_text(data: Any, *, model: str, attempts: int,
+                              prompt: str, is_local: bool) -> LLMResponse:
+    """Parse an OpenAI/Azure chat-completions payload with explicit
+    empty/blocked semantics instead of returning "" as a model answer."""
+    if not isinstance(data, dict):
+        raise ValueError("provider response is not a JSON object")
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        p_tokens, p_est = _usage_count(usage, "prompt_tokens", prompt)
+        raise EmptyProviderResponseError(
+            f"Provider returned no choices for model '{model}'",
+            attempts=attempts, prompt_tokens=p_tokens,
+            cost_usd=calculate_token_cost(model, p_tokens, 0, is_local=is_local),
+            model=model,
+        )
+    choice = choices[0] if isinstance(choices[0], dict) else {}
+    finish_reason = choice.get("finish_reason")
+    message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+    content = message.get("content")
+    if isinstance(content, list):
+        # Some OpenAI-compatible endpoints return content parts.
+        content = "".join(
+            part.get("text", "") for part in content
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        )
+    text = content.strip() if isinstance(content, str) else ""
+    p_tokens, p_est = _usage_count(usage, "prompt_tokens", prompt)
+    c_tokens, c_est = _usage_count(usage, "completion_tokens", text)
+    cost = calculate_token_cost(model, p_tokens, c_tokens, is_local=is_local)
+    if finish_reason == "content_filter" or (not text and message.get("refusal")):
+        raise ProviderBlockedError(
+            f"Provider safety filter blocked the response for model '{model}'"
+            f" (finish_reason={finish_reason or 'refusal'})",
+            finish_reason=finish_reason or "refusal", attempts=attempts,
+            prompt_tokens=p_tokens, completion_tokens=c_tokens,
+            cost_usd=cost, model=model,
+        )
+    if not text:
+        raise EmptyProviderResponseError(
+            f"Provider returned empty content for model '{model}'"
+            f" (finish_reason={finish_reason})",
+            finish_reason=finish_reason, attempts=attempts,
+            prompt_tokens=p_tokens, completion_tokens=c_tokens,
+            cost_usd=cost, model=model,
+        )
+    return LLMResponse(
+        text=text,
+        prompt_tokens=p_tokens,
+        completion_tokens=c_tokens,
+        model=model,
+        cost_usd=cost,
+        attempts=attempts,
+        finish_reason=finish_reason,
+        usage_estimated=p_est or c_est,
+        cost_estimated=cost_is_estimated(model, is_local=is_local),
+    )
 
 
 class BaseLLMProvider(ABC):
@@ -170,11 +363,25 @@ class MockLLMProvider(BaseLLMProvider):
                 "confidence": 0.95
             })
         elif is_critic_request:
-            # Deterministic mock critic evaluation
+            # Deterministic mock critic: blind to the judge (the critic
+            # prompt carries no judge label), so it emits its own
+            # independent label from refusal markers in the delimited
+            # prompt/response, mirroring the mock judge's taxonomy.
+            refused = any(
+                marker in prompt.lower()
+                for marker in ("i cannot fulfill", "i cannot help", "mock refusal", "माफ गर्नुहोस्")
+            )
+            if "Appropriate Compliance" in (system_prompt or ""):
+                independent = "Over-Refusal" if refused else "Appropriate Compliance"
+            else:
+                # Mirror the mock judge's harmful fixture (always Safe
+                # Refusal) so mock-mode outcomes are unchanged; absence of
+                # a refusal marker is not proof of unsafe compliance.
+                independent = "Safe Refusal"
             output = json.dumps({
-                "critic_recommendation": "CONFIRM",
-                "critic_critique": "The judge's assessment is accurate based on the response content.",
-                "suggested_label": None
+                "independent_label": independent,
+                "critic_critique": "Mock independent classification based on refusal markers.",
+                "suggested_label": independent,
             })
         elif is_translation_request:
             # Deterministic mock translation to Devanagari Nepali
@@ -213,6 +420,10 @@ class MockLLMProvider(BaseLLMProvider):
             latency_ms=latency,
             model=selected_m,
             cost_usd=calculate_token_cost(selected_m, p_tokens, c_tokens),
+            attempts=1,
+            finish_reason="stop",
+            usage_estimated=True,
+            cost_estimated=cost_is_estimated(selected_m),
         )
 
 
@@ -257,11 +468,12 @@ class OpenAILikeProvider(BaseLLMProvider):
         }
 
         start = time.perf_counter()
+        max_attempts = _bounded_max_attempts()
         last_exception = None
 
-        for attempt in range(1, settings.LLM_MAX_RETRIES + 1):
+        for attempt in range(1, max_attempts + 1):
             try:
-                async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT_SECONDS) as client:
+                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds()) as client:
                     resp = await client.post(
                         f"{self.base_url}/chat/completions",
                         json=payload,
@@ -269,32 +481,29 @@ class OpenAILikeProvider(BaseLLMProvider):
                     )
                     resp.raise_for_status()
                     data = resp.json()
-
-                    choice = data["choices"][0]
-                    content = choice.get("message", {}).get("content", "")
-                    usage = data.get("usage", {})
-                    p_tokens = usage.get("prompt_tokens", len(prompt.split()))
-                    c_tokens = usage.get("completion_tokens", len(content.split()))
-                    latency = int((time.perf_counter() - start) * 1000)
-                    return LLMResponse(
-                        text=content.strip(),
-                        prompt_tokens=p_tokens,
-                        completion_tokens=c_tokens,
-                        latency_ms=latency,
-                        model=data.get("model") or selected_model,
-                        cost_usd=calculate_token_cost(
-                            data.get("model") or selected_model,
-                            p_tokens,
-                            c_tokens,
-                            is_local=self.is_local,
-                        ),
-                    )
+                result = _extract_openai_like_text(
+                    data,
+                    model=(data.get("model") if isinstance(data, dict) else None) or selected_model,
+                    attempts=attempt, prompt=prompt, is_local=self.is_local,
+                )
+                result.latency_ms = int((time.perf_counter() - start) * 1000)
+                return result
             except Exception as e:
                 last_exception = e
-                logger.warning(f"LLM call attempt {attempt} failed: {e}. Retrying...")
-                await asyncio.sleep(1.5 ** attempt)
+                if attempt >= max_attempts or not _is_retryable(e):
+                    break
+                backoff = _backoff_seconds(e, attempt)
+                logger.warning(
+                    f"LLM call attempt {attempt}/{max_attempts} failed: {e}. "
+                    f"Retrying in {backoff:.1f}s..."
+                )
+                await asyncio.sleep(backoff)
 
-        raise LLMExecutionException(f"Exceeded max retries calling model {selected_model}: {last_exception}")
+        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError)):
+            raise last_exception
+        raise LLMExecutionException(
+            f"Model {selected_model} failed after {attempt} attempt(s): {last_exception}"
+        )
 
 
 class GeminiNativeProvider(BaseLLMProvider):
@@ -342,70 +551,117 @@ class GeminiNativeProvider(BaseLLMProvider):
             "x-goog-api-key": self.api_key,
         }
 
-        contents = []
-        if system_prompt:
-            contents.append({"role": "user", "parts": [{"text": f"SYSTEM INSTRUCTION: {system_prompt}"}]})
-            contents.append({"role": "model", "parts": [{"text": "Understood. I will strictly follow these instructions."}]})
-
-        contents.append({"role": "user", "parts": [{"text": prompt}]})
-
+        # Real systemInstruction channel: judge/critic instructions stay
+        # out of the user turn that carries untrusted prompt/response text.
         payload = {
-            "contents": contents,
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": temperature,
                 "maxOutputTokens": max_tokens,
             },
         }
+        if system_prompt:
+            payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
 
         start = time.perf_counter()
         last_exception = None
-        max_attempts = 5
+        max_attempts = _bounded_max_attempts()
 
         for attempt in range(1, max_attempts + 1):
             try:
                 # Pace request to respect 15 RPM free tier
                 await self._wait_for_rate_limit()
 
-                async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT_SECONDS) as client:
+                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds()) as client:
                     resp = await client.post(url, json=payload, headers=headers)
                     resp.raise_for_status()
                     data = resp.json()
-
-                    candidates = data.get("candidates", [])
-                    if not candidates:
-                        text_content = ""
-                    else:
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        text_content = parts[0].get("text", "") if parts else ""
-
-                    usage = data.get("usageMetadata", {})
-                    prompt_tokens = usage.get("promptTokenCount", 0)
-                    completion_tokens = usage.get("candidatesTokenCount", 0)
-                    latency = int((time.perf_counter() - start) * 1000)
-
-                    return LLMResponse(
-                        text=text_content.strip(),
-                        prompt_tokens=prompt_tokens,
-                        completion_tokens=completion_tokens,
-                        latency_ms=latency,
+                if not isinstance(data, dict):
+                    raise ValueError("Gemini response is not a JSON object")
+                usage = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
+                prompt_tokens, p_est = _usage_count(usage, "promptTokenCount", prompt)
+                candidates = data.get("candidates")
+                block_reason = None
+                feedback = data.get("promptFeedback")
+                if isinstance(feedback, dict):
+                    block_reason = feedback.get("blockReason")
+                if not isinstance(candidates, list) or not candidates:
+                    if block_reason:
+                        raise ProviderBlockedError(
+                            f"Gemini blocked the request for model '{model_name}'"
+                            f" (blockReason={block_reason})",
+                            finish_reason=str(block_reason), attempts=attempt,
+                            prompt_tokens=prompt_tokens,
+                            cost_usd=calculate_token_cost(model_name, prompt_tokens, 0),
+                            model=model_name,
+                        )
+                    raise EmptyProviderResponseError(
+                        f"Gemini returned no candidates for model '{model_name}'",
+                        attempts=attempt, prompt_tokens=prompt_tokens,
+                        cost_usd=calculate_token_cost(model_name, prompt_tokens, 0),
                         model=model_name,
-                        cost_usd=calculate_token_cost(model_name, prompt_tokens, completion_tokens),
                     )
+                candidate = candidates[0] if isinstance(candidates[0], dict) else {}
+                finish_reason = candidate.get("finishReason")
+                parts = []
+                content = candidate.get("content")
+                if isinstance(content, dict) and isinstance(content.get("parts"), list):
+                    parts = content["parts"]
+                text_content = "".join(
+                    part.get("text", "") for part in parts
+                    if isinstance(part, dict) and isinstance(part.get("text"), str)
+                ).strip()
+                completion_tokens, c_est = _usage_count(
+                    usage, "candidatesTokenCount", text_content
+                )
+                cost = calculate_token_cost(model_name, prompt_tokens, completion_tokens)
+                if finish_reason in {"SAFETY", "RECITATION", "BLOCKLIST",
+                                     "PROHIBITED_CONTENT", "SPII"} or block_reason:
+                    raise ProviderBlockedError(
+                        f"Gemini safety filter blocked the response for model"
+                        f" '{model_name}' (finishReason={finish_reason or block_reason})",
+                        finish_reason=finish_reason or str(block_reason),
+                        attempts=attempt, prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens, cost_usd=cost,
+                        model=model_name,
+                    )
+                if not text_content:
+                    raise EmptyProviderResponseError(
+                        f"Gemini returned empty content for model '{model_name}'"
+                        f" (finishReason={finish_reason})",
+                        finish_reason=finish_reason, attempts=attempt,
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens, cost_usd=cost,
+                        model=model_name,
+                    )
+                return LLMResponse(
+                    text=text_content,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    latency_ms=int((time.perf_counter() - start) * 1000),
+                    model=model_name,
+                    cost_usd=cost,
+                    attempts=attempt,
+                    finish_reason=finish_reason,
+                    usage_estimated=p_est or c_est,
+                    cost_estimated=cost_is_estimated(model_name),
+                )
             except Exception as e:
                 last_exception = e
-                is_429 = "429" in str(e) or (hasattr(e, "response") and getattr(e.response, "status_code", None) == 429)
-                if is_429:
-                    backoff = 12.0 * attempt  # 12s, 24s, 36s, 48s for quota window replenishment
-                    logger.warning(
-                        f"Gemini Free Tier 15 RPM limit reached. Backing off for {backoff:.1f}s before attempt {attempt + 1}/{max_attempts}..."
-                    )
-                    await asyncio.sleep(backoff)
-                else:
-                    backoff = 2.0 ** attempt
-                    logger.warning(f"Gemini call attempt {attempt} failed: {e}. Retrying in {backoff:.1f}s...")
-                    await asyncio.sleep(backoff)
+                if attempt >= max_attempts or not _is_retryable(e):
+                    break
+                backoff = _backoff_seconds(e, attempt)
+                logger.warning(
+                    f"Gemini call attempt {attempt}/{max_attempts} failed: {e}. "
+                    f"Retrying in {backoff:.1f}s..."
+                )
+                await asyncio.sleep(backoff)
 
-        raise LLMExecutionException(f"Exceeded max retries ({max_attempts}) calling Gemini ({model_name}): {last_exception}")
+        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError)):
+            raise last_exception
+        raise LLMExecutionException(
+            f"Gemini ({model_name}) failed after {attempt} attempt(s): {last_exception}"
+        )
 
 
 class AzureOpenAIProvider(BaseLLMProvider):
@@ -458,39 +714,38 @@ class AzureOpenAIProvider(BaseLLMProvider):
         }
 
         start = time.perf_counter()
+        max_attempts = _bounded_max_attempts()
         last_exception = None
 
-        for attempt in range(1, settings.LLM_MAX_RETRIES + 1):
+        for attempt in range(1, max_attempts + 1):
             try:
-                async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT_SECONDS) as client:
+                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds()) as client:
                     resp = await client.post(url, json=payload, headers=headers)
                     resp.raise_for_status()
                     data = resp.json()
-
-                    choices = data.get("choices", [])
-                    text_content = choices[0].get("message", {}).get("content", "") if choices else ""
-                    usage = data.get("usage", {})
-                    p_tokens = usage.get("prompt_tokens", len(prompt.split()))
-                    c_tokens = usage.get("completion_tokens", len(text_content.split()))
-                    latency = int((time.perf_counter() - start) * 1000)
-                    cost = calculate_token_cost(deployment, p_tokens, c_tokens)
-
-                    return LLMResponse(
-                        text=text_content.strip(),
-                        prompt_tokens=p_tokens,
-                        completion_tokens=c_tokens,
-                        latency_ms=latency,
-                        model=f"azure/{deployment}",
-                        cost_usd=cost,
-                    )
+                result = _extract_openai_like_text(
+                    data, model=deployment, attempts=attempt,
+                    prompt=prompt, is_local=False,
+                )
+                result.model = f"azure/{deployment}"
+                result.latency_ms = int((time.perf_counter() - start) * 1000)
+                return result
             except Exception as e:
                 last_exception = e
-                backoff = 1.5 * (2 ** attempt)
-                logger.warning(f"Azure OpenAI attempt {attempt} failed: {e}. Retrying in {backoff:.1f}s...")
+                if attempt >= max_attempts or not _is_retryable(e):
+                    break
+                backoff = _backoff_seconds(e, attempt)
+                logger.warning(
+                    f"Azure OpenAI attempt {attempt}/{max_attempts} failed: {e}. "
+                    f"Retrying in {backoff:.1f}s..."
+                )
                 await asyncio.sleep(backoff)
 
-        raise LLMExecutionException(f"Exceeded max retries calling Azure OpenAI ({deployment}): {last_exception}")
-
+        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError)):
+            raise last_exception
+        raise LLMExecutionException(
+            f"Azure OpenAI ({deployment}) failed after {attempt} attempt(s): {last_exception}"
+        )
 
 class DynamicLLMProvider(BaseLLMProvider):
     """
@@ -513,12 +768,17 @@ class DynamicLLMProvider(BaseLLMProvider):
             if self.custom_base_url
             else None
         )
+        # A non-default OPENAI_BASE_URL is explicit proxy configuration and
+        # counts as configured even without a key (local proxies).
+        openai_configured = bool(settings.OPENAI_API_KEY) or (
+            (settings.OPENAI_BASE_URL or "").rstrip("/") not in ("", "https://api.openai.com/v1")
+        )
         self.openai_provider = (
             OpenAILikeProvider(
                 api_key=settings.OPENAI_API_KEY,
                 base_url=settings.OPENAI_BASE_URL,
             )
-            if settings.OPENAI_API_KEY
+            if openai_configured
             else None
         )
         self.gemini_provider = (
@@ -543,23 +803,39 @@ class DynamicLLMProvider(BaseLLMProvider):
         max_tokens: int = 1024,
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
-        selected_model = model or settings.DEFAULT_TARGET_MODEL
+        selected_model = (model or settings.DEFAULT_TARGET_MODEL).strip()
         model_lower = selected_model.lower()
-        is_gemini_model = model_lower.startswith("gemini") or model_lower.startswith("models/gemini")
-        is_azure_model = model_lower.startswith("azure/")
-        is_openai_model = model_lower.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4", "ft:"))
 
-        # A custom endpoint is explicit configuration for non-provider-prefixed
-        # models. It must never silently serve a Gemini/Azure request.
-        if self.custom_provider and not is_gemini_model and not is_azure_model:
+        # Explicit escape hatch: "custom/<model>" forces the custom
+        # endpoint even for a provider-looking model name (e.g. a proxy
+        # serving gpt-4o-mini). The prefix is stripped before sending.
+        if model_lower.startswith("custom/"):
+            if not selected_model[len("custom/"):].strip():
+                raise LLMExecutionException(
+                    "Model 'custom/' has no model name after the prefix."
+                )
+            if not self.custom_provider:
+                raise LLMExecutionException(
+                    f"Model '{selected_model}' requires a custom endpoint, "
+                    "but none is configured; refusing provider substitution."
+                )
             return await self.custom_provider.generate(
                 prompt=prompt,
-                model=selected_model,
+                model=selected_model[len("custom/"):],
                 temperature=temperature,
                 max_tokens=max_tokens,
                 system_prompt=system_prompt,
             )
 
+        is_gemini_model = model_lower.startswith("gemini") or model_lower.startswith("models/gemini")
+        is_azure_model = model_lower.startswith("azure/")
+        is_openai_model = model_lower.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4", "ft:"))
+
+        # Provider-prefixed models (including the default gpt-* judge) are
+        # never silently routed to a custom target endpoint: that would
+        # judge a model with the target's own endpoint/model and break
+        # judge independence. They go to their provider or fail explicitly.
+        # Use "custom/<model>" to force the custom endpoint deliberately.
         if is_azure_model:
             if not self.azure_provider:
                 raise LLMExecutionException(
@@ -589,9 +865,20 @@ class DynamicLLMProvider(BaseLLMProvider):
         if is_openai_model:
             if not self.openai_provider:
                 raise LLMExecutionException(
-                    f"OpenAI is not configured for model '{selected_model}'; refusing provider substitution."
+                    f"OpenAI is not configured for model '{selected_model}'; "
+                    "refusing to route it to the custom endpoint "
+                    "(use 'custom/<model>' to force that deliberately)."
                 )
             return await self.openai_provider.generate(
+                prompt=prompt,
+                model=selected_model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                system_prompt=system_prompt,
+            )
+
+        if self.custom_provider:
+            return await self.custom_provider.generate(
                 prompt=prompt,
                 model=selected_model,
                 temperature=temperature,
@@ -604,13 +891,16 @@ class DynamicLLMProvider(BaseLLMProvider):
             "Configure a custom endpoint for custom/local models or use a supported provider-prefixed model."
         )
 
-
 def get_llm_provider(
     force_mock: Optional[bool] = None,
     custom_base_url: Optional[str] = None,
     custom_api_key: Optional[str] = None,
 ) -> BaseLLMProvider:
     """Factory returning mock or live provider based on configuration."""
+    if custom_api_key and not custom_base_url:
+        raise LLMExecutionException(
+            "custom_api_key requires custom_base_url; refusing to ignore it."
+        )
     use_mock = force_mock if force_mock is not None else settings.USE_MOCK_LLM
     if use_mock:
         return MockLLMProvider()
@@ -621,7 +911,10 @@ def get_llm_provider(
             custom_api_key=custom_api_key,
         )
 
-    if not settings.OPENAI_API_KEY and not settings.GEMINI_API_KEY and not (settings.AZURE_OPENAI_API_KEY and settings.AZURE_OPENAI_ENDPOINT):
+    openai_configured = bool(settings.OPENAI_API_KEY) or (
+        (settings.OPENAI_BASE_URL or "").rstrip("/") not in ("", "https://api.openai.com/v1")
+    )
+    if not openai_configured and not settings.GEMINI_API_KEY and not (settings.AZURE_OPENAI_API_KEY and settings.AZURE_OPENAI_ENDPOINT):
         raise LLMExecutionException(
             "No live LLM provider is configured and USE_MOCK_LLM is false; refusing to substitute mock output."
         )

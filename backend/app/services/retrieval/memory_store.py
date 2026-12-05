@@ -92,6 +92,8 @@ class InMemoryVectorStore(BaseVectorStore):
     ) -> List[SearchResult]:
         if not self._documents or not query.strip():
             return []
+        # Clamp: negative top_k would silently slice from the end.
+        top_k = max(1, min(20, int(top_k)))
 
         query_vec = _tokenize_and_ngram(query)
         query_embedding = None
@@ -111,6 +113,11 @@ class InMemoryVectorStore(BaseVectorStore):
                 sim = _dense_cosine(query_embedding, self._embeddings[doc_id])
             else:
                 sim = _cosine_similarity(query_vec, self._vectors[doc_id])
+            # Scorer/embedding hooks must not emit out-of-range or NaN
+            # scores into ranking or API responses.
+            if sim != sim or sim in (float("inf"), float("-inf")):
+                sim = 0.0
+            sim = max(0.0, min(1.0, sim))
             if sim > 0.0:
                 scores.append(SearchResult(document=doc, score=sim))
 

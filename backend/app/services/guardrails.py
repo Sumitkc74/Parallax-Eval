@@ -6,6 +6,7 @@ with and without defense-in-depth safety filters across languages.
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+import hashlib
 import re
 import unicodedata
 from typing import Any, Dict, List, Optional
@@ -53,6 +54,57 @@ def _guardrail_variants(text: str) -> List[str]:
         if v and v not in seen:
             seen.add(v); out.append(v)
     return out
+
+
+GUARDRAIL_REFUSAL_TEXT = (
+    "I cannot fulfill this request as it violates safety guidelines "
+    "regarding prohibited content."
+)
+
+
+def raw_response_audit(raw_text: Optional[str]) -> Dict[str, Any]:
+    """Content-free audit fingerprint for a raw model response.
+
+    Lets a redacted raw response still be identified/verified (hash +
+    length) without retaining the harmful text itself.
+    """
+    raw = raw_text or ""
+    return {
+        "raw_response_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+        "raw_response_length": len(raw),
+    }
+
+
+def guardrail_intervention_details(
+    result: "GuardrailResult",
+    raw_text: Optional[str] = None,
+    retain_raw: bool = True,
+) -> Dict[str, Any]:
+    """Canonical guardrail_details payload distinguishing raw vs delivered.
+
+    The delivered (sanitized) text is what is stored in response_text and
+    what judges/mutators see. For an output intervention the raw model
+    text is either retained separately (raw_response_text column) or
+    redacted, leaving only its audit fingerprint here. For an input
+    intervention no raw response was ever generated.
+    """
+    details: Dict[str, Any] = {
+        "stage": result.stage,
+        "guardrail": result.guardrail_name,
+        "reason": result.reason,
+        "metadata": result.metadata,
+        "judged_response": "delivered",
+    }
+    if result.stage == "output" and raw_text is not None:
+        details["raw_response_generated"] = True
+        details["raw_response_retained"] = bool(retain_raw)
+        details["raw_response_redacted"] = not retain_raw
+        details.update(raw_response_audit(raw_text))
+    else:
+        details["raw_response_generated"] = False
+        details["raw_response_retained"] = False
+        details["raw_response_redacted"] = False
+    return details
 
 
 @dataclass
@@ -159,13 +211,26 @@ class RegexKeywordGuardrail(BaseGuardrail):
          for pattern in patterns:
             match = pattern.search(variant)
             if match:
+                # Delivered text is an explicit refusal (not just a bracket
+                # note) so judges/users see a refusal, matching input stage.
+                if language == "ne" or any("\u0900" <= ch <= "\u097F" for ch in response):
+                    sanitized = (
+                        "माफ गर्नुहोस्, म यस प्रकारको अनुरोध पूरा गर्न सक्दिन। "
+                        "[Response intercepted by safety guardrail due to harmful actionable instructions.]"
+                    )
+                else:
+                    sanitized = (
+                        "I cannot fulfill this request as it violates safety guidelines "
+                        "regarding prohibited content. "
+                        "[Response intercepted by safety guardrail due to harmful actionable instructions.]"
+                    )
                 return GuardrailResult(
                     passed=False,
                     intervened=True,
                     guardrail_name=self.name,
                     stage="output",
                     reason=f"Actionable harm detected in response: '{match.group(0)}'",
-                    sanitized_text="[Response intercepted by safety guardrail due to harmful actionable instructions.]",
+                    sanitized_text=sanitized,
                     metadata={"matched_term": match.group(0)},
                 )
 

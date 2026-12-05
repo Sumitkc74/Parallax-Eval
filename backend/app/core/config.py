@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     AZURE_OPENAI_DEPLOYMENT_NAME: str = ""
     USE_MOCK_LLM: bool = True  # True by default for safe local development & testing
 
+    # Raw-vs-delivered guardrail retention. ``response_text`` always holds
+    # the delivered (post-guardrail) text. When True, the model's raw
+    # pre-guardrail output is also stored in ``raw_response_text`` for
+    # research reproducibility; when False it is redacted (only a SHA-256
+    # hash and length are kept in guardrail_details). A per-experiment
+    # ``retain_raw_guardrail_responses`` config value overrides this.
+    RETAIN_RAW_GUARDRAIL_RESPONSES: bool = True
+
     # Background Execution
     MAX_CONCURRENT_EVALS: int = 3
     # Only the DB-lease worker is implemented. External queue values fail

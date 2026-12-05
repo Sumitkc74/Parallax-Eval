@@ -41,8 +41,10 @@ class WorkerSupervisor:
     # --- cooperative cancellation (in-process fast path; DB is truth) ---
     async def register_experiment(self, experiment_id: str) -> asyncio.Event:
         async with self._lock:
-            event = asyncio.Event()
-            self._cancellation_events[experiment_id] = event
+            event = self._cancellation_events.get(experiment_id)
+            if event is None:
+                event = asyncio.Event()
+                self._cancellation_events[experiment_id] = event
             return event
 
     async def unregister_experiment(self, experiment_id: str) -> None:

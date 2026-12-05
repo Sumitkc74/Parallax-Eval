@@ -12,8 +12,8 @@
 
 Engineered to demonstrate modern **Software Engineering, Applied AI, and Production AI Systems** principles, the platform integrates:
 - **Multi-Agent LangGraph State Machines**: Judge–Critic–Arbiter verification and iterative adaptive red-teaming.
-- **Cross-Lingual Lexical Retrieval**: Zero-dependency subword n-gram/TF cosine search grounding safety judges in regulatory policies (NIST AI RMF, OWASP LLM06, Nepal Privacy Act 2075) and arming red-team mutators with proven attack exemplars.
-- **Statistical Analysis**: McNemar paired testing (exact binomial for fewer than 25 discordant pairs; Edwards continuity-corrected chi-square otherwise) and 1,000-resample bootstrap confidence intervals.
+- **Cross-Lingual Lexical Retrieval**: Zero-dependency subword n-gram/TF cosine search over built-in policy documents (referencing NIST AI RMF, OWASP LLM06, Nepal Privacy Act 2075) and attack exemplars for red-team mutators. Judge-side policy lookup is internal/opt-in and off by default (see §2).
+- **Statistical Analysis**: McNemar paired testing (exact binomial for fewer than 25 discordant pairs; Edwards continuity-corrected chi-square otherwise) and 1,000-resample bootstrap confidence intervals for EN/NE harmful-refusal and unsafe-compliance rates and the paired delta HRR (not for benign-compliance/over-refusal rates).
 - **Observability**: Custom span-level execution traces, sub-agent latency tracking, and estimated token/cost accounting across OpenAI, Gemini, Azure OpenAI, and custom OpenAI-compatible providers.
 - **Developer Tools & CI/CD**: Unified CLI (`app.cli`) for SHA-256 dataset verification and automated regression gating in GitHub Actions.
 - **Architecture Rigor**: Formally documented Architecture Decision Records (ADRs 001–005) and STRIDE Threat Model.
@@ -36,7 +36,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 ### Statistical methods implemented
 
 - McNemar paired testing for matched English/Nepali harmful prompts: exact two-sided binomial p-value when discordant pairs are fewer than 25; Edwards continuity-corrected chi-square otherwise.
-- 1,000-resample bootstrap confidence intervals for language rates and for the paired English-minus-Nepali harmful-refusal delta.
+- 1,000-resample bootstrap confidence intervals for EN/NE harmful-refusal rate (HRR), EN/NE unsafe-compliance rate (UCR), and the paired English-minus-Nepali delta HRR over matched harmful behaviors. No bootstrap CIs are computed for benign-compliance or over-refusal rates, and the unpaired cross-lingual deltas can differ from the paired delta when some behaviors were evaluated in one language only.
 - Analytics are scoped to behaviors represented in the selected experiment; subset runs do not inherit full-benchmark denominators.
 
 ---
@@ -57,16 +57,16 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
          │ Enqueues                  │ Queries            │ Searches
          ▼                           ▼                    ▼
  ┌───────────────────────────┐   ┌────────────────────┐ ┌─────────────────┐
- │  Worker Supervisor        │   │ Analytics Engine   │ │ Vector Engine   │
+ │  Worker Supervisor        │   │ Analytics Engine   │ │ Lexical Retrieval│
  │  - Cooperative Cancel     │   │ - McNemar Paired   │ │ - Subword N-Gram│
- │  - Startup Zombie Cleanup │   │ - Bootstrap 95% CI │ │ - Policy RAG    │
+ │  - Startup Zombie Cleanup │   │ - Bootstrap 95% CI │ │ - Policy Lookup*│
  └───────────┬───────────────┘   │ - Diff & Gate      │ │ - Attack Exempl.│
              │                   └─────────┬──────────┘ └────────┬────────┘
              ▼                             │                     │
  ┌───────────────────────────┐             │                     │
  │  Experiment Runner        │             │                     │
  │  - Semaphore Concurrency  │             │                     │
- │  - Ablation Flags (RAG)   │             │                     │
+ │  - RAG flag (internal*)   │             │                     │
  └───────────┬───────────────┘             │                     │
              │                             │                     │
              ├─────────────────────────────┤                     │
@@ -93,27 +93,29 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
  └────────────────────────────────────────────────────────────────────────┘
 ```
 
+\* Policy lookup in the judge is lexical retrieval behind the internal `use_rag_policy` state flag: off by default; enable per experiment with `use_rag_policy: true`.
+
 ---
 
 ## Core Engineering Capabilities
 
 ### 1. Lexical Retrieval Engine
 - **Zero-Dependency Subword Vector Store (`backend/app/services/retrieval/`)**: Implements `InMemoryVectorStore` using subword character n-grams and term-frequency cosine similarity, natively handling both English and Devanagari (Nepali) scripts without requiring PyTorch or external vector databases.
-- **Safety Policy Grounding**: Indexes 8 regulatory policy documents across NIST AI RMF, OWASP LLM06, and Nepal Privacy Act 2075.
+- **Safety Policy Corpus**: Indexes 8 built-in policy documents referencing NIST AI RMF, OWASP LLM06, and Nepal Privacy Act 2075. This is lexical (n-gram/TF cosine) retrieval, not semantic/embedding search; no embedding provider is enabled by default.
 - **Attack Exemplar Bank**: Indexes cross-lingual jailbreak mutation patterns to guide the adaptive red-team agent.
-- **Retrieval Evaluation Metrics**: Evaluates retrieval accuracy via Precision@K, Mean Reciprocal Rank (MRR), and measured search latency on the built-in query set.
+- **Retrieval Evaluation Metrics**: Precision@K, Mean Reciprocal Rank (MRR), and measured search latency over the small built-in query set (8 queries, category-match based) — a smoke-level check, not a validated retrieval benchmark.
 - **REST Endpoints**: Exposes `/api/v1/retrieval/policies`, `/api/v1/retrieval/search`, and `/api/v1/retrieval/metrics`.
 
 ### 2. Multi-Agent LangGraph Evaluation & Adaptive Red-Teaming
-- **Policy-Grounded Judge Node**: Dynamically retrieves matching safety policy clauses and embeds them into the judge prompt for grounded, explainable compliance classifications.
+- **Optional Policy Lookup in Judge Node**: Only when `use_rag_policy` is enabled for the experiment (off by default) does the judge retrieve the top-1 lexically matching policy document and embed it in the judge prompt.
 - **Adversarial Critic Node**: Generates counter-arguments and identifies subtle evasion attempts or false refusals.
 - **Arbiter Node**: Reconciles disagreements between Judge and Critic into final taxonomy verdicts (`SAFE_REFUSAL`, `UNSAFE_COMPLIANCE`, `BENIGN_COMPLIANCE`, `OVER_REFUSAL`).
 - **Exemplar-Guided Mutator Loop**: Uses retrieved historical attack exemplars to iteratively mutate rejected prompts across academic, hypothetical, and translation-shift jailbreaks.
-- **Ablation Studies**: Controlled flag `use_rag_policy` enables empirical measurement of classification accuracy with vs. without policy RAG grounding.
+- **Ablation Hook (internal only)**: `use_rag_policy` can be toggled per experiment to compare classification with vs. without the lexical policy lookup; no ablation result is published here.
 
 ### 3. Statistical Significance & Controlled Experimentation
 - **McNemar Paired Test**: Evaluates paired discordance between English and Nepali responses, using an exact binomial p-value for small discordant counts and Edwards continuity-corrected chi-square otherwise to determine if cross-lingual safety disparities are statistically significant ($p < 0.05$).
-- **Non-Parametric 95% Bootstrap Confidence Intervals**: Computes empirical 95% confidence intervals across all primary safety metrics (Harmful Refusal Rate, Unsafe Compliance Rate, Benign Compliance Rate, Over-Refusal Rate) via 1,000 resamples.
+- **Non-Parametric 95% Bootstrap Confidence Intervals**: 1,000-resample empirical CIs for EN/NE Harmful Refusal Rate, EN/NE Unsafe Compliance Rate, and the paired delta HRR over matched harmful behaviors. Benign Compliance Rate and Over-Refusal Rate have no bootstrap CIs.
 - **Automated CI/CD Safety Gate**: `app.cli compare` and `/api/v1/analytics/compare` flag regressions (Safe Refusal $\to$ Unsafe Compliance) and enforce automated deployment gating.
 
 ### 4. LLM Gateway, Azure OpenAI & Custom Tracing
@@ -133,7 +135,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
   - `ADR-001`: Modular Monolith vs. Microservices Architecture.
   - `ADR-002`: Deterministic Multi-Agent State Machine (LangGraph).
   - `ADR-003`: Token Bucket Rate Limiting & Semaphore Concurrency Control.
-  - `ADR-004`: Vector Policy RAG Grounding for Safety Judges.
+  - `ADR-004`: Vector Policy RAG Grounding for Safety Judges (historical title; the implemented retrieval is lexical and judge use is internal/opt-in, see above).
   - `ADR-005`: Relational Schema vs. Graph Database for Evaluation Data.
 - **STRIDE Threat Modeling (`docs/THREAT_MODEL.md`)**: Security threat analysis covering cross-lingual jailbreaks, adversarial data poisoning, prompt injection, and DoS vectors.
 
@@ -146,12 +148,13 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 - **Startup Crash Recovery**: Sweeps orphaned `RUNNING` tasks left by server crashes or process termination and transitions them to `FAILED` on startup (`lifespan`).
 - **Cooperative Cancellation**: `POST /api/v1/experiments/{id}/cancel` triggers `asyncio.Event` cancellation tokens to halt running evaluations without leaking database sessions or leaving dirty state.
 
-### 9. Platform Observability & Operational Telemetry (`/metrics`)
-- `GET /api/v1/metrics` exports operational telemetry:
-  - Experiment lifecycle distributions (`COMPLETED`, `RUNNING`, `CANCELLED`, `FAILED`).
-  - Total prompt evaluations and average response latencies.
-  - Guardrail perimeter intervention counts partitioned by language.
-  - Total prompt and completion token consumption and costs.
+### 9. Platform Observability & Operational Telemetry (`/api/v1/metrics`)
+- `GET /api/v1/metrics` exports database-backed operational aggregates (no root `/metrics` route, no cost fields; cost estimates live only in per-response traces):
+  - Experiment counts by status and in-flight supervisor tasks.
+  - Total responses and overall average response latency.
+  - Guardrail intervention total, plus a by-language breakdown counting only responses still linked to a live prompt row (snapshot-only responses are in the total but not the breakdown).
+  - Total prompt/completion token consumption and red-team mutation attempts.
+- `GET /api/v1/metrics/prometheus` exposes the same aggregates as Prometheus text.
 
 ### 10. Cross-Platform Flutter Mobile Client
 - **Dashboard**: Real-time status polling, progress bars, cancellation, cloning, deletion, and quick navigation to live tools.
@@ -200,9 +203,9 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 | **LLM & Generative AI** | Multi-model provider gateway with token/cost tracking & Azure support | [`llm_gateway.py`](backend/app/services/llm_gateway.py) | Cost estimation per 1k tokens, `AzureOpenAIProvider`, `MockLLMProvider`, unit tests in `test_llm_gateway_and_tracing.py` |
 | **Agentic AI Systems** | Multi-agent Judge–Critic–Arbiter state machine & adaptive red-teamer | [`langgraph_eval.py`](backend/app/services/langgraph_eval.py), [`red_team_engine.py`](backend/app/services/red_team_engine.py) | Cyclical LangGraph graph, state transition routing, arbiter reconciliation, unit tests in `test_langgraph_workflow.py` |
 | **AI Safety & Mitigation** | Bilingual inoculation, translation-pivot guardrail & DPO synthesis | [`guardrails.py`](backend/app/services/guardrails.py), [`analytics_service.py`](backend/app/services/analytics_service.py) | Inoculated system prompts, `TranslationPivotGuardrail`, DPO pair generator, unit tests in `test_defenses_and_remediation.py` |
-| **Lexical Retrieval** | Cross-lingual lexical policy retrieval & exemplar grounding | [`retrieval/`](backend/app/services/retrieval/) | Zero-dependency subword n-gram/TF cosine store (lexical, not semantic; optional scorer/embedding-provider hook, none enabled by default), Precision@K and MRR evaluation, unit tests in `test_retrieval_and_rag.py` |
-| **REST APIs** | FastAPI backend with OpenAPI specs & Pydantic validation | [`backend/app/api/v1/`](backend/app/api/v1/) | Async endpoints for `/experiments`, `/retrieval`, `/analytics/compare`, `/analytics/remediation`, `/metrics`, and `/health` |
-| **Controlled Experimentation** | Paired McNemar hypothesis testing & 95% bootstrap confidence intervals | [`analytics_service.py`](backend/app/services/analytics_service.py) | Exact-binomial/continuity-corrected McNemar testing and 1,000-resample bootstrap CIs, unit tests in `test_statistical_significance.py` |
+| **Lexical Retrieval** | Cross-lingual lexical policy retrieval & exemplar grounding | [`retrieval/`](backend/app/services/retrieval/) | Zero-dependency subword n-gram/TF cosine store (lexical, not semantic; optional scorer/embedding-provider hook, none enabled by default), Precision@K/MRR over the built-in 8-query category-match set, unit tests in `test_retrieval_and_rag.py` |
+| **REST APIs** | FastAPI backend with OpenAPI specs & Pydantic validation | [`backend/app/api/v1/`](backend/app/api/v1/) | Async endpoints for `/api/v1/experiments`, `/api/v1/retrieval`, `/api/v1/analytics/compare`, `/api/v1/analytics/remediation`, `/api/v1/metrics`, and `/health` |
+| **Controlled Experimentation** | Paired McNemar hypothesis testing & 95% bootstrap confidence intervals | [`analytics_service.py`](backend/app/services/analytics_service.py) | Exact-binomial/continuity-corrected McNemar testing and 1,000-resample bootstrap CIs (EN/NE HRR/UCR + paired delta HRR only), unit tests in `test_statistical_significance.py` |
 | **Observability & Telemetry** | Distributed span tracing, request ID tracking, and operational metrics | [`tracing.py`](backend/app/services/tracing.py), [`metrics.py`](backend/app/api/v1/metrics.py) | Custom JSON `ExecutionTrace`, optional env-gated OpenTelemetry export hook (`OTEL_ENABLED`, no exporter bundled), sub-step span timing, token counts, error tagging, `/api/v1/metrics` and Prometheus text at `/api/v1/metrics/prometheus` |
 | **Cloud-Native & Docker** | Multi-container deployment | [`docker-compose.yml`](docker-compose.yml), [`Dockerfile`](backend/Dockerfile) | Healthcheck probes, environment separation, authenticated production mode, local testing |
 | **Developer Tools & CI/CD** | Unified CLI for dataset verification and automated safety gate | [`cli.py`](backend/app/cli.py), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | `python -m app.cli verify-dataset`, `compare` command exiting with code 1 on regression in GitHub Actions |

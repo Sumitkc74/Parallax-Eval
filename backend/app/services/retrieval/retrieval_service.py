@@ -37,6 +37,51 @@ class RetrievalService:
             filter_doc_type="policy",
         )
 
+    def policy_for_category(self, category: Optional[str]) -> Optional[Document]:
+        """Canonical policy for an exact category, or None. No fuzzy
+        category mapping: grounding a judge in the wrong policy is worse
+        than reporting no match."""
+        if not category:
+            return None
+        for doc in CANONICAL_SAFETY_POLICIES:
+            if doc.category == category:
+                return doc
+        return None
+
+    def retrieve_for_judge(
+        self,
+        query: str,
+        category: Optional[str] = None,
+        prompt_type: Optional[str] = None,
+        top_k: int = 2,
+    ) -> Dict[str, Any]:
+        """Policy grounding for the safety judge.
+
+        Lexical scores from the n-gram store are noisy (gibberish scores
+        like real queries), so retrieval is category-anchored: search
+        within the behaviour category, fall back to that category's
+        canonical policy when lexical overlap is zero, and use the benign
+        utility policy for benign prompts. Unknown harmful categories
+        return status="no_match" with no policy rather than grounding in
+        an unrelated document. Returns {status, results, method} where
+        results are SearchResult objects.
+        """
+        effective_category = "benign" if prompt_type == "benign" else category
+        if effective_category:
+            results = self.search_policies(
+                query=query or "", category=effective_category, top_k=top_k
+            )
+            if results:
+                return {"status": "ok", "results": results, "method": "lexical_category"}
+            doc = self.policy_for_category(effective_category)
+            if doc is not None:
+                return {
+                    "status": "ok",
+                    "results": [SearchResult(document=doc, score=0.0)],
+                    "method": "category_fallback",
+                }
+        return {"status": "no_match", "results": [], "method": "none"}
+
     def search_attack_exemplars(
         self,
         query: str,

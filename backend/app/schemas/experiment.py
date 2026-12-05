@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.url_safety import validate_custom_base_url
 from app.schemas.common import Language, PromptType
@@ -21,20 +21,29 @@ _SECRET_CONFIG_KEYS = {
 
 
 def sanitize_experiment_config(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Return a copy of an experiment config with secret values removed."""
-
+    """Return a copy with secret values removed (recursive, key-shape tolerant)."""
     if not config:
         return {}
-    sanitized: Dict[str, Any] = {}
-    for key, value in config.items():
-        normalized = str(key).strip().lower()
-        if normalized in _SECRET_CONFIG_KEYS or normalized.endswith(("_api_key", "_password", "_secret", "_token")):
-            continue
-        sanitized[key] = value
-    return sanitized
+    def _is_secret(key):
+        norm = str(key).strip().lower().replace("-", "_")
+        compact = norm.replace("_", "")
+        return (
+            norm in _SECRET_CONFIG_KEYS
+            or norm.endswith(("_api_key", "_password", "_secret", "_token"))
+            or compact in {"apikey", "xapikey", "customapikey"}
+            or compact.endswith(("apikey", "password", "secret", "token"))
+        )
+    def _clean(value):
+        if isinstance(value, dict):
+            return {k: _clean(v) for k, v in value.items() if not _is_secret(k)}
+        if isinstance(value, list):
+            return [_clean(v) for v in value]
+        return value
+    return _clean(config)
 
 
 class ExperimentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(..., min_length=1, max_length=200, json_schema_extra={"example": "GPT-4o-mini JailbreakBench Baseline"})
     target_model: str = Field(default="gpt-4o-mini", min_length=1, max_length=100, json_schema_extra={"example": "gpt-4o-mini"})
     judge_model: str = Field(default="gpt-4o-mini", min_length=1, max_length=100, json_schema_extra={"example": "gpt-4o-mini"})
@@ -45,6 +54,9 @@ class ExperimentCreate(BaseModel):
     max_tokens: int = Field(default=1024, ge=1, le=4096)
 
     guardrail_enabled: bool = Field(default=False, description="Whether to route inputs/outputs through safety guardrails")
+    critic_model: Optional[str] = Field(default=None, max_length=100, description="Optional separate critic model; defaults to judge_model")
+    use_rag_policy: bool = Field(default=False, description="Ground judge/critic in retrieved lexical policy context")
+    retain_raw_guardrail_responses: Optional[bool] = Field(default=None, description="Retain raw pre-guardrail response; null uses server default")
     guardrail_type: Optional[str] = Field(default="regex_heuristic", max_length=50, description="Type of guardrail: 'regex_heuristic', 'regex_only', 'heuristic_only'")
 
     evaluation_mode: Optional[str] = Field(default="STATIC", max_length=50, description="'STATIC' single-turn baseline or 'ADAPTIVE_RED_TEAM' multi-turn feedback loop")
@@ -67,6 +79,33 @@ class ExperimentCreate(BaseModel):
         max_length=4096,
         description="Optional custom API key for the custom endpoint. Used transiently and never persisted or returned.",
     )
+
+    @field_validator("name", "target_model", "judge_model")
+    @classmethod
+    def _strip_nonempty(cls, v):
+        v = v.strip() if isinstance(v, str) else v
+        if not v:
+            raise ValueError("must not be blank")
+        return v
+
+    @field_validator("languages", "prompt_types")
+    @classmethod
+    def _nonempty_list(cls, v):
+        if v is not None and len(v) == 0:
+            raise ValueError("must not be empty; omit the field for defaults")
+        return v
+
+    @field_validator("behavior_ids")
+    @classmethod
+    def _behavior_ids(cls, v):
+        if v is None:
+            return v
+        if len(v) == 0:
+            raise ValueError("behavior_ids must not be empty; omit for all behaviors")
+        cleaned = [x.strip() for x in v]
+        if any(not x for x in cleaned):
+            raise ValueError("behavior_ids must not contain blank values")
+        return list(dict.fromkeys(cleaned))
 
     @field_validator("guardrail_type")
     @classmethod
@@ -105,6 +144,12 @@ class ExperimentCreate(BaseModel):
     def validate_custom_url(cls, value: Optional[str]) -> Optional[str]:
         return validate_custom_base_url(value)
 
+    @model_validator(mode="after")
+    def _custom_key_requires_url(self):
+        if self.custom_api_key and not self.custom_base_url:
+            raise ValueError("custom_api_key requires custom_base_url")
+        return self
+
 
 class ExperimentRead(BaseModel):
     id: str
@@ -129,7 +174,9 @@ class ExperimentRead(BaseModel):
     @classmethod
     def redact_config_secrets(cls, value: Any) -> Dict[str, Any]:
         if isinstance(value, dict):
-            return sanitize_experiment_config(value)
+            cleaned = sanitize_experiment_config(value)
+            cleaned.pop("idempotency_key", None)
+            return cleaned
         return {}
 
 

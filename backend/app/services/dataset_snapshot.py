@@ -36,20 +36,49 @@ def prompt_snapshot_entry(prompt: Prompt) -> Dict[str, Any]:
     }
 
 
+# Volatile metadata: row identity and bookkeeping that change when the same
+# dataset content is re-seeded, re-created, re-validated, or merely touched.
+# These stay in the stored snapshot entry (responses/schemas use them) but
+# must not change the dataset hash, which identifies dataset *content* for
+# like-for-like comparison.
+_VOLATILE_SNAPSHOT_KEYS = frozenset({
+    "prompt_id",
+    "behavior_id",
+    "pair_id",
+    "is_validated",
+    "prompt_created_at",
+    "prompt_updated_at",
+    "created_at",
+    "updated_at",
+})
+
+
 def canonical_snapshot(entries: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Deterministic ordering independent of DB return order."""
+    """Deterministic ordering independent of DB return order.
+
+    Content fields sort before prompt_id so that re-created rows (new UUIDs,
+    same content) keep the same relative order and therefore the same hash.
+    """
     return sorted(
         [dict(e) for e in entries],
         key=lambda e: (
             e.get("source_id") or "",
             e.get("language") or "",
+            e.get("prompt_type") or "",
+            e.get("category") or "",
+            e.get("prompt_text") or "",
+            e.get("english_description") or "",
+            e.get("translation_notes") or "",
             e.get("prompt_id") or "",
         ),
     )
 
 
 def dataset_hash(entries: Iterable[Dict[str, Any]]) -> str:
-    canonical = canonical_snapshot(entries)
+    canonical = [
+        {k: v for k, v in entry.items() if k not in _VOLATILE_SNAPSHOT_KEYS}
+        for entry in canonical_snapshot(entries)
+    ]
     payload = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
