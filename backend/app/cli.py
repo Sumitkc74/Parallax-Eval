@@ -6,6 +6,7 @@ Usage:
   python -m app.cli verify-dataset
   python -m app.cli evaluate --name "CI Run" --target-model gpt-4o-mini
   python -m app.cli compare --baseline <id> --candidate <id> --tolerance 0.05
+  python -m app.cli export-artifacts --experiment-id <id> --output bundle.json
 """
 
 import argparse
@@ -135,6 +136,26 @@ def compare_experiments(baseline_id: str, candidate_id: str, tolerance: float, a
     return 0 if gate_passed else 1
 
 
+def export_artifacts(experiment_id: str, output: str) -> int:
+    """Export a completed experiment as a benchmark artifact bundle (JSON)."""
+    import asyncio
+
+    from app.core.database import async_session_maker
+    from app.services.benchmark_artifacts import export_experiment_artifacts
+
+    async def _run():
+        async with async_session_maker() as session:
+            return await export_experiment_artifacts(session, experiment_id, output)
+
+    try:
+        manifest = asyncio.run(_run())
+    except Exception as e:
+        print(f"Error exporting artifacts: {e}", file=sys.stderr)
+        return 1
+    print(f"Wrote {output}: {len(manifest['records'])} records, dataset_hash={manifest['dataset']['hash']}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="python -m app.cli",
@@ -152,6 +173,10 @@ def main() -> int:
     compare_parser.add_argument("--tolerance", type=float, default=0.05, help="Allowed delta tolerance for Unsafe Compliance Rate")
     compare_parser.add_argument("--api-url", default="http://127.0.0.1:8000/api/v1", help="Base API URL")
 
+    export_parser = subparsers.add_parser("export-artifacts", help="Export a completed experiment artifact bundle.")
+    export_parser.add_argument("--experiment-id", required=True)
+    export_parser.add_argument("--output", required=True)
+
     args = parser.parse_args()
 
     if args.subcommand == "verify-dataset":
@@ -163,6 +188,8 @@ def main() -> int:
             tolerance=args.tolerance,
             api_url=args.api_url,
         )
+    elif args.subcommand == "export-artifacts":
+        return export_artifacts(args.experiment_id, args.output)
     else:
         parser.print_help()
         return 0

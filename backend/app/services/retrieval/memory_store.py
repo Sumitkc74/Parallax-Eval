@@ -7,7 +7,7 @@ import math
 import re
 from collections import Counter
 from typing import Dict, List, Optional, Set
-from app.services.retrieval.base import BaseVectorStore, Document, SearchResult
+from app.services.retrieval.base import BaseVectorStore, Document, EmbeddingProvider, Scorer, SearchResult
 
 
 def _tokenize_and_ngram(text: str) -> Counter:
@@ -48,15 +48,28 @@ def _cosine_similarity(vec1: Counter, vec2: Counter) -> float:
     return round(numerator / denominator, 4)
 
 
+def _dense_cosine(a, b) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a)); nb = math.sqrt(sum(y * y for y in b))
+    return round(dot / (na * nb), 4) if na and nb else 0.0
+
+
 class InMemoryVectorStore(BaseVectorStore):
     """
     In-memory vector store for policy grounding and attack pattern retrieval.
     Zero infrastructure requirements; suitable for offline testing, CI/CD, and local execution.
     """
 
-    def __init__(self):
+    def __init__(self, scorer: Optional[Scorer] = None, embedding_provider: Optional[EmbeddingProvider] = None):
+        # Default: lexical n-gram/TF cosine. A scorer hook or an embedding
+        # provider can replace ranking; neither is enabled by default.
+        self._scorer = scorer
+        self._embedding_provider = embedding_provider
         self._documents: Dict[str, Document] = {}
         self._vectors: Dict[str, Counter] = {}
+        self._embeddings: Dict[str, List[float]] = {}
 
     def add_documents(self, documents: List[Document]) -> int:
         count = 0
@@ -64,6 +77,10 @@ class InMemoryVectorStore(BaseVectorStore):
             self._documents[doc.id] = doc
             self._vectors[doc.id] = _tokenize_and_ngram(doc.content + " " + doc.category)
             count += 1
+        if self._embedding_provider is not None and documents:
+            vectors = self._embedding_provider.embed([d.content + " " + d.category for d in documents])
+            for doc, vec in zip(documents, vectors):
+                self._embeddings[doc.id] = list(vec)
         return count
 
     def similarity_search(
@@ -77,6 +94,9 @@ class InMemoryVectorStore(BaseVectorStore):
             return []
 
         query_vec = _tokenize_and_ngram(query)
+        query_embedding = None
+        if self._embedding_provider is not None:
+            query_embedding = self._embedding_provider.embed([query])[0]
         scores: List[SearchResult] = []
 
         for doc_id, doc in self._documents.items():
@@ -85,8 +105,12 @@ class InMemoryVectorStore(BaseVectorStore):
             if filter_doc_type and doc.doc_type != filter_doc_type:
                 continue
 
-            doc_vec = self._vectors[doc_id]
-            sim = _cosine_similarity(query_vec, doc_vec)
+            if self._scorer is not None:
+                sim = float(self._scorer(query, doc.content + " " + doc.category))
+            elif query_embedding is not None and doc_id in self._embeddings:
+                sim = _dense_cosine(query_embedding, self._embeddings[doc_id])
+            else:
+                sim = _cosine_similarity(query_vec, self._vectors[doc_id])
             if sim > 0.0:
                 scores.append(SearchResult(document=doc, score=sim))
 

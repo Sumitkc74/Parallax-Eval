@@ -79,3 +79,18 @@ healthcheck:
 3. **Graceful Worker Recovery**: The Worker Supervisor automatically sweeps orphaned `RUNNING` tasks on startup and updates them to `FAILED` with failure recovery logs.
 4. **Secret Handling**: Server provider keys come from environment variables. Per-experiment custom keys are transient, not persisted, and redacted from experiment responses.
 
+
+
+## Worker queue backend
+
+`QUEUE_BACKEND=db` (default) is the only implemented backend: a DB-lease
+polling worker. Setting `redis`/`celery`/anything else fails startup
+explicitly rather than silently falling back.
+
+External-queue migration path: (1) keep experiment rows as the source of
+truth and publish only the experiment id; (2) claim via the existing lease
+conditional UPDATE so duplicate deliveries are harmless; (3) run workers as
+separate processes calling the same runner; (4) keep transient custom API
+keys out of the queue payload (they must never be persisted) — jobs needing
+one either run in-process or fail explicitly after recovery; (5) add
+dead-letter handling for attempts exceeding a cap.

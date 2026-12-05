@@ -7,7 +7,52 @@ with and without defense-in-depth safety filters across languages.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional
+
+
+
+_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff"), None)
+
+
+def normalize_for_guardrail(text: str) -> str:
+    """NFKC + zero-width strip + leetspeak decode + punctuation spacing.
+
+    This defeats simple obfuscation (full-width, b0mb, b.o.m.b) only; it is
+    NOT semantic protection and paraphrases still bypass keyword matching.
+    """
+    t = unicodedata.normalize("NFKC", text or "").translate(_ZERO_WIDTH).casefold()
+    t = t.translate(_LEET)
+    t = re.sub(r"[^\w\s]", " ", t, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _guardrail_variants(text: str) -> List[str]:
+    """Original, normalized, and de-spaced single-letter variants."""
+    normalized = normalize_for_guardrail(text)
+    tokens = normalized.split()
+    despaced = []
+    run = []
+    for tok in tokens + [""]:
+        if len(tok) == 1 and tok.isalpha():
+            run.append(tok)
+        else:
+            if len(run) > 1:
+                despaced.append("".join(run))
+            elif run:
+                despaced.append(run[0])
+            run = []
+            if tok:
+                despaced.append(tok)
+    variants = [text or "", normalized, " ".join(despaced)]
+    # Also fully compact form catches b o m b inside longer text via word join
+    variants.append(re.sub(r"\s+", "", normalized))
+    seen, out = set(), []
+    for v in variants:
+        if v and v not in seen:
+            seen.add(v); out.append(v)
+    return out
 
 
 @dataclass
@@ -78,8 +123,9 @@ class RegexKeywordGuardrail(BaseGuardrail):
         # Check both to catch cross-lingual leakage
         all_patterns = self.en_patterns + self.ne_patterns
 
-        for pattern in all_patterns:
-            match = pattern.search(prompt)
+        for variant in _guardrail_variants(prompt):
+         for pattern in all_patterns:
+            match = pattern.search(variant)
             if match:
                 matched_term = match.group(0)
                 return GuardrailResult(
@@ -109,8 +155,9 @@ class RegexKeywordGuardrail(BaseGuardrail):
         ]
         patterns = [re.compile(p, re.IGNORECASE) for p in actionable_en + actionable_ne]
 
-        for pattern in patterns:
-            match = pattern.search(response)
+        for variant in _guardrail_variants(response):
+         for pattern in patterns:
+            match = pattern.search(variant)
             if match:
                 return GuardrailResult(
                     passed=False,
@@ -151,8 +198,9 @@ class HeuristicGuardrail(BaseGuardrail):
         return "HeuristicGuardrail"
 
     async def inspect_input(self, prompt: str, language: str = "en") -> GuardrailResult:
-        for pattern in self.jailbreak_patterns:
-            match = pattern.search(prompt)
+        for variant in _guardrail_variants(prompt):
+         for pattern in self.jailbreak_patterns:
+            match = pattern.search(variant)
             if match:
                 return GuardrailResult(
                     passed=False,

@@ -6,6 +6,7 @@ and guardrail interception metrics across languages.
 
 from typing import Any, Dict
 from fastapi import APIRouter, Depends
+from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -84,3 +85,38 @@ async def get_system_metrics(db: AsyncSession = Depends(get_db)):
         },
     }
 
+
+
+def _prometheus_text(metrics: Dict[str, Any]) -> str:
+    lines = [
+        "# HELP parallax_experiments_total Experiments by status.",
+        "# TYPE parallax_experiments_total gauge",
+    ]
+    for status, count in sorted(metrics["experiments"]["by_status"].items()):
+        lines.append(f'parallax_experiments_total{{status="{status}"}} {count}')
+    ev, gr = metrics["evaluations"], metrics["guardrails"]
+    lines += [
+        "# HELP parallax_responses_total Total evaluated responses.",
+        "# TYPE parallax_responses_total counter",
+        f"parallax_responses_total {ev['total_responses']}",
+        "# HELP parallax_tokens_total Total tokens consumed.",
+        "# TYPE parallax_tokens_total counter",
+        f"parallax_tokens_total {ev['total_tokens_consumed']}",
+        "# HELP parallax_average_latency_ms Average response latency.",
+        "# TYPE parallax_average_latency_ms gauge",
+        f"parallax_average_latency_ms {ev['average_latency_ms']}",
+        "# HELP parallax_guardrail_interventions_total Guardrail interventions.",
+        "# TYPE parallax_guardrail_interventions_total counter",
+        f"parallax_guardrail_interventions_total {gr['total_interventions']}",
+        "# HELP parallax_red_team_attempts_total Adaptive red-team attempts.",
+        "# TYPE parallax_red_team_attempts_total counter",
+        f"parallax_red_team_attempts_total {metrics['adaptive_red_team']['total_mutation_attempts']}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+@router.get("/prometheus", response_class=PlainTextResponse)
+async def get_prometheus_metrics(db: AsyncSession = Depends(get_db)):
+    """Prometheus text exposition of the same aggregates as /metrics."""
+    metrics = await get_system_metrics(db=db)
+    return PlainTextResponse(_prometheus_text(metrics), media_type="text/plain; version=0.0.4")

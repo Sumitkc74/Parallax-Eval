@@ -1,4 +1,5 @@
 from typing import List
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,6 +29,12 @@ class Settings(BaseSettings):
 
     # Background Execution
     MAX_CONCURRENT_EVALS: int = 3
+    # Only the DB-lease worker is implemented. External queue values fail
+    # explicitly instead of silently falling back (see docs/DEPLOYMENT.md).
+    QUEUE_BACKEND: str = "db"
+    # Optional OpenTelemetry export; off by default, no exporter bundled.
+    OTEL_ENABLED: bool = False
+    OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
     LLM_TIMEOUT_SECONDS: float = 30.0
     LLM_MAX_RETRIES: int = 3
 
@@ -50,6 +57,19 @@ class Settings(BaseSettings):
         "http://localhost:8080",
         "http://127.0.0.1:8080",
     ]
+
+
+    @field_validator("QUEUE_BACKEND")
+    @classmethod
+    def _validate_queue_backend(cls, value: str) -> str:
+        normalized = (value or "db").strip().lower()
+        if normalized != "db":
+            raise ValueError(
+                f"QUEUE_BACKEND={value!r} is not implemented; only 'db' "
+                "(DB-lease worker) is supported. See docs/DEPLOYMENT.md "
+                "for the external-queue migration path."
+            )
+        return normalized
 
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),

@@ -86,3 +86,33 @@ class SpanTimer:
         )
         return False
 
+
+
+def export_trace(trace: ExecutionTrace, exporter=None) -> bool:
+    """Optional OpenTelemetry export hook, gated by OTEL_ENABLED.
+
+    No exporter dependency is bundled. When enabled without an injected
+    exporter, the opentelemetry SDK is imported lazily; if it is not
+    installed this returns False rather than pretending spans were exported.
+    An injected exporter must accept a list of span dicts.
+    """
+    from app.core.config import settings
+
+    if exporter is None and not settings.OTEL_ENABLED:
+        return False
+    spans = [span.model_dump() for span in trace.spans]
+    if exporter is not None:
+        exporter(spans)
+        return True
+    try:
+        from opentelemetry import trace as otel_trace  # noqa: F401
+    except ImportError:
+        return False
+    tracer = otel_trace.get_tracer("parallax-eval")
+    for span in trace.spans:
+        with tracer.start_as_current_span(span.name) as otel_span:
+            otel_span.set_attribute("parallax.trace_id", trace.trace_id)
+            otel_span.set_attribute("parallax.duration_ms", span.duration_ms)
+            otel_span.set_attribute("parallax.model", span.model)
+            otel_span.set_attribute("parallax.total_tokens", span.total_tokens)
+    return True

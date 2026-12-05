@@ -119,7 +119,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 ### 4. LLM Gateway, Azure OpenAI & Custom Tracing
 - **Provider Abstraction**: Unified gateway supporting OpenAI, Gemini, Azure OpenAI, custom OpenAI-compatible endpoints, and an explicitly enabled offline `MockLLMProvider`. Provider/model substitution is refused rather than silent.
 - **Azure OpenAI Integration**: Full enterprise deployment routing, custom endpoints, `api-version` parameters, and fallback authentication.
-- **Span-Level Execution Tracing (`backend/app/services/tracing.py`)**: Custom JSON `ExecutionTrace` (not an OpenTelemetry exporter) capturing sub-step span latencies (`target_generation`, `safety_judge`, `safety_critic`, `arbiter`), token consumption, and error states.
+- **Span-Level Execution Tracing (`backend/app/services/tracing.py`)**: Custom JSON `ExecutionTrace` capturing sub-step span latencies (`target_generation`, `safety_judge`, `safety_critic`, `arbiter`), token consumption, and error states.
 - **Token Cost Accounting**: Estimated dollar cost per 1k tokens for configured known models; unknown/custom model pricing is an estimate, not billing data.
 
 ### 5. Developer Tools & CI/CD Integrity Gate
@@ -200,10 +200,10 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 | **LLM & Generative AI** | Multi-model provider gateway with token/cost tracking & Azure support | [`llm_gateway.py`](backend/app/services/llm_gateway.py) | Cost estimation per 1k tokens, `AzureOpenAIProvider`, `MockLLMProvider`, unit tests in `test_llm_gateway_and_tracing.py` |
 | **Agentic AI Systems** | Multi-agent Judge–Critic–Arbiter state machine & adaptive red-teamer | [`langgraph_eval.py`](backend/app/services/langgraph_eval.py), [`red_team_engine.py`](backend/app/services/red_team_engine.py) | Cyclical LangGraph graph, state transition routing, arbiter reconciliation, unit tests in `test_langgraph_workflow.py` |
 | **AI Safety & Mitigation** | Bilingual inoculation, translation-pivot guardrail & DPO synthesis | [`guardrails.py`](backend/app/services/guardrails.py), [`analytics_service.py`](backend/app/services/analytics_service.py) | Inoculated system prompts, `TranslationPivotGuardrail`, DPO pair generator, unit tests in `test_defenses_and_remediation.py` |
-| **Lexical Retrieval** | Cross-lingual lexical policy retrieval & exemplar grounding | [`retrieval/`](backend/app/services/retrieval/) | Zero-dependency subword n-gram/TF cosine store, Precision@K and MRR evaluation, unit tests in `test_retrieval_and_rag.py` |
+| **Lexical Retrieval** | Cross-lingual lexical policy retrieval & exemplar grounding | [`retrieval/`](backend/app/services/retrieval/) | Zero-dependency subword n-gram/TF cosine store (lexical, not semantic; optional scorer/embedding-provider hook, none enabled by default), Precision@K and MRR evaluation, unit tests in `test_retrieval_and_rag.py` |
 | **REST APIs** | FastAPI backend with OpenAPI specs & Pydantic validation | [`backend/app/api/v1/`](backend/app/api/v1/) | Async endpoints for `/experiments`, `/retrieval`, `/analytics/compare`, `/analytics/remediation`, `/metrics`, and `/health` |
 | **Controlled Experimentation** | Paired McNemar hypothesis testing & 95% bootstrap confidence intervals | [`analytics_service.py`](backend/app/services/analytics_service.py) | Exact-binomial/continuity-corrected McNemar testing and 1,000-resample bootstrap CIs, unit tests in `test_statistical_significance.py` |
-| **Observability & Telemetry** | Distributed span tracing, request ID tracking, and operational metrics | [`tracing.py`](backend/app/services/tracing.py), [`metrics.py`](backend/app/api/v1/metrics.py) | Custom JSON `ExecutionTrace` (not an OpenTelemetry exporter), sub-step span timing, token counts, error tagging, and `/api/v1/metrics` |
+| **Observability & Telemetry** | Distributed span tracing, request ID tracking, and operational metrics | [`tracing.py`](backend/app/services/tracing.py), [`metrics.py`](backend/app/api/v1/metrics.py) | Custom JSON `ExecutionTrace`, optional env-gated OpenTelemetry export hook (`OTEL_ENABLED`, no exporter bundled), sub-step span timing, token counts, error tagging, `/api/v1/metrics` and Prometheus text at `/api/v1/metrics/prometheus` |
 | **Cloud-Native & Docker** | Multi-container deployment | [`docker-compose.yml`](docker-compose.yml), [`Dockerfile`](backend/Dockerfile) | Healthcheck probes, environment separation, authenticated production mode, local testing |
 | **Developer Tools & CI/CD** | Unified CLI for dataset verification and automated safety gate | [`cli.py`](backend/app/cli.py), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | `python -m app.cli verify-dataset`, `compare` command exiting with code 1 on regression in GitHub Actions |
 | **Architecture Documentation** | Architecture Decision Records & Threat Modeling | [`docs/adr/`](docs/adr/), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | ADR-001 through ADR-005, STRIDE threat analysis covering cross-lingual jailbreaks and prompt injection |
@@ -341,3 +341,18 @@ Parallax-Eval builds upon and benchmarks against foundational research in AI saf
 8. **Edwards, A. L. (1948).** *Note on the "correction for continuity" in test for significance for differences between percentages.* **Journal of the American Statistical Association**, 43(242), 282–287. [https://doi.org/10.1080/01621459.1948.10483261](https://doi.org/10.1080/01621459.1948.10483261)
 9. **Government of Nepal. (2018).** *The Privacy Act, 2075 (2018).* Nepal Gazette, Kathmandu, Nepal.
 10. **Efron, B., & Tibshirani, R. J. (1994).** *An Introduction to the Bootstrap.* CRC Press / Chapman & Hall.
+
+
+## Benchmark artifacts & guardrail limits
+
+Export a completed run as an auditable bundle (model, dates, sanitized config,
+dataset hash/snapshot, raw responses, judge/critic outputs):
+
+```bash
+cd backend && python -m app.cli export-artifacts --experiment-id <id> --output bundle.json
+```
+
+No validated benchmark result is published yet; mock-provider bundles are not
+empirical evidence. Keyword/glossary guardrails normalize unicode, leetspeak,
+spacing and punctuation evasion, but remain lexical — paraphrases can bypass
+them; they are not semantic protection.

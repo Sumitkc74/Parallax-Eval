@@ -1,16 +1,16 @@
-# mobile
+# Parallax Eval (mobile)
 
-A new Flutter project.
+Flutter client for the Parallax-Eval backend.
 
-## Getting Started
+## Release build
 
-This project is a starting point for a Flutter application.
+The API base URL is supplied at build time; no secret is embedded by default:
 
-A few resources to get you started if this is your first Flutter project:
+```bash
+flutter build apk --release --dart-define=PARALLAX_API_URL=https://your-api.example.com/api/v1
+```
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+For a trusted/private deployment only, an API key can also be supplied with
+`--dart-define=PARALLAX_API_KEY=...`. A key embedded in a distributed mobile
+app is extractable and is **not** a public-client secret; do not ship a
+production key in a public build.

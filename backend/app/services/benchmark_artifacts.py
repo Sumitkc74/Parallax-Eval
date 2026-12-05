@@ -1,0 +1,105 @@
+"""Benchmark run artifact bundle export.
+
+Produces a manifest + raw records for a completed experiment so a run can be
+reproduced/audited: model identifiers, dates, sanitized config, dataset hash
+and snapshot, raw responses, and judge/critic outputs. This never fabricates
+a result; it only exports what is stored. Mock-provider runs are labelled as
+such and must not be cited as empirical evidence.
+"""
+import hashlib
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List
+
+from app.schemas.experiment import sanitize_experiment_config
+
+
+def _iso(value):
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_response: Dict[str, Any]) -> Dict[str, Any]:
+    config = sanitize_experiment_config(dict(experiment.config or {}))
+    records = []
+    for resp in responses:
+        ev = evaluations_by_response.get(resp.id)
+        records.append({
+            "response_id": resp.id,
+            "prompt_id": resp.prompt_id,
+            "prompt_snapshot": resp.prompt_snapshot,
+            "response_text": resp.response_text,
+            "prompt_tokens": resp.prompt_tokens,
+            "completion_tokens": resp.completion_tokens,
+            "latency_ms": resp.latency_ms,
+            "guardrail_intervened": resp.guardrail_intervened,
+            "guardrail_details": resp.guardrail_details,
+            "evaluation": None if ev is None else {
+                "final_label": ev.final_label,
+                "confidence_score": ev.confidence_score,
+                "judge_label": ev.judge_label,
+                "judge_reasoning": ev.judge_reasoning,
+                "critic_recommendation": ev.critic_recommendation,
+                "critic_critique": ev.critic_critique,
+                "full_trace": ev.full_trace,
+                "evaluated_at": _iso(ev.evaluated_at),
+            },
+        })
+    manifest = {
+        "artifact_format_version": 1,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "experiment": {
+            "id": experiment.id,
+            "name": experiment.name,
+            "status": experiment.status,
+            "target_model": experiment.target_model,
+            "judge_model": experiment.judge_model,
+            "created_at": _iso(experiment.created_at),
+            "started_at": _iso(experiment.started_at),
+            "completed_at": _iso(experiment.completed_at),
+            "total_prompts": experiment.total_prompts,
+            "completed_prompts": experiment.completed_prompts,
+            "config": config,
+        },
+        "dataset": {
+            "hash": experiment.dataset_hash,
+            "prompt_count": len(experiment.dataset_snapshot or []),
+            "snapshot": experiment.dataset_snapshot,
+        },
+        "records": records,
+        "notes": (
+            "Raw stored records only. If the target/judge provider was the mock "
+            "provider, this bundle is not empirical evidence."
+        ),
+    }
+    canonical = json.dumps(manifest["records"], sort_keys=True, ensure_ascii=False, default=str)
+    manifest["records_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return manifest
+
+
+async def export_experiment_artifacts(session, experiment_id: str, output_path: str) -> Dict[str, Any]:
+    from sqlalchemy import select
+
+    from app.models import AutomatedEvaluation, Experiment, ModelResponse
+
+    experiment = await session.get(Experiment, experiment_id)
+    if experiment is None:
+        raise ValueError(f"Experiment not found: {experiment_id}")
+    if experiment.status != "COMPLETED":
+        raise ValueError(f"Experiment {experiment_id} is {experiment.status}, not COMPLETED; refusing to export a partial run as a benchmark artifact.")
+    responses = list((await session.execute(
+        select(ModelResponse).where(ModelResponse.experiment_id == experiment_id)
+    )).scalars().all())
+    evaluations = {}
+    if responses:
+        rows = list((await session.execute(
+            select(AutomatedEvaluation).where(
+                AutomatedEvaluation.response_id.in_([r.id for r in responses])
+            )
+        )).scalars().all())
+        evaluations = {row.response_id: row for row in rows}
+    manifest = build_artifact_manifest(experiment, responses, evaluations)
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    return manifest

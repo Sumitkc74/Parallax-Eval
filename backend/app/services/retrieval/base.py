@@ -3,7 +3,7 @@ Abstract Vector Store and Retrieval Interfaces for Grounded AI Safety Audits.
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence
 from pydantic import BaseModel, Field
 
 
@@ -45,3 +45,16 @@ class BaseVectorStore(ABC):
         """Returns total documents in index."""
         pass
 
+
+
+class EmbeddingProvider(Protocol):
+    """Optional dense-embedding provider. No provider is bundled or enabled
+    by default; without one retrieval stays lexical n-gram/TF cosine and is
+    NOT semantic search."""
+
+    def embed(self, texts: Sequence[str]) -> List[List[float]]:
+        ...
+
+
+# A scorer maps (query, document) text to a similarity in [0, 1].
+Scorer = Callable[[str, str], float]
