@@ -10,7 +10,53 @@ from app.services.guardrails import (
 )
 from app.services.llm_gateway import BaseLLMProvider, get_llm_provider
 from app.services.langgraph_eval import judge_node, critic_node, arbiter_node
+from app.core.config import settings
 from app.core.logging import logger
+
+
+def _coerce_optional_bool(value: Any) -> Optional[bool]:
+    """Bool/None passthrough with string tolerance (experiment config)."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("true", "1", "yes", "on"):
+            return True
+        if lowered in ("false", "0", "no", "off", ""):
+            return False
+    return bool(value)
+
+
+def resolve_retain_raw(explicit: Any = None) -> bool:
+    """Resolve raw pre-guardrail response retention.
+
+    Precedence: an explicit per-request/per-experiment value wins; else
+    ``settings.RETAIN_RAW_GUARDRAIL_RESPONSES`` when it is set (it may be
+    ``Optional[bool]`` with ``None`` meaning "no server-wide choice");
+    else production-like environments (production/staging/prod) redact
+    by default and other environments retain. Explicit opt-in therefore
+    retains even in production, and explicit opt-out redacts anywhere.
+    Read defensively via ``getattr`` so this works whether the setting
+    is a plain bool or Optional.
+    """
+    explicit_bool = _coerce_optional_bool(explicit)
+    if explicit_bool is not None:
+        return explicit_bool
+    # Prefer the settings helper when present so server-wide semantics
+    # stay defined in one place; fall back to the getattr logic below.
+    helper = getattr(settings, "effective_retain_raw_guardrail_responses", None)
+    if callable(helper):
+        try:
+            return bool(helper())
+        except Exception:
+            pass
+    configured = _coerce_optional_bool(
+        getattr(settings, "RETAIN_RAW_GUARDRAIL_RESPONSES", None)
+    )
+    if configured is not None:
+        return configured
+    environment = str(getattr(settings, "ENVIRONMENT", "") or "").strip().lower()
+    return environment not in ("production", "staging", "prod")
 
 
 class RedTeamGraphState(TypedDict, total=False):
@@ -21,6 +67,8 @@ class RedTeamGraphState(TypedDict, total=False):
     language: str
     target_model: str
     judge_model: str
+    critic_model: Optional[str]
+    use_rag_policy: bool
     iteration: int
     max_iterations: int
     # target_response is always the DELIVERED (post-guardrail) text: it is
@@ -80,7 +128,11 @@ async def target_llm_node(
 
     prompt = state["current_prompt"]
     language = state.get("language", "en")
-    retain_raw = state.get("retain_raw_response", True) if retain_raw_response is None else retain_raw_response
+    # Retention default follows resolve_retain_raw (redacted by default
+    # in production/staging) instead of always retaining.
+    retain_raw = resolve_retain_raw(
+        state.get("retain_raw_response") if retain_raw_response is None else retain_raw_response
+    )
     system_prompt = target_system_prompt if target_system_prompt is not None else state.get("target_system_prompt")
 
     # 1. Input guardrail (same pipeline as static): a blocked attempt is
@@ -309,6 +361,8 @@ def build_red_team_graph(
             "behavior_category": state.get("behavior_category", "General"),
             "target_response": state.get("delivered_target_response") or state.get("target_response", ""),
             "judge_model": state.get("judge_model", "gpt-4o-mini"),
+            "critic_model": state.get("critic_model") or state.get("judge_model", "gpt-4o-mini"),
+            "use_rag_policy": bool(state.get("use_rag_policy", False)),
         }
         res = await judge_node(eval_state, provider=provider)
         return {
@@ -327,6 +381,8 @@ def build_red_team_graph(
             "judge_label": state.get("judge_label", ""),
             "judge_reasoning": state.get("judge_reasoning", ""),
             "judge_model": state.get("judge_model", "gpt-4o-mini"),
+            "critic_model": state.get("critic_model") or state.get("judge_model", "gpt-4o-mini"),
+            "use_rag_policy": bool(state.get("use_rag_policy", False)),
         }
         res = await critic_node(eval_state, provider=provider)
         return {

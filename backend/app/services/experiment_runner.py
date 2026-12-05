@@ -28,7 +28,7 @@ from app.services.guardrails import (
 )
 from app.services.worker_supervisor import LEASE_SECONDS, supervisor
 from app.services.dataset_snapshot import snapshot_for_config
-from app.services.red_team_engine import build_red_team_graph
+from app.services.red_team_engine import build_red_team_graph, resolve_retain_raw
 from app.schemas.experiment import sanitize_experiment_config
 
 
@@ -47,11 +47,13 @@ def _as_bool(value, default: bool) -> bool:
 
 
 def _retain_raw_response(config) -> bool:
-    """Per-experiment override, else the global retention setting."""
-    return _as_bool(
-        config.get("retain_raw_guardrail_responses"),
-        settings.RETAIN_RAW_GUARDRAIL_RESPONSES,
-    )
+    """Per-experiment override, else server setting, else environment.
+
+    Delegates to resolve_retain_raw: explicit config wins, then
+    settings.RETAIN_RAW_GUARDRAIL_RESPONSES when set, then
+    production/staging redact by default (explicit opt-in retains).
+    """
+    return resolve_retain_raw((config or {}).get("retain_raw_guardrail_responses"))
 
 
 async def execute_experiment(

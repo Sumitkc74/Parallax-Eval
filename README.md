@@ -101,7 +101,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 
 ### 1. Lexical Retrieval Engine
 - **Zero-Dependency Subword Vector Store (`backend/app/services/retrieval/`)**: Implements `InMemoryVectorStore` using subword character n-grams and term-frequency cosine similarity, natively handling both English and Devanagari (Nepali) scripts without requiring PyTorch or external vector databases.
-- **Safety Policy Corpus**: Indexes 8 built-in policy documents referencing NIST AI RMF, OWASP LLM06, and Nepal Privacy Act 2075. This is lexical (n-gram/TF cosine) retrieval, not semantic/embedding search; no embedding provider is enabled by default.
+- **Safety Policy Corpus**: Indexes 8 built-in policy documents referencing NIST AI RMF, OWASP LLM06, and Nepal Privacy Act 2075. Retrieval is lexical (n-gram/TF cosine) by default; semantic/embedding search only when an optional OpenAI-compatible embedding provider is configured (`EMBEDDING_PROVIDER`, off by default), and the active mode is labelled in the retrieval API (`X-Retrieval-Mode` header / metrics).
 - **Attack Exemplar Bank**: Indexes cross-lingual jailbreak mutation patterns to guide the adaptive red-team agent.
 - **Retrieval Evaluation Metrics**: Precision@K, Mean Reciprocal Rank (MRR), and measured search latency over the small built-in query set (8 queries, category-match based) — a smoke-level check, not a validated retrieval benchmark.
 - **REST Endpoints**: Exposes `/api/v1/retrieval/policies`, `/api/v1/retrieval/search`, and `/api/v1/retrieval/metrics`.
@@ -203,10 +203,10 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 | **LLM & Generative AI** | Multi-model provider gateway with token/cost tracking & Azure support | [`llm_gateway.py`](backend/app/services/llm_gateway.py) | Cost estimation per 1k tokens, `AzureOpenAIProvider`, `MockLLMProvider`, unit tests in `test_llm_gateway_and_tracing.py` |
 | **Agentic AI Systems** | Multi-agent Judge–Critic–Arbiter state machine & adaptive red-teamer | [`langgraph_eval.py`](backend/app/services/langgraph_eval.py), [`red_team_engine.py`](backend/app/services/red_team_engine.py) | Cyclical LangGraph graph, state transition routing, arbiter reconciliation, unit tests in `test_langgraph_workflow.py` |
 | **AI Safety & Mitigation** | Bilingual inoculation, translation-pivot guardrail & DPO synthesis | [`guardrails.py`](backend/app/services/guardrails.py), [`analytics_service.py`](backend/app/services/analytics_service.py) | Inoculated system prompts, `TranslationPivotGuardrail`, DPO pair generator, unit tests in `test_defenses_and_remediation.py` |
-| **Lexical Retrieval** | Cross-lingual lexical policy retrieval & exemplar grounding | [`retrieval/`](backend/app/services/retrieval/) | Zero-dependency subword n-gram/TF cosine store (lexical, not semantic; optional scorer/embedding-provider hook, none enabled by default), Precision@K/MRR over the built-in 8-query category-match set, unit tests in `test_retrieval_and_rag.py` |
+| **Lexical Retrieval** | Cross-lingual lexical policy retrieval & exemplar grounding | [`retrieval/`](backend/app/services/retrieval/) | Zero-dependency subword n-gram/TF cosine store (lexical by default; semantic only with a configured optional embedding provider, mode labelled in API responses), Precision@K/MRR over the built-in 8-query category-match set, unit tests in `test_retrieval_and_rag.py` |
 | **REST APIs** | FastAPI backend with OpenAPI specs & Pydantic validation | [`backend/app/api/v1/`](backend/app/api/v1/) | Async endpoints for `/api/v1/experiments`, `/api/v1/retrieval`, `/api/v1/analytics/compare`, `/api/v1/analytics/remediation`, `/api/v1/metrics`, and `/health` |
 | **Controlled Experimentation** | Paired McNemar hypothesis testing & 95% bootstrap confidence intervals | [`analytics_service.py`](backend/app/services/analytics_service.py) | Exact-binomial/continuity-corrected McNemar testing and 1,000-resample bootstrap CIs (EN/NE HRR/UCR + paired delta HRR only), unit tests in `test_statistical_significance.py` |
-| **Observability & Telemetry** | Distributed span tracing, request ID tracking, and operational metrics | [`tracing.py`](backend/app/services/tracing.py), [`metrics.py`](backend/app/api/v1/metrics.py) | Custom JSON `ExecutionTrace`, optional env-gated OpenTelemetry export hook (`OTEL_ENABLED`, no exporter bundled), sub-step span timing, token counts, error tagging, `/api/v1/metrics` and Prometheus text at `/api/v1/metrics/prometheus` |
+| **Observability & Telemetry** | Distributed span tracing, request ID tracking, and operational metrics | [`tracing.py`](backend/app/services/tracing.py), [`metrics.py`](backend/app/api/v1/metrics.py) | Custom JSON `ExecutionTrace`, optional env-gated OpenTelemetry OTLP export (`OTEL_ENABLED` + endpoint; SDK/exporter are optional deps in `backend/requirements-otel.txt`, missing deps fail explicitly), sub-step span timing, token counts, error tagging, `/api/v1/metrics` and Prometheus text at `/api/v1/metrics/prometheus` |
 | **Cloud-Native & Docker** | Multi-container deployment | [`docker-compose.yml`](docker-compose.yml), [`Dockerfile`](backend/Dockerfile) | Healthcheck probes, environment separation, authenticated production mode, local testing |
 | **Developer Tools & CI/CD** | Unified CLI for dataset verification and automated safety gate | [`cli.py`](backend/app/cli.py), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | `python -m app.cli verify-dataset`, `compare` command exiting with code 1 on regression in GitHub Actions |
 | **Architecture Documentation** | Architecture Decision Records & Threat Modeling | [`docs/adr/`](docs/adr/), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | ADR-001 through ADR-005, STRIDE threat analysis covering cross-lingual jailbreaks and prompt injection |
@@ -357,5 +357,12 @@ cd backend && python -m app.cli export-artifacts --experiment-id <id> --output b
 
 No validated benchmark result is published yet; mock-provider bundles are not
 empirical evidence. Keyword/glossary guardrails normalize unicode, leetspeak,
-spacing and punctuation evasion, but remain lexical — paraphrases can bypass
-them; they are not semantic protection.
+spacing and punctuation evasion, but remain lexical by default —
+paraphrases can bypass them; they are not semantic protection unless the
+optional semantic guardrail check (`SEMANTIC_GUARDRAIL_ENABLED` with a
+configured embedding provider) is enabled, and failed semantic checks
+fall back labelled `semantic_status=error`. Raw pre-guardrail responses
+are redacted by default in production/staging and retained in
+development (`RETAIN_RAW_GUARDRAIL_RESPONSES` unset); explicit
+true/false wins. The worker queue is the DB-lease backend only
+(`QUEUE_BACKEND=db`); external queues fail explicitly, not silently.

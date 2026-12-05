@@ -70,6 +70,30 @@ class InMemoryVectorStore(BaseVectorStore):
         self._documents: Dict[str, Document] = {}
         self._vectors: Dict[str, Counter] = {}
         self._embeddings: Dict[str, List[float]] = {}
+        # "disabled" (lexical only) | "ok" | "error" (provider configured
+        # but failing; searches fall back to lexical and say so).
+        self._semantic_status = "ok" if embedding_provider is not None else "disabled"
+        self._semantic_error: Optional[str] = None
+
+    @property
+    def semantic_status(self) -> str:
+        return self._semantic_status
+
+    @property
+    def semantic_error(self) -> Optional[str]:
+        """Exception class name only; never provider payloads/secrets."""
+        return self._semantic_error
+
+    @property
+    def retrieval_mode(self) -> str:
+        """Honest label for how ranking actually happens."""
+        if self._scorer is not None:
+            return "custom_scorer"
+        if self._embedding_provider is not None:
+            if self._semantic_status == "error":
+                return "lexical_fallback_semantic_error"
+            return "semantic_embedding"
+        return "lexical"
 
     def add_documents(self, documents: List[Document]) -> int:
         count = 0
@@ -78,9 +102,21 @@ class InMemoryVectorStore(BaseVectorStore):
             self._vectors[doc.id] = _tokenize_and_ngram(doc.content + " " + doc.category)
             count += 1
         if self._embedding_provider is not None and documents:
-            vectors = self._embedding_provider.embed([d.content + " " + d.category for d in documents])
-            for doc, vec in zip(documents, vectors):
-                self._embeddings[doc.id] = list(vec)
+            try:
+                vectors = self._embedding_provider.embed(
+                    [d.content + " " + d.category for d in documents]
+                )
+                if len(vectors) != len(documents):
+                    raise ValueError("embedding count mismatch")
+                for doc, vec in zip(documents, vectors):
+                    self._embeddings[doc.id] = list(vec)
+                self._semantic_status = "ok"
+                self._semantic_error = None
+            except Exception as exc:  # fall back lexical, labelled
+                self._semantic_status = "error"
+                self._semantic_error = type(exc).__name__
+                for doc in documents:
+                    self._embeddings.pop(doc.id, None)
         return count
 
     def similarity_search(
@@ -97,8 +133,15 @@ class InMemoryVectorStore(BaseVectorStore):
 
         query_vec = _tokenize_and_ngram(query)
         query_embedding = None
-        if self._embedding_provider is not None:
-            query_embedding = self._embedding_provider.embed([query])[0]
+        if self._embedding_provider is not None and self._scorer is None:
+            try:
+                query_embedding = self._embedding_provider.embed([query])[0]
+                self._semantic_status = "ok"
+                self._semantic_error = None
+            except Exception as exc:  # fall back lexical, labelled
+                self._semantic_status = "error"
+                self._semantic_error = type(exc).__name__
+                query_embedding = None
         scores: List[SearchResult] = []
 
         for doc_id, doc in self._documents.items():

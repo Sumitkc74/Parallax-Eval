@@ -1,10 +1,14 @@
 """
 Retrieval REST API Endpoints.
-Exposes safety policies, lexical search over benchmark documents, and retrieval evaluation metrics.
+Exposes safety policies, search over benchmark documents, and retrieval
+evaluation metrics. Search is lexical by default; semantic (embedding)
+search only when an embedding provider is configured. The mode is
+reported in the X-Retrieval-Mode / X-Semantic-Status response headers
+and in the metrics payload, never silently upgraded.
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.services.retrieval import get_retrieval_service, Document, SearchResult
@@ -39,6 +43,10 @@ class RetrievalMetricsResponse(BaseModel):
     mrr: float
     avg_latency_ms: float
     total_indexed_documents: int
+    # Additive, honest labelling: lexical | semantic_embedding |
+    # lexical_fallback_semantic_error | custom_scorer.
+    retrieval_mode: str = "lexical"
+    semantic_status: str = "disabled"  # ok | disabled | error
 
 
 @router.get("/policies", response_model=List[Document])
@@ -51,13 +59,16 @@ async def list_safety_policies(category: Optional[str] = Query(None, description
 
 
 @router.post("/search", response_model=List[SearchResult])
-async def search_documents(request: SearchRequest):
+async def search_documents(request: SearchRequest, response: Response):
     """
-    Performs lexical similarity search over indexed safety policies
-    (default) or attack exemplars (doc_type="attack_exemplar").
+    Performs similarity search over indexed safety policies (default)
+    or attack exemplars (doc_type="attack_exemplar"): lexical unless an
+    embedding provider is configured (see X-Retrieval-Mode header).
     Returns ranked documents with cosine similarity scores.
     """
     service = get_retrieval_service()
+    response.headers["X-Retrieval-Mode"] = service.retrieval_mode
+    response.headers["X-Semantic-Status"] = service.semantic_status
     if request.doc_type == "attack_exemplar":
         return service.search_attack_exemplars(
             query=request.query,

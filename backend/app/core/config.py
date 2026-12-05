@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Optional
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -33,16 +33,44 @@ class Settings(BaseSettings):
     # research reproducibility; when False it is redacted (only a SHA-256
     # hash and length are kept in guardrail_details). A per-experiment
     # ``retain_raw_guardrail_responses`` config value overrides this.
-    RETAIN_RAW_GUARDRAIL_RESPONSES: bool = True
+    # None (default) = environment-dependent: redacted in
+    # production/staging, retained in development/testing. An explicit
+    # True/False always wins. See effective_retain_raw_guardrail_responses().
+    RETAIN_RAW_GUARDRAIL_RESPONSES: Optional[bool] = None
+
+    # Optional semantic (embedding) provider. Default "none": retrieval
+    # and guardrails are lexical only and are labelled as such; no
+    # semantic protection/search is claimed. "openai_compatible" and
+    # "custom_http" both speak the OpenAI embeddings API shape
+    # (POST {EMBEDDING_BASE_URL}/embeddings) via httpx; no extra/paid
+    # dependency is bundled. EMBEDDING_API_KEY is a secret: it is only
+    # sent as the Authorization header to EMBEDDING_BASE_URL and must
+    # never be logged or returned by any endpoint.
+    EMBEDDING_PROVIDER: str = "none"  # none | openai_compatible | custom_http
+    EMBEDDING_MODEL: str = ""
+    EMBEDDING_BASE_URL: str = ""
+    EMBEDDING_API_KEY: str = ""
+    EMBEDDING_TIMEOUT_SECONDS: float = 10.0
+    # Optional semantic guardrail check (embedding cosine vs harmful
+    # exemplars) layered after the lexical guardrails. Off by default;
+    # requires a configured embedding provider. SEMANTIC_GUARDRAIL_MODEL
+    # overrides EMBEDDING_MODEL for this check when set.
+    SEMANTIC_GUARDRAIL_ENABLED: bool = False
+    SEMANTIC_GUARDRAIL_MODEL: str = ""
+    SEMANTIC_GUARDRAIL_THRESHOLD: float = 0.82
 
     # Background Execution
     MAX_CONCURRENT_EVALS: int = 3
     # Only the DB-lease worker is implemented. External queue values fail
     # explicitly instead of silently falling back (see docs/DEPLOYMENT.md).
     QUEUE_BACKEND: str = "db"
-    # Optional OpenTelemetry export; off by default, no exporter bundled.
+    # Optional OpenTelemetry export; off by default. The SDK/OTLP
+    # exporter are optional deps (backend/requirements-otel.txt), not
+    # bundled in requirements.txt. Enabled without them (or without an
+    # endpoint) export fails explicitly (False + warning), never faked.
     OTEL_ENABLED: bool = False
     OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
+    OTEL_SERVICE_NAME: str = "parallax-eval"
     LLM_TIMEOUT_SECONDS: float = 30.0
     LLM_MAX_RETRIES: int = 3
 
@@ -66,6 +94,39 @@ class Settings(BaseSettings):
         "http://127.0.0.1:8080",
     ]
 
+
+    def effective_retain_raw_guardrail_responses(self) -> bool:
+        """Resolve RETAIN_RAW_GUARDRAIL_RESPONSES (None = env default)."""
+        if self.RETAIN_RAW_GUARDRAIL_RESPONSES is not None:
+            return bool(self.RETAIN_RAW_GUARDRAIL_RESPONSES)
+        return (self.ENVIRONMENT or "").strip().lower() not in {
+            "production", "prod", "staging",
+        }
+
+    @field_validator("EMBEDDING_PROVIDER")
+    @classmethod
+    def _validate_embedding_provider(cls, value: str) -> str:
+        normalized = (value or "none").strip().lower()
+        if normalized not in {"none", "openai_compatible", "custom_http"}:
+            raise ValueError(
+                "EMBEDDING_PROVIDER must be one of: none, "
+                "openai_compatible, custom_http"
+            )
+        return normalized
+
+    @field_validator("SEMANTIC_GUARDRAIL_THRESHOLD")
+    @classmethod
+    def _validate_semantic_threshold(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 1.0:
+            raise ValueError("SEMANTIC_GUARDRAIL_THRESHOLD must be in [0, 1]")
+        return float(value)
+
+    @field_validator("EMBEDDING_TIMEOUT_SECONDS")
+    @classmethod
+    def _validate_embedding_timeout(cls, value: float) -> float:
+        if float(value) <= 0:
+            raise ValueError("EMBEDDING_TIMEOUT_SECONDS must be > 0")
+        return float(value)
 
     @field_validator("QUEUE_BACKEND")
     @classmethod

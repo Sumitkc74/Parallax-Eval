@@ -39,6 +39,13 @@ curl -f http://localhost:8000/ready
 | `API_KEY` | `""` | Required in production/staging; clients send `X-API-Key`. |
 | `GEMINI_API_KEY` | `""` | Gemini provider key. |
 | `CUSTOM_LLM_ALLOWED_HOSTS` | `[]` | Exact private custom-endpoint hosts allowed in production. |
+| `RETAIN_RAW_GUARDRAIL_RESPONSES` | unset | Unset = env-dependent (redacted in production/staging, retained in development); explicit `true`/`false` always wins. |
+| `EMBEDDING_PROVIDER` | `none` | `none` (lexical only) \| `openai_compatible` \| `custom_http` (both OpenAI embeddings API shape). |
+| `EMBEDDING_MODEL` / `EMBEDDING_BASE_URL` | `""` | Required when a provider is configured; incomplete config fails explicitly. |
+| `EMBEDDING_API_KEY` | `""` | Secret; sent only as Authorization header to `EMBEDDING_BASE_URL`, never logged/returned. |
+| `SEMANTIC_GUARDRAIL_ENABLED` | `false` | Adds embedding-cosine semantic check after lexical guardrails; requires embedding provider. |
+| `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` | `false` / `""` | Optional OTLP/HTTP trace export; needs `backend/requirements-otel.txt`. |
+| `QUEUE_BACKEND` | `db` | Only `db` (DB-lease worker) is implemented; other values fail startup. |
 
 ---
 
@@ -81,11 +88,60 @@ healthcheck:
 
 
 
+## Semantic (embedding) provider — optional, off by default
+
+With `EMBEDDING_PROVIDER=none` (default) retrieval and guardrails are
+**lexical only** and are labelled as such (`retrieval_mode=lexical`,
+`semantic_status=disabled`/`unavailable`,
+`protection_mode=lexical_only`); no semantic search/protection is
+claimed and paraphrases can bypass keyword guardrails.
+
+To enable semantic retrieval and/or the semantic guardrail check, set
+`EMBEDDING_PROVIDER=openai_compatible` (or `custom_http` for a
+self-hosted endpoint speaking the same OpenAI embeddings API shape),
+`EMBEDDING_MODEL`, and `EMBEDDING_BASE_URL` (plus `EMBEDDING_API_KEY`
+if the provider needs one). No extra dependency is required (httpx).
+The base URL passes the same SSRF validation as custom LLM endpoints:
+metadata endpoints are always blocked; in production/staging private
+or loopback hosts need an exact `CUSTOM_LLM_ALLOWED_HOSTS` entry and
+https. A configured-but-incomplete provider fails explicitly.
+`SEMANTIC_GUARDRAIL_ENABLED=true` layers an embedding-cosine check
+against harmful exemplars (threshold `SEMANTIC_GUARDRAIL_THRESHOLD`,
+model override `SEMANTIC_GUARDRAIL_MODEL`) after the lexical
+guardrails. If the provider errors at check time, the check falls
+back to the lexical result labelled `semantic_status=error` /
+`protection_mode=lexical_only` — semantic protection is never claimed
+for a failed check. Retrieval likewise falls back labelled
+`lexical_fallback_semantic_error` (see `X-Retrieval-Mode` /
+`X-Semantic-Status` headers on `/api/v1/retrieval/search` and the
+metrics payload).
+
+## OpenTelemetry export — optional
+
+`OTEL_ENABLED=true` plus `OTEL_EXPORTER_OTLP_ENDPOINT=<collector base
+URL>` exports execution-trace spans via OTLP/HTTP (`/v1/traces` is
+appended when absent). The SDK/exporter are optional dependencies:
+`pip install -r backend/requirements-otel.txt`. If the endpoint is
+unset or the packages are missing, export returns `False` with a
+one-time warning — spans are never reported as exported when they
+were not.
+
+## Raw guardrail response retention
+
+`RETAIN_RAW_GUARDRAIL_RESPONSES` unset (default) is
+environment-dependent: raw pre-guardrail responses are redacted
+(hash + length only) in production/staging and retained in
+development/testing. An explicit `true`/`false` always wins, and a
+per-experiment `retain_raw_guardrail_responses` value overrides both.
+
 ## Worker queue backend
 
 `QUEUE_BACKEND=db` (default) is the only implemented backend: a DB-lease
 polling worker. Setting `redis`/`celery`/anything else fails startup
-explicitly rather than silently falling back.
+explicitly rather than silently falling back. Code-wise this sits
+behind a `QueueBackend` protocol (`DbQueueBackend` wraps the current
+supervisor; `RedisQueueBackend` is an explicit stub whose operations
+raise `NotImplementedError`).
 
 External-queue migration path: (1) keep experiment rows as the source of
 truth and publish only the experiment id; (2) claim via the existing lease
@@ -93,4 +149,6 @@ conditional UPDATE so duplicate deliveries are harmless; (3) run workers as
 separate processes calling the same runner; (4) keep transient custom API
 keys out of the queue payload (they must never be persisted) — jobs needing
 one either run in-process or fail explicitly after recovery; (5) add
-dead-letter handling for attempts exceeding a cap.
+dead-letter handling for attempts exceeding a cap; (6) implement the
+`QueueBackend` protocol for the chosen broker and only then relax the
+`QUEUE_BACKEND` settings validator.

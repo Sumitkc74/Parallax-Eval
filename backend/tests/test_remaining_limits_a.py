@@ -364,7 +364,7 @@ async def test_red_team_graph_translation_pivot_parity():
 
 
 def test_retention_config_resolution(monkeypatch):
-    assert settings.RETAIN_RAW_GUARDRAIL_RESPONSES is True
+    assert settings.RETAIN_RAW_GUARDRAIL_RESPONSES is None  # env-dependent default
     assert _retain_raw_response({}) is True
     assert _retain_raw_response({"retain_raw_guardrail_responses": False}) is False
     assert _retain_raw_response({"retain_raw_guardrail_responses": "false"}) is False

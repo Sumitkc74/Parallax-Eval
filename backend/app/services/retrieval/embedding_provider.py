@@ -1,0 +1,187 @@
+"""Optional OpenAI-compatible embedding provider (semantic retrieval).
+
+No provider is enabled by default (``EMBEDDING_PROVIDER=none``): retrieval
+and guardrails then stay lexical and are labelled as such. When configured,
+this client speaks the OpenAI embeddings shape
+(``POST {base_url}/embeddings`` with ``{"model", "input"}``) using httpx,
+which is already a dependency -- no extra/paid dependency is added.
+
+The base URL passes the same SSRF validation as custom LLM endpoints
+(``app.core.url_safety.validate_custom_base_url``): metadata endpoints are
+always blocked and, in production/staging, private/loopback destinations
+require an exact ``CUSTOM_LLM_ALLOWED_HOSTS`` allowlist entry.
+
+The API key is only sent as the ``Authorization`` header to the configured
+base URL. It is never logged, included in errors/repr, or returned.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, List, Optional, Sequence
+
+import httpx
+
+from app.core.url_safety import validate_custom_base_url
+
+
+class EmbeddingProviderError(RuntimeError):
+    """Embedding provider misconfigured or returned an unusable response.
+
+    Messages never contain the API key or the raw provider response body.
+    """
+
+
+class OpenAICompatibleEmbeddingProvider:
+    """Synchronous embeddings client; satisfies the EmbeddingProvider protocol."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        model: str,
+        api_key: str = "",
+        timeout_seconds: float = 10.0,
+        transport: Optional[httpx.BaseTransport] = None,
+        environment: Optional[str] = None,
+        allowed_hosts: Optional[Sequence[str]] = None,
+    ):
+        if not (model or "").strip():
+            raise EmbeddingProviderError("embedding model is not configured")
+        # SSRF validation; raises ValueError for unsafe URLs.
+        validated = validate_custom_base_url(
+            base_url, environment=environment, allowed_hosts=allowed_hosts
+        )
+        if not validated:
+            raise EmbeddingProviderError("embedding base URL is not configured")
+        self.base_url = validated
+        self.model = model.strip()
+        self._api_key = api_key or ""
+        self.timeout_seconds = float(timeout_seconds)
+        self._transport = transport
+
+    def __repr__(self) -> str:  # never include the key
+        return (
+            f"OpenAICompatibleEmbeddingProvider(base_url={self.base_url!r}, "
+            f"model={self.model!r})"
+        )
+
+    def embed(self, texts: Sequence[str]) -> List[List[float]]:
+        inputs = [str(t) for t in texts]
+        if not inputs:
+            return []
+        headers = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        try:
+            # trust_env=False: an env proxy must not bypass the SSRF
+            # validation above or receive the API key.
+            with httpx.Client(
+                transport=self._transport, timeout=self.timeout_seconds,
+                trust_env=False,
+            ) as client:
+                response = client.post(
+                    f"{self.base_url}/embeddings",
+                    json={"model": self.model, "input": inputs},
+                    headers=headers,
+                )
+        except httpx.HTTPError as exc:
+            raise EmbeddingProviderError(
+                f"embedding request failed: {type(exc).__name__}"
+            ) from exc
+        if response.status_code != 200:
+            raise EmbeddingProviderError(
+                f"embedding provider returned HTTP {response.status_code}"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise EmbeddingProviderError(
+                "embedding provider returned non-JSON response"
+            ) from exc
+        return self._validate_payload(payload, expected=len(inputs))
+
+    @staticmethod
+    def _validate_payload(payload: Any, *, expected: int) -> List[List[float]]:
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            raise EmbeddingProviderError(
+                "embedding response missing 'data' list"
+            )
+        data = payload["data"]
+        if len(data) != expected:
+            raise EmbeddingProviderError(
+                f"embedding response count {len(data)} != input count {expected}"
+            )
+        # Providers may return items out of order; honour 'index' when present.
+        ordered = sorted(
+            data,
+            key=lambda item: item.get("index", 0) if isinstance(item, dict) else 0,
+        )
+        vectors: List[List[float]] = []
+        dimension: Optional[int] = None
+        for item in ordered:
+            embedding = item.get("embedding") if isinstance(item, dict) else None
+            if not isinstance(embedding, list) or not embedding:
+                raise EmbeddingProviderError(
+                    "embedding response item missing non-empty 'embedding' list"
+                )
+            vector: List[float] = []
+            for value in embedding:
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise EmbeddingProviderError(
+                        "embedding vector contains a non-numeric value"
+                    )
+                number = float(value)
+                if not math.isfinite(number):
+                    raise EmbeddingProviderError(
+                        "embedding vector contains a non-finite value"
+                    )
+                vector.append(number)
+            if dimension is None:
+                dimension = len(vector)
+            elif len(vector) != dimension:
+                raise EmbeddingProviderError(
+                    "embedding vectors have inconsistent dimensions"
+                )
+            vectors.append(vector)
+        return vectors
+
+
+def build_embedding_provider(
+    settings_obj: Any = None,
+    *,
+    model_override: str = "",
+    transport: Optional[httpx.BaseTransport] = None,
+) -> Optional[OpenAICompatibleEmbeddingProvider]:
+    """Build the configured provider, or None when EMBEDDING_PROVIDER=none.
+
+    A configured-but-incomplete provider raises EmbeddingProviderError
+    explicitly instead of silently degrading to lexical.
+    """
+    if settings_obj is None:
+        from app.core.config import settings as settings_obj  # type: ignore
+
+    provider = (getattr(settings_obj, "EMBEDDING_PROVIDER", "none") or "none")
+    provider = str(provider).strip().lower()
+    if provider == "none":
+        return None
+    if provider not in {"openai_compatible", "custom_http"}:
+        raise EmbeddingProviderError(
+            f"unknown EMBEDDING_PROVIDER {provider!r}; expected none, "
+            "openai_compatible, or custom_http"
+        )
+    model = (model_override or getattr(settings_obj, "EMBEDDING_MODEL", "") or "").strip()
+    base_url = (getattr(settings_obj, "EMBEDDING_BASE_URL", "") or "").strip()
+    if not model or not base_url:
+        raise EmbeddingProviderError(
+            "EMBEDDING_PROVIDER is configured but EMBEDDING_MODEL and/or "
+            "EMBEDDING_BASE_URL is empty"
+        )
+    return OpenAICompatibleEmbeddingProvider(
+        base_url=base_url,
+        model=model,
+        api_key=getattr(settings_obj, "EMBEDDING_API_KEY", "") or "",
+        timeout_seconds=getattr(settings_obj, "EMBEDDING_TIMEOUT_SECONDS", 10.0),
+        transport=transport,
+        environment=getattr(settings_obj, "ENVIRONMENT", None),
+    )

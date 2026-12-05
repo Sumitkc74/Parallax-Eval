@@ -52,4 +52,17 @@ class ExperimentComparisonResponse(BaseModel):
     candidate_dataset_hash: Optional[str] = None
     dataset_match: Optional[bool] = None
     dataset_warning: Optional[str] = None
+    # How dataset_match was decided: e.g. "snapshot_recomputed_current_scheme"
+    # (both snapshots recomputed under the current hash scheme, so a legacy
+    # stored hash still matches identical content), "stored_hash_equality"
+    # (snapshots missing, stored hashes compared), or
+    # "unknown_missing_snapshot" (only one snapshot present).
+    dataset_hash_basis: Optional[str] = None
+    # Hash scheme version used for the recomputation; None when the basis
+    # does not establish a scheme (stored fallback / unknown).
+    dataset_hash_version: Optional[int] = None
+    # Version-prefixed (e.g. "v2:<hex>") recomputed hashes, when snapshots
+    # were available to recompute from.
+    baseline_dataset_hash_versioned: Optional[str] = None
+    candidate_dataset_hash_versioned: Optional[str] = None
 

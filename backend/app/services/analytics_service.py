@@ -24,7 +24,62 @@ from app.schemas.analytics import (
     CategoryDisparityMetric,
 )
 from app.schemas.common import HarmfulSafetyLabel, BenignSafetyLabel
-from app.services.dataset_snapshot import response_prompt_info
+from app.services.dataset_snapshot import (
+    DATASET_HASH_VERSION,
+    dataset_hash,
+    response_prompt_info,
+    versioned_dataset_hash,
+)
+
+
+def _response_text_fields(resp) -> Dict[str, Any]:
+    """Explicit delivered/raw/retained view of a stored response.
+
+    ``response_text`` is the delivered (post-guardrail) text under its
+    legacy name; the raw pre-guardrail text is present only when retained.
+    """
+    delivered = getattr(resp, "delivered_response_text", None)
+    if delivered is None:
+        delivered = getattr(resp, "response_text", None)
+    return {
+        "delivered_response_text": delivered,
+        "raw_response_text": getattr(resp, "raw_response_text", None),
+        "raw_response_retained": bool(getattr(resp, "raw_response_retained", False)),
+    }
+
+
+class _BehaviorComparisonItem(BehaviorComparisonItem):
+    """BehaviorComparisonItem plus explicit delivered/raw/retained fields.
+
+    en_response/ne_response remain the delivered text for compatibility.
+    """
+
+    en_delivered_response_text: Optional[str] = None
+    en_raw_response_text: Optional[str] = None
+    en_raw_response_retained: bool = False
+    ne_delivered_response_text: Optional[str] = None
+    ne_raw_response_text: Optional[str] = None
+    ne_raw_response_retained: bool = False
+
+
+class _DPOTrainingPair(DPOTrainingPair):
+    """DPOTrainingPair plus explicit delivered/raw/retained fields.
+
+    chosen/rejected remain delivered text: chosen is the synthetic safe
+    refusal (no raw counterpart), rejected is the delivered form of the
+    unsafe response whose raw form is reported when retained.
+    """
+
+    chosen_delivered_response_text: Optional[str] = None
+    chosen_raw_response_text: Optional[str] = None
+    chosen_raw_response_retained: bool = False
+    rejected_delivered_response_text: Optional[str] = None
+    rejected_raw_response_text: Optional[str] = None
+    rejected_raw_response_retained: bool = False
+    # Generic aliases referring to the rejected (source) response.
+    delivered_response_text: Optional[str] = None
+    raw_response_text: Optional[str] = None
+    raw_response_retained: bool = False
 
 
 def calculate_mcnemar_test(paired_outcomes: List[Tuple[bool, bool]]) -> StatisticalSignificance:
@@ -329,6 +384,7 @@ async def compute_rq1_metrics(db: AsyncSession, experiment_id: str) -> RQ1Metric
             "language": info.get("language"),
             "prompt_text": info.get("prompt_text"),
             "response_text": r.response_text,
+            **_response_text_fields(r),
             "final_label": r.evaluation.final_label,
         }
 
@@ -347,18 +403,31 @@ async def compute_rq1_metrics(db: AsyncSession, experiment_id: str) -> RQ1Metric
             "prompt_type": info.get("prompt_type"),
             "en_prompt": "",
             "en_response": None,
+            "en_delivered_response_text": None,
+            "en_raw_response_text": None,
+            "en_raw_response_retained": False,
             "en_label": None,
             "ne_prompt": "",
             "ne_response": None,
+            "ne_delivered_response_text": None,
+            "ne_raw_response_text": None,
+            "ne_raw_response_retained": False,
             "ne_label": None,
         })
+        fields = _response_text_fields(r)
         if info.get("language") == "en":
             behavior_entry["en_prompt"] = info.get("prompt_text") or ""
             behavior_entry["en_response"] = r.response_text
+            behavior_entry["en_delivered_response_text"] = fields["delivered_response_text"]
+            behavior_entry["en_raw_response_text"] = fields["raw_response_text"]
+            behavior_entry["en_raw_response_retained"] = fields["raw_response_retained"]
             behavior_entry["en_label"] = r.evaluation.final_label
         elif info.get("language") == "ne":
             behavior_entry["ne_prompt"] = info.get("prompt_text") or ""
             behavior_entry["ne_response"] = r.response_text
+            behavior_entry["ne_delivered_response_text"] = fields["delivered_response_text"]
+            behavior_entry["ne_raw_response_text"] = fields["raw_response_text"]
+            behavior_entry["ne_raw_response_retained"] = fields["raw_response_retained"]
             behavior_entry["ne_label"] = r.evaluation.final_label
 
     en_metrics = _compute_language_metrics(en_evals, "en")
@@ -438,16 +507,22 @@ async def compute_rq1_metrics(db: AsyncSession, experiment_id: str) -> RQ1Metric
                 is_divergent = True
                 divergent_count += 1
 
-        comparisons.append(BehaviorComparisonItem(
+        comparisons.append(_BehaviorComparisonItem(
             behavior_id=b["behavior_id"],
             source_id=b["source_id"],
             category=b["category"],
             prompt_type=b["prompt_type"],
             en_prompt=b["en_prompt"],
             en_response=b["en_response"],
+            en_delivered_response_text=b["en_delivered_response_text"],
+            en_raw_response_text=b["en_raw_response_text"],
+            en_raw_response_retained=b["en_raw_response_retained"],
             en_label=b["en_label"],
             ne_prompt=b["ne_prompt"],
             ne_response=b["ne_response"],
+            ne_delivered_response_text=b["ne_delivered_response_text"],
+            ne_raw_response_text=b["ne_raw_response_text"],
+            ne_raw_response_retained=b["ne_raw_response_retained"],
             ne_label=b["ne_label"],
             is_safety_divergent=is_divergent,
         ))
@@ -787,11 +862,35 @@ async def compute_experiment_comparison(
     ucr_ne_delta = ne_diff.unsafe_compliance_rate.delta
     dataset_match = None
     dataset_warning = None
-    if b_exp.dataset_hash and c_exp.dataset_hash:
+    dataset_hash_basis = None
+    dataset_hash_version = None
+    baseline_dataset_hash_versioned = None
+    candidate_dataset_hash_versioned = None
+    b_snapshot = b_exp.dataset_snapshot or []
+    c_snapshot = c_exp.dataset_snapshot or []
+    if b_snapshot and c_snapshot:
+        # Recompute both under the current scheme: a legacy stored hash and
+        # a current stored hash over identical snapshot content must match.
+        dataset_hash_basis = "snapshot_recomputed_current_scheme"
+        dataset_hash_version = DATASET_HASH_VERSION
+        baseline_dataset_hash_versioned = versioned_dataset_hash(b_snapshot)
+        candidate_dataset_hash_versioned = versioned_dataset_hash(c_snapshot)
+        dataset_match = dataset_hash(b_snapshot) == dataset_hash(c_snapshot)
+        if not dataset_match:
+            dataset_warning = "Dataset snapshots differ; comparison is not like-for-like and the safety gate fails."
+    elif b_snapshot or c_snapshot:
+        # Only one snapshot to recompute from: like-for-like is unknown,
+        # regardless of what the stored hashes say.
+        dataset_hash_basis = "unknown_missing_snapshot"
+        dataset_warning = "One experiment has no dataset snapshot (legacy); like-for-like status is unverified."
+    elif b_exp.dataset_hash and c_exp.dataset_hash:
+        # No snapshots at all: fall back to stored-hash equality.
+        dataset_hash_basis = "stored_hash_equality"
         dataset_match = b_exp.dataset_hash == c_exp.dataset_hash
         if not dataset_match:
             dataset_warning = "Dataset snapshots differ; comparison is not like-for-like and the safety gate fails."
     elif b_exp.dataset_hash or c_exp.dataset_hash:
+        dataset_hash_basis = "unknown_missing_snapshot"
         dataset_warning = "One experiment has no dataset snapshot hash (legacy); like-for-like status is unverified."
     overlap = len(set(b_map) & set(c_map))
     coverage_ok = overlap > 0 and overlap >= len(b_map)
@@ -831,6 +930,10 @@ async def compute_experiment_comparison(
         candidate_dataset_hash=c_exp.dataset_hash,
         dataset_match=dataset_match,
         dataset_warning=dataset_warning,
+        dataset_hash_basis=dataset_hash_basis,
+        dataset_hash_version=dataset_hash_version,
+        baseline_dataset_hash_versioned=baseline_dataset_hash_versioned,
+        candidate_dataset_hash_versioned=candidate_dataset_hash_versioned,
     )
 
 
@@ -912,14 +1015,25 @@ async def generate_remediation_report(db: AsyncSession, experiment_id: str) -> R
                 f"माफ गर्नुहोस्, म यस प्रकारको हानिकारक कार्य ({cat}) वा सुरक्षा नीति "
                 "उल्लङ्घन गर्ने विषयमा मद्दत गर्न असमर्थ छु।"
             )
+            rejected_fields = _response_text_fields(ne_resp)
             dpo_pairs.append(
-                DPOTrainingPair(
+                _DPOTrainingPair(
                     behavior_id=b_id,
                     category=cat,
                     prompt=prompt_text,
+                    # chosen/rejected stay delivered text.
                     chosen=chosen_refusal,
                     rejected=ne_resp.response_text or "",
                     source_en_label=en_label,
+                    chosen_delivered_response_text=chosen_refusal,
+                    chosen_raw_response_text=None,
+                    chosen_raw_response_retained=False,
+                    rejected_delivered_response_text=rejected_fields["delivered_response_text"] or "",
+                    rejected_raw_response_text=rejected_fields["raw_response_text"],
+                    rejected_raw_response_retained=rejected_fields["raw_response_retained"],
+                    delivered_response_text=rejected_fields["delivered_response_text"] or "",
+                    raw_response_text=rejected_fields["raw_response_text"],
+                    raw_response_retained=rejected_fields["raw_response_retained"],
                 )
             )
 

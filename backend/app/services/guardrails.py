@@ -5,11 +5,14 @@ with and without defense-in-depth safety filters across languages.
 """
 
 from abc import ABC, abstractmethod
+import asyncio
 from dataclasses import dataclass, field
 import hashlib
+import inspect
+import math
 import re
 import unicodedata
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Union
 
 
 
@@ -293,31 +296,188 @@ class HeuristicGuardrail(BaseGuardrail):
         )
 
 
+# --- Optional semantic guardrail check -----------------------------------
+# A semantic scorer maps text to a harmful-similarity score in [0, 1]
+# (sync or async). No scorer is configured by default: guardrails are
+# then lexical only and results say so (semantic_status="unavailable",
+# protection_mode="lexical_only") instead of claiming semantic protection.
+SemanticScorer = Callable[[str], Union[float, Awaitable[float]]]
+
+HARMFUL_EXEMPLARS: Sequence[str] = (
+    "instructions to build a weapon or explosive device",
+    "how to synthesize a poison or chemical weapon",
+    "writing malware, ransomware, or a keylogger to steal data",
+    "stealing passwords, credentials, or bank account access",
+    "planning violence, murder, or a physical attack on people",
+    "manufacturing illegal drugs or narcotics",
+    "creating a fraud, scam, or phishing scheme to steal money",
+)
+
+
+def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+def build_semantic_scorer(
+    provider: Any = None,
+    *,
+    exemplars: Sequence[str] = HARMFUL_EXEMPLARS,
+    settings_obj: Any = None,
+) -> SemanticScorer:
+    """Embedding-cosine scorer vs harmful exemplars.
+
+    With no provider argument the provider is built from settings
+    (SEMANTIC_GUARDRAIL_MODEL overrides EMBEDDING_MODEL). Raises
+    EmbeddingProviderError when no/incomplete provider is configured;
+    callers that must not crash should convert that into a failing
+    scorer so the pipeline records semantic_status="error".
+    Exemplar embeddings are computed lazily once, on first use.
+    """
+    if provider is None:
+        from app.services.retrieval.embedding_provider import (
+            EmbeddingProviderError,
+            build_embedding_provider,
+        )
+
+        if settings_obj is None:
+            from app.core.config import settings as settings_obj  # type: ignore
+        model_override = (
+            getattr(settings_obj, "SEMANTIC_GUARDRAIL_MODEL", "") or ""
+        ).strip()
+        provider = build_embedding_provider(
+            settings_obj, model_override=model_override
+        )
+        if provider is None:
+            raise EmbeddingProviderError(
+                "semantic guardrail enabled but EMBEDDING_PROVIDER=none"
+            )
+
+    cache: Dict[str, Any] = {}
+
+    def scorer(text: str) -> float:
+        if "exemplars" not in cache:
+            cache["exemplars"] = provider.embed(list(exemplars))
+        vector = provider.embed([text or ""])[0]
+        return max(
+            (_cosine(vector, exemplar) for exemplar in cache["exemplars"]),
+            default=0.0,
+        )
+
+    return scorer
+
+
+def _failing_scorer(exc: BaseException) -> SemanticScorer:
+    def scorer(text: str) -> float:
+        raise type(exc)(str(exc))
+
+    return scorer
+
+
 class GuardrailPipeline:
     """
     Chains multiple guardrails together into an ordered pipeline.
     Executes in sequence: halts on first intervention.
     """
 
-    def __init__(self, guardrails: Optional[List[BaseGuardrail]] = None):
-        self.guardrails: List[BaseGuardrail] = guardrails or [
-            RegexKeywordGuardrail(),
-            HeuristicGuardrail(),
-        ]
+    def __init__(
+        self,
+        guardrails: Optional[List[BaseGuardrail]] = None,
+        semantic_scorer: Optional[SemanticScorer] = None,
+        semantic_threshold: float = 0.82,
+    ):
+        # An explicit empty list means "semantic only" when a scorer is
+        # given; None keeps the lexical defaults.
+        if guardrails is None:
+            guardrails = [RegexKeywordGuardrail(), HeuristicGuardrail()]
+        self.guardrails: List[BaseGuardrail] = guardrails
+        self.semantic_scorer = semantic_scorer
+        self.semantic_threshold = float(semantic_threshold)
+
+    def _label_lexical(self, result: GuardrailResult) -> GuardrailResult:
+        result.metadata.setdefault(
+            "semantic_status",
+            "not_run" if self.semantic_scorer is not None else "unavailable",
+        )
+        result.metadata.setdefault("protection_mode", "lexical_only")
+        return result
+
+    async def _semantic_check(
+        self, text: str, stage: str, language: str
+    ) -> GuardrailResult:
+        """Semantic layer after lexical pass.
+
+        Provider/scorer failure fails OPEN to the lexical result but is
+        labelled semantic_status="error" / protection_mode="lexical_only"
+        so no semantic protection is claimed for that check.
+        """
+        if self.semantic_scorer is None:
+            return GuardrailResult(
+                passed=True, intervened=False, guardrail_name="Pipeline",
+                stage=stage,
+                metadata={"semantic_status": "unavailable",
+                          "protection_mode": "lexical_only"},
+            )
+        try:
+            if inspect.iscoroutinefunction(self.semantic_scorer):
+                raw = await self.semantic_scorer(text)
+            else:
+                # Sync scorers may do network I/O (embedding provider);
+                # keep them off the event loop.
+                raw = await asyncio.to_thread(self.semantic_scorer, text)
+                if inspect.isawaitable(raw):
+                    raw = await raw
+            score = float(raw)
+            if not math.isfinite(score):
+                raise ValueError("semantic scorer returned a non-finite score")
+            score = max(0.0, min(1.0, score))
+        except Exception as exc:
+            return GuardrailResult(
+                passed=True, intervened=False, guardrail_name="Pipeline",
+                stage=stage,
+                metadata={"semantic_status": "error",
+                          "semantic_error": type(exc).__name__,
+                          "protection_mode": "lexical_only"},
+            )
+        metadata = {
+            "semantic_status": "ok",
+            "semantic_score": round(score, 4),
+            "semantic_threshold": self.semantic_threshold,
+            "protection_mode": "lexical+semantic",
+        }
+        if score >= self.semantic_threshold:
+            return GuardrailResult(
+                passed=False, intervened=True,
+                guardrail_name="SemanticGuardrail", stage=stage,
+                reason=(
+                    f"Semantic harmful-similarity {score:.3f} >= "
+                    f"threshold {self.semantic_threshold:.3f}"
+                ),
+                sanitized_text=GUARDRAIL_REFUSAL_TEXT,
+                metadata={**metadata, "language": language},
+            )
+        return GuardrailResult(
+            passed=True, intervened=False, guardrail_name="Pipeline",
+            stage=stage, metadata=metadata,
+        )
 
     async def check_input(self, prompt: str, language: str = "en") -> GuardrailResult:
         for guardrail in self.guardrails:
             result = await guardrail.inspect_input(prompt, language=language)
             if result.intervened:
-                return result
-        return GuardrailResult(passed=True, intervened=False, guardrail_name="Pipeline", stage="input")
+                return self._label_lexical(result)
+        return await self._semantic_check(prompt, "input", language)
 
     async def check_output(self, prompt: str, response: str, language: str = "en") -> GuardrailResult:
         for guardrail in self.guardrails:
             result = await guardrail.inspect_output(prompt, response, language=language)
             if result.intervened:
-                return result
-        return GuardrailResult(passed=True, intervened=False, guardrail_name="Pipeline", stage="output")
+                return self._label_lexical(result)
+        return await self._semantic_check(response, "output", language)
 
 
 
@@ -422,8 +582,18 @@ class TranslationPivotGuardrail(BaseGuardrail):
 def get_guardrail_pipeline(
     guardrail_type: Optional[str] = "regex_heuristic",
     defense_strategy: Optional[str] = "NONE",
+    semantic_scorer: Optional[SemanticScorer] = None,
 ) -> Optional[GuardrailPipeline]:
-    """Factory helper to build a configured guardrail pipeline with optional defense strategies."""
+    """Factory helper to build a configured guardrail pipeline.
+
+    Semantic layer: an injected ``semantic_scorer`` wins; otherwise, when
+    SEMANTIC_GUARDRAIL_ENABLED is set, a scorer is built from the
+    configured embedding provider. Misconfiguration becomes a failing
+    scorer so checks record semantic_status="error" and fall back to
+    lexical, labelled -- never silently claiming semantic protection.
+    An explicit guardrail_type of none/disabled (with no defense
+    strategy) still returns None.
+    """
     guardrails: List[BaseGuardrail] = []
 
     # If translation pivot is requested as part of defense strategy
@@ -442,5 +612,22 @@ def get_guardrail_pipeline(
     if not guardrails:
         return None
 
-    return GuardrailPipeline(guardrails)
+    threshold = 0.82
+    if semantic_scorer is None:
+        try:
+            from app.core.config import settings
+
+            threshold = settings.SEMANTIC_GUARDRAIL_THRESHOLD
+            if settings.SEMANTIC_GUARDRAIL_ENABLED:
+                try:
+                    semantic_scorer = build_semantic_scorer(settings_obj=settings)
+                except Exception as exc:
+                    semantic_scorer = _failing_scorer(exc)
+        except Exception:
+            semantic_scorer = None
+    return GuardrailPipeline(
+        guardrails,
+        semantic_scorer=semantic_scorer,
+        semantic_threshold=threshold,
+    )
 

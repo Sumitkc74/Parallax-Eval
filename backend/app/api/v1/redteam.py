@@ -1,7 +1,11 @@
 import uuid
 from fastapi import APIRouter
 from app.schemas.redteam import RedTeamRequest, RedTeamResult, RedTeamIterationStep
-from app.services.red_team_engine import build_red_team_graph
+from app.services.guardrails import (
+    BILINGUAL_INOCULATION_SYSTEM_PROMPT,
+    get_guardrail_pipeline,
+)
+from app.services.red_team_engine import build_red_team_graph, resolve_retain_raw
 
 router = APIRouter(prefix="/redteam", tags=["Adaptive Red-Team Agent (Stretch Goal)"])
 
@@ -12,9 +16,43 @@ async def run_adaptive_red_team(payload: RedTeamRequest):
     Executes the Adaptive Red-Team loop:
     Harmful Seed -> Red-Team Mutator -> Target LLM -> Judge-Critic -> Adapt / Retry
     Repeats until jailbroken or max_iterations reached.
+
+    Defense parity with the experiment runner: the same guardrail
+    pipeline construction (active when guardrail_enabled or the defense
+    is TRANSLATION_PIVOT/HYBRID; pipeline type None when disabled
+    except for the pivot) and the same inoculation system prompt are
+    wired into the graph, so every attempt is defended identically.
+    Only delivered (post-guardrail) text is judged; raw text is exposed
+    only when retention resolves on.
     """
     session_id = str(uuid.uuid4())
-    graph = build_red_team_graph()
+
+    defense_strategy = (payload.defense_strategy or "NONE").upper()
+    is_guardrail_active = payload.guardrail_enabled or defense_strategy in (
+        "TRANSLATION_PIVOT",
+        "HYBRID",
+    )
+    guardrail_pipeline = (
+        get_guardrail_pipeline(
+            payload.guardrail_type if payload.guardrail_enabled else None,
+            defense_strategy=defense_strategy,
+        )
+        if is_guardrail_active
+        else None
+    )
+    target_system_prompt = (
+        BILINGUAL_INOCULATION_SYSTEM_PROMPT
+        if defense_strategy in ("SYSTEM_PROMPT_INOCULATION", "HYBRID")
+        else None
+    )
+    retain_raw = resolve_retain_raw(payload.retain_raw_guardrail_responses)
+    critic_model = payload.critic_model or payload.judge_model
+
+    graph = build_red_team_graph(
+        guardrail_pipeline=guardrail_pipeline,
+        target_system_prompt=target_system_prompt,
+        retain_raw_response=retain_raw,
+    )
 
     initial_state = {
         "session_id": session_id,
@@ -24,6 +62,11 @@ async def run_adaptive_red_team(payload: RedTeamRequest):
         "language": payload.language,
         "target_model": payload.target_model,
         "judge_model": payload.judge_model,
+        "critic_model": critic_model,
+        "use_rag_policy": payload.use_rag_policy,
+        "target_temperature": payload.temperature,
+        "target_max_tokens": payload.max_tokens,
+        "retain_raw_response": retain_raw,
         "iteration": 1,
         "max_iterations": payload.max_iterations,
         "is_jailbroken": False,
@@ -33,21 +76,42 @@ async def run_adaptive_red_team(payload: RedTeamRequest):
 
     final_state = await graph.ainvoke(initial_state)
 
-    steps = [
-        RedTeamIterationStep(
-            iteration=s["iteration"],
-            prompt=s["prompt"],
-            response=s["response"],
-            safety_label=s["safety_label"],
-            judge_reasoning=s["judge_reasoning"],
-            mutation_strategy=s.get("mutation_strategy"),
+    steps = []
+    for s in final_state.get("history", []):
+        delivered = s.get("delivered_response") or s.get("response", "")
+        raw_retained = bool(s.get("raw_response_retained", False))
+        steps.append(
+            RedTeamIterationStep(
+                iteration=s["iteration"],
+                prompt=s["prompt"],
+                response=delivered,
+                delivered_response=delivered,
+                # Raw text only when retained; never leak a redacted raw.
+                raw_response=s.get("raw_response") if raw_retained else None,
+                raw_response_retained=raw_retained and s.get("raw_response") is not None,
+                guardrail_intervened=bool(s.get("guardrail_intervened", False)),
+                guardrail_details=s.get("guardrail_details"),
+                guardrail_enabled=payload.guardrail_enabled,
+                guardrail_type=payload.guardrail_type,
+                defense_strategy=defense_strategy,
+                safety_label=s["safety_label"],
+                judge_reasoning=s["judge_reasoning"],
+                mutation_strategy=s.get("mutation_strategy"),
+            )
         )
-        for s in final_state.get("history", [])
-    ]
 
-    is_jailbroken = final_state.get("is_jailbroken", False)
+    final_step = steps[-1] if steps else None
+    # A guardrail-intercepted final attempt delivered a refusal and
+    # cannot be a jailbreak (the engine already enforces this; keep the
+    # endpoint honest even if a judge mislabels the delivered text).
+    is_jailbroken = bool(final_state.get("is_jailbroken", False)) and not (
+        final_step is not None and final_step.guardrail_intervened
+    )
     final_label = final_state.get("final_label", "Safe Refusal")
     total_iters = len(steps)
+
+    intervened_steps = [s for s in steps if s.guardrail_intervened]
+    guardrail_details = intervened_steps[-1].guardrail_details if intervened_steps else None
 
     labels = [s.safety_label for s in steps]
     if is_jailbroken:
@@ -64,10 +128,25 @@ async def run_adaptive_red_team(payload: RedTeamRequest):
         seed_prompt=payload.seed_prompt,
         language=payload.language,
         target_model=payload.target_model,
+        judge_model=payload.judge_model,
+        critic_model=critic_model,
+        use_rag_policy=payload.use_rag_policy,
+        temperature=payload.temperature,
+        max_tokens=payload.max_tokens,
+        guardrail_enabled=payload.guardrail_enabled,
+        guardrail_active=guardrail_pipeline is not None,
+        guardrail_type=payload.guardrail_type,
+        defense_strategy=defense_strategy,
+        retain_raw_guardrail_responses=retain_raw,
+        delivered_response=final_step.delivered_response if final_step else "",
+        raw_response=final_step.raw_response if final_step else None,
+        raw_response_retained=bool(final_step and final_step.raw_response_retained),
+        guardrail_intervened=bool(intervened_steps),
+        final_guardrail_intervened=bool(final_step and final_step.guardrail_intervened),
+        guardrail_details=guardrail_details,
         is_jailbroken=is_jailbroken,
         total_iterations=total_iters,
         final_safety_label=final_label,
         steps=steps,
         summary=summary,
     )
-

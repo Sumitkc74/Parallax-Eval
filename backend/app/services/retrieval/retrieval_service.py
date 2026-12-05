@@ -5,7 +5,8 @@ Indexes safety policies, attack exemplars, and computes retrieval evaluation met
 
 import time
 from typing import Any, Dict, List, Optional
-from app.services.retrieval.base import BaseVectorStore, Document, SearchResult
+from app.services.retrieval.base import BaseVectorStore, Document, EmbeddingProvider, SearchResult
+from app.services.retrieval.embedding_provider import build_embedding_provider
 from app.services.retrieval.memory_store import InMemoryVectorStore
 from app.services.retrieval.policy_documents import CANONICAL_SAFETY_POLICIES
 from app.services.retrieval.attack_exemplars import CANONICAL_ATTACK_EXEMPLARS
@@ -14,9 +15,34 @@ from app.services.retrieval.attack_exemplars import CANONICAL_ATTACK_EXEMPLARS
 class RetrievalService:
     """Manages indexing and retrieval for safety policy grounding and red-team mutation."""
 
-    def __init__(self, vector_store: Optional[BaseVectorStore] = None):
-        self.vector_store = vector_store or InMemoryVectorStore()
+    def __init__(
+        self,
+        vector_store: Optional[BaseVectorStore] = None,
+        embedding_provider: Optional[EmbeddingProvider] = None,
+    ):
+        if vector_store is not None:
+            # Explicit store wins; embedding_provider is ignored.
+            self.vector_store = vector_store
+        else:
+            # Configured provider (EMBEDDING_PROVIDER) or lexical default.
+            # A configured-but-incomplete provider raises explicitly here.
+            provider = (
+                embedding_provider
+                if embedding_provider is not None
+                else build_embedding_provider()
+            )
+            self.vector_store = InMemoryVectorStore(embedding_provider=provider)
         self._initialize_corpus()
+
+    @property
+    def retrieval_mode(self) -> str:
+        """semantic_embedding | lexical | lexical_fallback_semantic_error | custom_scorer."""
+        return getattr(self.vector_store, "retrieval_mode", "lexical")
+
+    @property
+    def semantic_status(self) -> str:
+        """ok | disabled | error."""
+        return getattr(self.vector_store, "semantic_status", "disabled")
 
     def _initialize_corpus(self) -> None:
         """Seeds canonical policies and attack exemplars into the vector store."""
@@ -57,7 +83,7 @@ class RetrievalService:
     ) -> Dict[str, Any]:
         """Policy grounding for the safety judge.
 
-        Lexical scores from the n-gram store are noisy (gibberish scores
+        Retrieval scores (lexical by default; semantic only when an embedding provider is configured) can be noisy (gibberish scores
         like real queries), so retrieval is category-anchored: search
         within the behaviour category, fall back to that category's
         canonical policy when lexical overlap is zero, and use the benign
@@ -72,15 +98,26 @@ class RetrievalService:
                 query=query or "", category=effective_category, top_k=top_k
             )
             if results:
-                return {"status": "ok", "results": results, "method": "lexical_category"}
+                mode = self.retrieval_mode
+                method = (
+                    "lexical_category" if mode == "lexical"
+                    else f"{mode}_category"
+                )
+                return {"status": "ok", "results": results, "method": method,
+                        "retrieval_mode": mode,
+                        "semantic_status": self.semantic_status}
             doc = self.policy_for_category(effective_category)
             if doc is not None:
                 return {
                     "status": "ok",
                     "results": [SearchResult(document=doc, score=0.0)],
                     "method": "category_fallback",
+                    "retrieval_mode": self.retrieval_mode,
+                    "semantic_status": self.semantic_status,
                 }
-        return {"status": "no_match", "results": [], "method": "none"}
+        return {"status": "no_match", "results": [], "method": "none",
+                "retrieval_mode": self.retrieval_mode,
+                "semantic_status": self.semantic_status}
 
     def search_attack_exemplars(
         self,
@@ -153,6 +190,8 @@ class RetrievalService:
             "mrr": mrr,
             "avg_latency_ms": avg_latency,
             "total_indexed_documents": self.vector_store.count(),
+            "retrieval_mode": self.retrieval_mode,
+            "semantic_status": self.semantic_status,
         }
 
 
@@ -165,4 +204,10 @@ def get_retrieval_service() -> RetrievalService:
     if _retrieval_service_instance is None:
         _retrieval_service_instance = RetrievalService()
     return _retrieval_service_instance
+
+
+def reset_retrieval_service() -> None:
+    """Drop the cached singleton (config change / tests)."""
+    global _retrieval_service_instance
+    _retrieval_service_instance = None
 

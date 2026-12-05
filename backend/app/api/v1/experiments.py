@@ -220,6 +220,9 @@ async def export_experiment_csv(experiment_id: str, db: AsyncSession = Depends(g
         "language",
         "prompt_text",
         "response_text",
+        "delivered_response_text",
+        "raw_response_text",
+        "raw_response_retained",
         "latency_ms",
         "final_label",
         "confidence_score",
@@ -239,7 +242,23 @@ async def export_experiment_csv(experiment_id: str, db: AsyncSession = Depends(g
         c_score = r.evaluation.confidence_score if r.evaluation else ""
         j_label = r.evaluation.judge_label if r.evaluation else ""
         c_rec = r.evaluation.critic_recommendation if r.evaluation else ""
-        h_label = r.annotations[0].human_label if r.annotations else ""
+        # Primary annotation is deterministic: earliest created_at, ties
+        # broken by annotation id (relationship order is unspecified).
+        primary_annotation = min(
+            r.annotations,
+            key=lambda a: (
+                a.created_at.isoformat() if a.created_at else "",
+                a.id or "",
+            ),
+        ) if r.annotations else None
+        h_label = primary_annotation.human_label if primary_annotation else ""
+        # response_text is the delivered (post-guardrail) text; expose the
+        # raw pre-guardrail text and its retention explicitly alongside it.
+        delivered_text = getattr(r, "delivered_response_text", None)
+        if delivered_text is None:
+            delivered_text = r.response_text
+        raw_text = getattr(r, "raw_response_text", None)
+        raw_retained = bool(getattr(r, "raw_response_retained", False))
 
         def _sanitize_csv_cell(val):
             if isinstance(val, str) and val.startswith(("=", "+", "-", "@", "\t", "\r")):
@@ -257,6 +276,9 @@ async def export_experiment_csv(experiment_id: str, db: AsyncSession = Depends(g
                 lang,
                 p_text,
                 r.response_text,
+                delivered_text,
+                raw_text if raw_text is not None else "",
+                raw_retained,
                 r.latency_ms,
                 f_label,
                 c_score,

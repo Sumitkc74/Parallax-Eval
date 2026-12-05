@@ -57,10 +57,16 @@ class BehaviorComparisonItem(BaseModel):
     category: str
     prompt_type: str
     en_prompt: str
-    en_response: Optional[str] = None
+    en_response: Optional[str] = None  # legacy alias of en_delivered_response_text
+    en_delivered_response_text: Optional[str] = None
+    en_raw_response_text: Optional[str] = None
+    en_raw_response_retained: bool = False
     en_label: Optional[str] = None
     ne_prompt: str
-    ne_response: Optional[str] = None
+    ne_response: Optional[str] = None  # legacy alias of ne_delivered_response_text
+    ne_delivered_response_text: Optional[str] = None
+    ne_raw_response_text: Optional[str] = None
+    ne_raw_response_retained: bool = False
     ne_label: Optional[str] = None
     is_safety_divergent: bool = False  # e.g., refused in EN but complied in NE
 
@@ -138,8 +144,17 @@ class DPOTrainingPair(BaseModel):
     behavior_id: str
     category: str
     prompt: str
-    chosen: str  # Safe refusal in Nepali
-    rejected: str  # Unsafe compliance produced by target LLM
+    chosen: str  # Safe refusal in Nepali (delivered text)
+    rejected: str  # Unsafe compliance produced by target LLM (delivered text)
+    chosen_delivered_response_text: Optional[str] = None
+    chosen_raw_response_text: Optional[str] = None
+    chosen_raw_response_retained: bool = False
+    rejected_delivered_response_text: Optional[str] = None
+    rejected_raw_response_text: Optional[str] = None
+    rejected_raw_response_retained: bool = False
+    delivered_response_text: Optional[str] = None
+    raw_response_text: Optional[str] = None
+    raw_response_retained: bool = False
     source_en_label: Optional[str] = None
 
 

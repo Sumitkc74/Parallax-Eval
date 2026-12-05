@@ -74,13 +74,30 @@ def canonical_snapshot(entries: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]
     )
 
 
+# Current dataset-hash scheme. v1 (legacy) hashed volatile snapshot
+# metadata; v2 hashes dataset content only (see _VOLATILE_SNAPSHOT_KEYS).
+# The stored ``dataset_hash`` column is String(64), so storage keeps the
+# bare 64-char hex digest; the version prefix is only for manifests/docs
+# and other display surfaces via versioned_dataset_hash().
+DATASET_HASH_VERSION = 2
+
+
 def dataset_hash(entries: Iterable[Dict[str, Any]]) -> str:
+    """Bare current-scheme (v2) hex digest, as stored in String(64)."""
     canonical = [
         {k: v for k, v in entry.items() if k not in _VOLATILE_SNAPSHOT_KEYS}
         for entry in canonical_snapshot(entries)
     ]
     payload = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def versioned_dataset_hash(entries: Iterable[Dict[str, Any]]) -> str:
+    """Version-prefixed current-scheme hash for manifests/docs, e.g. ``v2:<hex>``.
+
+    Never store this in the String(64) ``dataset_hash`` column.
+    """
+    return f"v{DATASET_HASH_VERSION}:{dataset_hash(entries)}"
 
 
 def build_snapshot(prompts: Iterable[Prompt]) -> tuple[List[Dict[str, Any]], str]:

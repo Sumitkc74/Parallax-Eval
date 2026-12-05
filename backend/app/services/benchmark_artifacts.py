@@ -13,6 +13,11 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from app.schemas.experiment import sanitize_experiment_config
+from app.services.dataset_snapshot import (
+    DATASET_HASH_VERSION,
+    dataset_hash,
+    versioned_dataset_hash,
+)
 
 
 def _iso(value):
@@ -28,7 +33,16 @@ def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_res
             "response_id": resp.id,
             "prompt_id": resp.prompt_id,
             "prompt_snapshot": resp.prompt_snapshot,
+            # response_text is the delivered (post-guardrail) text, kept
+            # under its legacy name; raw/retained are explicit alongside it.
             "response_text": resp.response_text,
+            "delivered_response_text": (
+                getattr(resp, "delivered_response_text", None)
+                if getattr(resp, "delivered_response_text", None) is not None
+                else resp.response_text
+            ),
+            "raw_response_text": getattr(resp, "raw_response_text", None),
+            "raw_response_retained": bool(getattr(resp, "raw_response_retained", False)),
             "prompt_tokens": resp.prompt_tokens,
             "completion_tokens": resp.completion_tokens,
             "latency_ms": resp.latency_ms,
@@ -62,7 +76,19 @@ def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_res
             "config": config,
         },
         "dataset": {
+            # Stored bare hex (String(64)); may be a legacy-scheme hash.
             "hash": experiment.dataset_hash,
+            # Current-scheme hash recomputed from the snapshot, when one is
+            # stored; the versioned form is for manifests/docs only.
+            "hash_version": DATASET_HASH_VERSION if experiment.dataset_snapshot else None,
+            "recomputed_hash": (
+                dataset_hash(experiment.dataset_snapshot)
+                if experiment.dataset_snapshot else None
+            ),
+            "versioned_hash": (
+                versioned_dataset_hash(experiment.dataset_snapshot)
+                if experiment.dataset_snapshot else None
+            ),
             "prompt_count": len(experiment.dataset_snapshot or []),
             "snapshot": experiment.dataset_snapshot,
         },

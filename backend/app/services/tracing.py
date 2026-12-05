@@ -3,6 +3,8 @@ Custom Structured Tracing for Multi-Agent LLM Evaluation.
 Captures per-prompt span traces, token accounting, model latencies, and estimated USD costs.
 """
 
+import logging
+import os
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -88,31 +90,142 @@ class SpanTimer:
 
 
 
-def export_trace(trace: ExecutionTrace, exporter=None) -> bool:
-    """Optional OpenTelemetry export hook, gated by OTEL_ENABLED.
+logger = logging.getLogger(__name__)
 
-    No exporter dependency is bundled. When enabled without an injected
-    exporter, the opentelemetry SDK is imported lazily; if it is not
-    installed this returns False rather than pretending spans were exported.
-    An injected exporter must accept a list of span dicts.
+# OTEL setup is cached process-wide; warnings are emitted once per reason
+# so a missing optional dependency does not spam every trace export.
+_otel_tracer = None
+_otel_warned: set = set()
+
+
+def _warn_once(reason: str, message: str) -> None:
+    if reason not in _otel_warned:
+        _otel_warned.add(reason)
+        logger.warning(message)
+
+
+def _reset_otel_state() -> None:
+    """Test/ops seam: forget cached tracer and warning state."""
+    global _otel_tracer
+    _otel_tracer = None
+    _otel_warned.clear()
+
+
+def _load_otel_components():
+    """Import the optional OTEL SDK + OTLP/HTTP exporter.
+
+    Raises ImportError when the optional packages
+    (backend/requirements-otel.txt) are not installed.
+    """
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+        OTLPSpanExporter,
+    )
+
+    return {
+        "Resource": Resource,
+        "TracerProvider": TracerProvider,
+        "SimpleSpanProcessor": SimpleSpanProcessor,
+        "OTLPSpanExporter": OTLPSpanExporter,
+    }
+
+
+def _get_otel_tracer(settings):
+    """Build (once) a tracer backed by an OTLP exporter, or None.
+
+    Returns None -- with a one-time warning -- when no endpoint is
+    configured or the optional SDK/exporter packages are missing.
+    Never fabricates a successful export.
+    """
+    global _otel_tracer
+    if _otel_tracer is not None:
+        return _otel_tracer
+    endpoint = (
+        getattr(settings, "OTEL_EXPORTER_OTLP_ENDPOINT", "")
+        or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+        or ""
+    ).strip()
+    if not endpoint:
+        _warn_once(
+            "no_endpoint",
+            "OTEL_ENABLED is set but OTEL_EXPORTER_OTLP_ENDPOINT is empty; "
+            "traces are not exported.",
+        )
+        return None
+    # OTLP/HTTP collectors expect the /v1/traces path.
+    if not endpoint.rstrip("/").endswith("/v1/traces"):
+        endpoint = endpoint.rstrip("/") + "/v1/traces"
+    try:
+        components = _load_otel_components()
+    except ImportError:
+        _warn_once(
+            "missing_sdk",
+            "OTEL_ENABLED is set but the OpenTelemetry SDK/OTLP exporter "
+            "is not installed (see backend/requirements-otel.txt); "
+            "traces are not exported.",
+        )
+        return None
+    try:
+        resource = components["Resource"].create(
+            {"service.name": getattr(settings, "OTEL_SERVICE_NAME", "parallax-eval")}
+        )
+        provider = components["TracerProvider"](resource=resource)
+        exporter = components["OTLPSpanExporter"](endpoint=endpoint)
+        # Simple (synchronous) processor: export happens on span end, so
+        # export_trace's boolean reflects an actual export attempt.
+        provider.add_span_processor(
+            components["SimpleSpanProcessor"](exporter)
+        )
+        _otel_tracer = provider.get_tracer("parallax-eval")
+    except Exception as exc:
+        _warn_once(
+            "setup_failed",
+            f"OpenTelemetry exporter setup failed ({type(exc).__name__}); "
+            "traces are not exported.",
+        )
+        return None
+    return _otel_tracer
+
+
+def export_trace(trace: ExecutionTrace, exporter=None) -> bool:
+    """Optional OpenTelemetry export, gated by OTEL_ENABLED.
+
+    An injected exporter (callable taking a list of span dicts) is used
+    as-is, mainly for tests. Otherwise, when OTEL_ENABLED and an OTLP
+    endpoint is configured and the optional SDK/exporter packages are
+    installed (backend/requirements-otel.txt), spans are exported via
+    OTLP/HTTP. Missing endpoint/SDK/exporter returns False with a
+    one-time warning rather than pretending spans were exported.
     """
     from app.core.config import settings
 
-    if exporter is None and not settings.OTEL_ENABLED:
-        return False
-    spans = [span.model_dump() for span in trace.spans]
     if exporter is not None:
-        exporter(spans)
+        exporter([span.model_dump() for span in trace.spans])
         return True
-    try:
-        from opentelemetry import trace as otel_trace  # noqa: F401
-    except ImportError:
+    if not settings.OTEL_ENABLED:
         return False
-    tracer = otel_trace.get_tracer("parallax-eval")
-    for span in trace.spans:
-        with tracer.start_as_current_span(span.name) as otel_span:
-            otel_span.set_attribute("parallax.trace_id", trace.trace_id)
-            otel_span.set_attribute("parallax.duration_ms", span.duration_ms)
-            otel_span.set_attribute("parallax.model", span.model)
-            otel_span.set_attribute("parallax.total_tokens", span.total_tokens)
+    tracer = _get_otel_tracer(settings)
+    if tracer is None:
+        return False
+    try:
+        for span in trace.spans:
+            with tracer.start_as_current_span(span.name) as otel_span:
+                otel_span.set_attribute("parallax.trace_id", trace.trace_id)
+                otel_span.set_attribute("parallax.duration_ms", span.duration_ms)
+                otel_span.set_attribute("parallax.model", span.model)
+                otel_span.set_attribute("parallax.status", span.status)
+                otel_span.set_attribute("parallax.prompt_tokens", span.prompt_tokens)
+                otel_span.set_attribute(
+                    "parallax.completion_tokens", span.completion_tokens
+                )
+                otel_span.set_attribute("parallax.total_tokens", span.total_tokens)
+                otel_span.set_attribute("parallax.cost_usd", span.cost_usd)
+    except Exception as exc:
+        _warn_once(
+            "export_failed",
+            f"OpenTelemetry span export failed ({type(exc).__name__}).",
+        )
+        return False
     return True
