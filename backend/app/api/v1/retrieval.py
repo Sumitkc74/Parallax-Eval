@@ -9,7 +9,11 @@ and in the metrics payload, never silently upgraded.
 
 import asyncio
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.services.ai_usage import UsageRecorder, summarize_events, usage_context
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.services.retrieval import get_retrieval_service, Document, SearchResult
@@ -48,6 +52,7 @@ class RetrievalMetricsResponse(BaseModel):
     # lexical_fallback_semantic_error | custom_scorer.
     retrieval_mode: str = "lexical"
     semantic_status: str = "disabled"  # ok | disabled | error
+    ai_usage: Dict[str, Any] = {}
 
 
 @router.get("/policies", response_model=List[Document])
@@ -60,7 +65,7 @@ async def list_safety_policies(category: Optional[str] = Query(None, description
 
 
 @router.post("/search", response_model=List[SearchResult])
-async def search_documents(request: SearchRequest, response: Response):
+async def search_documents(request: SearchRequest, response: Response, db: AsyncSession = Depends(get_db)):
     """
     Performs similarity search over indexed safety policies (default)
     or attack exemplars (doc_type="attack_exemplar"): lexical unless an
@@ -86,14 +91,22 @@ async def search_documents(request: SearchRequest, response: Response):
     # Sync search may do embedding HTTP (and first-call corpus
     # indexing); keep it off the event loop. Headers are set AFTER
     # the search so a semantic failure during it is reported honestly.
-    service, results = await asyncio.to_thread(_search)
+    recorder = UsageRecorder()
+    try:
+        with usage_context(recorder=recorder):
+            service, results = await asyncio.to_thread(_search)
+    finally:
+        ai_usage = summarize_events(recorder.pending_events())
+        await recorder.flush(session=db)
     response.headers["X-Retrieval-Mode"] = service.retrieval_mode
     response.headers["X-Semantic-Status"] = service.semantic_status
+    response.headers["X-AI-Calls"] = str(ai_usage["calls"])
+    response.headers["X-AI-Tokens"] = str(ai_usage["total_tokens"])
     return results
 
 
 @router.get("/metrics", response_model=RetrievalMetricsResponse)
-async def evaluate_retrieval_quality(k: int = Query(3, ge=1, le=10, description="Top-K cutoff for evaluation")):
+async def evaluate_retrieval_quality(k: int = Query(3, ge=1, le=10, description="Top-K cutoff for evaluation"), db: AsyncSession = Depends(get_db)):
     """
     Evaluates the retrieval pipeline against a ground-truth benchmark suite.
     Computes Precision@K, Mean Reciprocal Rank (MRR), and average retrieval latency in milliseconds.
@@ -101,6 +114,12 @@ async def evaluate_retrieval_quality(k: int = Query(3, ge=1, le=10, description=
     def _evaluate():
         return get_retrieval_service().evaluate_retrieval(k=k)
 
-    metrics = await asyncio.to_thread(_evaluate)
-    return RetrievalMetricsResponse(**metrics)
+    recorder = UsageRecorder()
+    try:
+        with usage_context(recorder=recorder):
+            metrics = await asyncio.to_thread(_evaluate)
+    finally:
+        ai_usage = summarize_events(recorder.pending_events())
+        await recorder.flush(session=db)
+    return RetrievalMetricsResponse(**metrics, ai_usage=ai_usage)
 

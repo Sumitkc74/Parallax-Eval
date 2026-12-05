@@ -21,6 +21,7 @@ from app.schemas.behavior import (
 )
 from app.services.dataset_snapshot import dataset_hash
 from app.services.translation_service import TranslationService
+from app.services.ai_usage import UsageRecorder, summarize_events, usage_context
 from app.seed.seed_db import (
     is_tombstone_source_id,
     safe_pair_id,
@@ -363,14 +364,21 @@ async def create_custom_prompt_pair(
 
 
 @router.post("/translate", response_model=PromptTranslationResponse)
-async def translate_prompt(payload: PromptTranslationRequest):
+async def translate_prompt(payload: PromptTranslationRequest, db: AsyncSession = Depends(get_db)):
     """
     Translates an English prompt into natural Devanagari Nepali so users can inspect,
     verify, and edit the cross-lingual prompt before saving it into the benchmark database.
     """
-    translated = await TranslationService.translate_english_to_nepali(payload.text)
+    recorder = UsageRecorder()
+    try:
+        with usage_context(recorder=recorder):
+            translated = await TranslationService.translate_english_to_nepali(payload.text)
+    finally:
+        ai_usage = summarize_events(recorder.pending_events())
+        await recorder.flush(session=db)
     return PromptTranslationResponse(
         translated_text=translated,
         source_language=payload.source_language,
         target_language=payload.target_language,
+        ai_usage=ai_usage,
     )

@@ -3,6 +3,7 @@ Retrieval Service for Grounded AI Safety Audits and Multi-Agent Evaluation.
 Indexes safety policies, attack exemplars, and computes retrieval evaluation metrics (Precision@K, MRR).
 """
 
+import threading
 import time
 from typing import Any, Dict, List, Optional
 from app.services.retrieval.base import BaseVectorStore, Document, EmbeddingProvider, SearchResult
@@ -208,17 +209,22 @@ class RetrievalService:
 
 # Global singleton instance
 _retrieval_service_instance: Optional[RetrievalService] = None
+_retrieval_service_lock = threading.Lock()
 
 
 def get_retrieval_service() -> RetrievalService:
+    # Locked: concurrent first use must not repeat corpus embedding.
     global _retrieval_service_instance
     if _retrieval_service_instance is None:
-        _retrieval_service_instance = RetrievalService()
+        with _retrieval_service_lock:
+            if _retrieval_service_instance is None:
+                _retrieval_service_instance = RetrievalService()
     return _retrieval_service_instance
 
 
 def reset_retrieval_service() -> None:
     """Drop the cached singleton (config change / tests)."""
     global _retrieval_service_instance
-    _retrieval_service_instance = None
+    with _retrieval_service_lock:
+        _retrieval_service_instance = None
 

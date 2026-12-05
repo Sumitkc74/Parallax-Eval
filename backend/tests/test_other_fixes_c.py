@@ -117,7 +117,7 @@ def test_embedding_client_ssrf_and_build():
         EMBEDDING_BASE_URL="https://embed.example.com/v1",
         ENVIRONMENT="development",
     ))
-    assert isinstance(built, OpenAICompatibleEmbeddingProvider)
+    assert isinstance(getattr(built, "_provider", built), OpenAICompatibleEmbeddingProvider)
 
 
 # --- retrieval mode labelling / fallback ----------------------------------

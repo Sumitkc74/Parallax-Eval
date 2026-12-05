@@ -200,7 +200,7 @@ Retrieval is lexical (subword n-gram/TF cosine over the built-in policy/exemplar
 ## 9. Observability & Telemetry
 
 ### `GET /api/v1/metrics`
-**Description**: Database-backed operational aggregates (there is no root `/metrics` route and no cost fields):
+**Description**: Database-backed operational aggregates (no root `/metrics` route). `ai_usage` is the canonical all-role ledger summary (target/judge/critic/mutator/translate/embeddings: calls, attempts/retries, errors/quota, tokens, estimated cost, latency, by role/provider-model/status); `evaluations.total_tokens_consumed` is legacy target-response tokens only. `ai_usage_alerts` evaluates `AI_USAGE_ALERT_*_24H` thresholds over the persisted last-24h ledger; `ai_usage_process` holds in-process counters:
 ```json
 {
   "status": "healthy",
@@ -213,7 +213,7 @@ Retrieval is lexical (subword n-gram/TF cosine over the built-in policy/exemplar
 `interventions_by_language` counts only interventions whose response still links to a live prompt row, so it may sum to less than `total_interventions` for snapshot-only responses.
 
 ### `GET /api/v1/metrics/prometheus`
-**Description**: The same aggregates in Prometheus text exposition format.
+**Description**: Prometheus text: legacy aggregates plus `parallax_ai_calls_total` / attempts / retries / tokens / cost / latency by provider/model/role/operation/status (in-process counters), `parallax_ai_usage_alert_firing`, and flush-failure count.
 
 ---
 

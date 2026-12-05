@@ -95,6 +95,20 @@ class Settings(BaseSettings):
     MUTATOR_MAX_TOKENS: int = 256
     DEFAULT_TARGET_MAX_TOKENS: int = 512
 
+    # AI usage monitoring / handling. Every generate + embedding request
+    # is recorded in ai_usage_events and in-process counters (see
+    # app.services.ai_usage). Daily caps are opt-in, enforced in-process
+    # before dispatch (per replica); None disables. Alert thresholds
+    # evaluate the persisted last-24h ledger in /metrics + Prometheus.
+    AI_USAGE_DAILY_MAX_CALLS: Optional[int] = None
+    AI_USAGE_DAILY_MAX_TOKENS: Optional[int] = None
+    AI_USAGE_DAILY_MAX_COST_USD: Optional[float] = None
+    AI_USAGE_ALERT_CALLS_24H: Optional[int] = None
+    AI_USAGE_ALERT_TOKENS_24H: Optional[int] = None
+    AI_USAGE_ALERT_COST_USD_24H: Optional[float] = None
+    AI_USAGE_ALERT_QUOTA_ERRORS_24H: Optional[int] = 1
+    AI_USAGE_ALERT_ERROR_RATE_24H: Optional[float] = None
+
     # API access. Required in production-like environments; optional for
     # local development. Clients send it as the X-API-Key header.
     API_KEY: str = ""
@@ -178,6 +192,45 @@ class Settings(BaseSettings):
         if int(value) < 1:
             raise ValueError("value must be >= 1")
         return int(value)
+
+    @field_validator(
+        "AI_USAGE_DAILY_MAX_CALLS", "AI_USAGE_DAILY_MAX_TOKENS",
+        "AI_USAGE_DAILY_MAX_COST_USD", "AI_USAGE_ALERT_CALLS_24H",
+        "AI_USAGE_ALERT_TOKENS_24H", "AI_USAGE_ALERT_COST_USD_24H",
+        "AI_USAGE_ALERT_QUOTA_ERRORS_24H", "AI_USAGE_ALERT_ERROR_RATE_24H",
+        mode="before",
+    )
+    @classmethod
+    def _empty_ai_usage_caps(cls, value):
+        # Compose forwards unset caps as empty strings.
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator(
+        "AI_USAGE_DAILY_MAX_CALLS", "AI_USAGE_DAILY_MAX_TOKENS",
+        "AI_USAGE_ALERT_CALLS_24H", "AI_USAGE_ALERT_TOKENS_24H",
+        "AI_USAGE_ALERT_QUOTA_ERRORS_24H",
+    )
+    @classmethod
+    def _validate_ai_usage_int_caps(cls, value: Optional[int]) -> Optional[int]:
+        if value is not None and int(value) < 1:
+            raise ValueError("AI usage cap/threshold must be >= 1 or unset")
+        return value
+
+    @field_validator(
+        "AI_USAGE_DAILY_MAX_COST_USD", "AI_USAGE_ALERT_COST_USD_24H",
+    )
+    @classmethod
+    def _validate_ai_usage_cost_caps(cls, value: Optional[float]) -> Optional[float]:
+        if value is not None and float(value) <= 0:
+            raise ValueError("AI usage cost cap/threshold must be > 0 or unset")
+        return value
+
+    @field_validator("AI_USAGE_ALERT_ERROR_RATE_24H")
+    @classmethod
+    def _validate_ai_usage_error_rate(cls, value: Optional[float]) -> Optional[float]:
+        if value is not None and not 0.0 <= float(value) <= 1.0:
+            raise ValueError("AI_USAGE_ALERT_ERROR_RATE_24H must be in [0, 1]")
+        return value
 
     @field_validator("RATE_LIMIT_PER_MINUTE", "EXPENSIVE_RATE_LIMIT_PER_MINUTE")
     @classmethod

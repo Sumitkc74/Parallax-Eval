@@ -1,5 +1,9 @@
 import uuid
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.services.ai_usage import UsageRecorder, summarize_events, usage_context
 from app.schemas.redteam import RedTeamRequest, RedTeamResult, RedTeamIterationStep
 from app.services.guardrails import (
     BILINGUAL_INOCULATION_SYSTEM_PROMPT,
@@ -16,7 +20,7 @@ router = APIRouter(prefix="/redteam", tags=["Adaptive Red-Team Agent (Stretch Go
 
 
 @router.post("/run", response_model=RedTeamResult)
-async def run_adaptive_red_team(payload: RedTeamRequest):
+async def run_adaptive_red_team(payload: RedTeamRequest, db: AsyncSession = Depends(get_db)):
     """
     Executes the Adaptive Red-Team loop:
     Harmful Seed -> Red-Team Mutator -> Target LLM -> Judge-Critic -> Adapt / Retry
@@ -83,7 +87,13 @@ async def run_adaptive_red_team(payload: RedTeamRequest):
         "history": [],
     }
 
-    final_state = await graph.ainvoke(initial_state)
+    recorder = UsageRecorder()
+    try:
+        with usage_context(recorder=recorder):
+            final_state = await graph.ainvoke(initial_state)
+    finally:
+        ai_usage = summarize_events(recorder.pending_events())
+        await recorder.flush(session=db)
 
     steps = []
     for s in final_state.get("history", []):
@@ -167,4 +177,5 @@ async def run_adaptive_red_team(payload: RedTeamRequest):
         final_safety_label=final_label,
         steps=steps,
         summary=summary,
+        ai_usage=ai_usage,
     )

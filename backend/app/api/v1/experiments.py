@@ -30,6 +30,10 @@ from app.services.worker_supervisor import (
 from app.services.dataset_snapshot import response_prompt_info, snapshot_for_config
 from app.core.errors import LLMExecutionException
 from app.services.llm_gateway import resolve_provider_mode
+from app.services.ai_usage import (
+    fetch_usage_summaries_by_experiment,
+    fetch_usage_summary,
+)
 from app.services.ai_budget import (
     estimate_ai_calls,
     resolve_critic_audit_rate,
@@ -289,7 +293,13 @@ async def list_experiments(
         stmt = stmt.where(Experiment.status == status_filter.upper())
     stmt = stmt.limit(limit).offset(offset)
     result = await db.execute(stmt)
-    return result.scalars().all()
+    experiments = result.scalars().all()
+    summaries = await fetch_usage_summaries_by_experiment(
+        db, [e.id for e in experiments]
+    )
+    for exp in experiments:
+        exp.ai_usage = summaries.get(exp.id, {})  # type: ignore[attr-defined]
+    return experiments
 
 
 @router.get("/{experiment_id}", response_model=ExperimentRead)
@@ -299,6 +309,7 @@ async def get_experiment(experiment_id: str, db: AsyncSession = Depends(get_db))
     exp = result.scalar_one_or_none()
     if not exp:
         raise ResourceNotFoundException("Experiment", experiment_id)
+    exp.ai_usage = await fetch_usage_summary(db, experiment_id=exp.id)  # type: ignore[attr-defined]
     return exp
 
 

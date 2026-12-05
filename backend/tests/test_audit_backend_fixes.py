@@ -170,7 +170,7 @@ def test_production_never_silently_mocks(monkeypatch):
 def test_custom_endpoint_not_silently_mocked(monkeypatch):
     monkeypatch.setattr(settings, "USE_MOCK_LLM", True)
     provider = get_llm_provider(custom_base_url="http://localhost:11434/v1")
-    assert isinstance(provider, DynamicLLMProvider)
+    assert isinstance(getattr(provider, "_provider", provider), DynamicLLMProvider)
     assert resolve_provider_mode(custom_base_url="http://localhost:11434/v1") == "custom"
 
 

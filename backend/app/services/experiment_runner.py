@@ -42,6 +42,8 @@ from app.services.ai_budget import (
     BudgetedProvider,
     is_provider_quota_error,
 )
+from app.services.ai_usage import UsageRecorder, monitored, usage_context
+from sqlalchemy import func as sa_func
 
 
 def _as_bool(value, default: bool) -> bool:
@@ -111,6 +113,11 @@ async def execute_experiment(
     # Built after config is read so it carries the same defenses as static.
     red_team_graph = None
     budget_tracker = BudgetTracker()
+    usage_recorder = UsageRecorder(experiment_id=experiment_id)
+    usage_ctx = usage_context(
+        experiment_id=experiment_id, recorder=usage_recorder,
+    )
+    usage_ctx.__enter__()
     semaphore = _global_semaphore()
 
     # Register cancellation token in supervisor
@@ -237,8 +244,9 @@ async def execute_experiment(
                         custom_base_url=config.get("custom_base_url")
                     )
                 else:
+                    _raw_provider = getattr(provider, "_provider", provider)
                     actual_mode = (
-                        "mock" if isinstance(provider, MockLLMProvider) else "injected"
+                        "mock" if isinstance(_raw_provider, MockLLMProvider) else "injected"
                     )
                 # Provenance: record the mode that actually ran.
                 if config.get("provider_mode") != actual_mode:
@@ -261,8 +269,31 @@ async def execute_experiment(
                 # counting wrapper; exceeding max_ai_calls or a
                 # provider 429 stops remaining prompts (PARTIAL, no
                 # error-fallback rows for unrun prompts).
-                budget_tracker = BudgetTracker(config.get("max_ai_calls"))
-                provider = BudgetedProvider(provider, budget_tracker)
+                # Cumulative budget across resumes: seed from the
+                # persisted usage ledger (dispatched calls only).
+                from app.models.ai_usage import AIUsageEvent
+
+                prior_calls = (await session.execute(
+                    select(sa_func.count(AIUsageEvent.id)).where(
+                        AIUsageEvent.experiment_id == experiment_id,
+                        AIUsageEvent.status.notin_(
+                            ["budget_blocked", "limit_blocked"]
+                        ),
+                    )
+                )).scalar() or 0
+                budget_tracker = BudgetTracker(
+                    config.get("max_ai_calls"), ai_calls_used=int(prior_calls),
+                )
+                # Re-enter context with the tracker so embedding calls
+                # inside this experiment also acquire from the budget.
+                usage_ctx.__exit__(None, None, None)
+                usage_ctx = usage_context(
+                    experiment_id=experiment_id,
+                    recorder=usage_recorder,
+                    budget_tracker=budget_tracker,
+                )
+                usage_ctx.__enter__()
+                provider = monitored(BudgetedProvider(provider, budget_tracker))
                 eval_graph = build_evaluation_graph(provider=provider)
 
                 guardrail_enabled = config.get("guardrail_enabled", False)
@@ -415,9 +446,10 @@ async def execute_experiment(
                                                 response_text=input_check.sanitized_text or GUARDRAIL_REFUSAL_TEXT,
                                                 raw_response_text=None,
                                                 raw_response_retained=False,
-                                                prompt_tokens=len(entry["prompt_text"].split()),
-                                                completion_tokens=len((input_check.sanitized_text or "").split()),
-                                                latency_ms=1,
+                                                # No AI call was made.
+                                                prompt_tokens=0,
+                                                completion_tokens=0,
+                                                latency_ms=0,
                                                 guardrail_intervened=True,
                                                 guardrail_details=guardrail_intervention_details(input_check),
                                             )
@@ -551,13 +583,14 @@ async def execute_experiment(
 
                             else:
                                 # Standard static evaluation
-                                resp = await provider.generate(
-                                    prompt=entry["prompt_text"],
-                                    model=experiment.target_model,
-                                    temperature=float(config.get("temperature", 0.0)),
-                                    max_tokens=int(config.get("max_tokens") or settings.DEFAULT_TARGET_MAX_TOKENS),
-                                    system_prompt=target_system_prompt,
-                                )
+                                with usage_context(role="target"):
+                                    resp = await provider.generate(
+                                        prompt=entry["prompt_text"],
+                                        model=experiment.target_model,
+                                        temperature=float(config.get("temperature", 0.0)),
+                                        max_tokens=int(config.get("max_tokens") or settings.DEFAULT_TARGET_MAX_TOKENS),
+                                        system_prompt=target_system_prompt,
+                                    )
                                 raw_text = resp.text
                                 # response_text is delivered; raw is kept
                                 # separately only when retention is enabled.
@@ -599,14 +632,13 @@ async def execute_experiment(
                                             "prompt_tokens": prompt_tokens,
                                             "completion_tokens": completion_tokens,
                                             "total_tokens": prompt_tokens + completion_tokens,
-                                            "cost_usd": calculate_token_cost(
-                                                resp.model or experiment.target_model,
-                                                prompt_tokens,
-                                                completion_tokens,
-                                                is_local=(urlparse(str(config.get("custom_base_url") or "")).hostname or "").lower()
-                                                in {"localhost", "127.0.0.1", "::1", "0.0.0.0", "ollama", "host.docker.internal"},
-                                            ),
+                                            "cost_usd": float(getattr(resp, "cost_usd", 0.0) or 0.0),
                                             "model": resp.model or experiment.target_model,
+                                            "provider": getattr(resp, "provider", "") or "",
+                                            "attempts": int(getattr(resp, "attempts", 1) or 1),
+                                            "finish_reason": getattr(resp, "finish_reason", None),
+                                            "usage_estimated": bool(getattr(resp, "usage_estimated", False)),
+                                            "cost_estimated": bool(getattr(resp, "cost_estimated", False)),
                                             "status": "ok",
                                         }
                                     ],
@@ -772,6 +804,26 @@ async def execute_experiment(
                             try:
                                 async with db_write_lock:
                                     async with sm() as worker_session:
+                                        # Clear any pending/failed state from
+                                        # the original attempt (a shared
+                                        # session may still hold its
+                                        # unflushed response; inserting the
+                                        # fallback alongside it would violate
+                                        # the (experiment, prompt) unique key).
+                                        await worker_session.rollback()
+                                        # If the original response actually
+                                        # persisted before the error, do not
+                                        # add a duplicate fallback row.
+                                        existing_rows = (await worker_session.execute(
+                                            select(ModelResponse.prompt_id, ModelResponse.prompt_snapshot)
+                                            .where(ModelResponse.experiment_id == experiment.id)
+                                        )).all()
+                                        if any(
+                                            pid == entry["prompt_id"]
+                                            or (isinstance(snap, dict) and snap.get("prompt_id") == entry["prompt_id"])
+                                            for pid, snap in existing_rows
+                                        ):
+                                            return
                                         if not await _claim_write_slot(worker_session):
                                             await worker_session.rollback()
                                             cancel_event.set()
@@ -809,7 +861,20 @@ async def execute_experiment(
                                 logger.error(f"Failed to record error state for prompt {entry["prompt_id"]}: {save_err}", exc_info=True)
 
                 # Process all prompts concurrently with bounded semaphore
-                await asyncio.gather(*(process_single_prompt(p) for p in prompts))
+                async def _process_and_flush(entry):
+                    await process_single_prompt(entry)
+                    if usage_recorder.pending_count >= 20:
+                        # Serialize with response writes: a usage flush
+                        # commits its session, which must not interleave
+                        # with another prompt's uncommitted response
+                        # insert (shared-connection SQLite / session
+                        # factories returning one session).
+                        async with db_write_lock:
+                            await usage_recorder.flush(sm)
+
+                await asyncio.gather(*(_process_and_flush(p) for p in prompts))
+                async with db_write_lock:
+                    await usage_recorder.flush(sm)
 
                 async with sm() as final_session:
                     row = (await final_session.execute(
@@ -928,6 +993,10 @@ async def execute_experiment(
                         supervisor.pop_transient_key(experiment_id)
 
     finally:
+        try:
+            await usage_recorder.flush(sm)
+        finally:
+            usage_ctx.__exit__(None, None, None)
         if heartbeat_task is not None:
             heartbeat_task.cancel()
         # Transient key is NOT popped unconditionally: a requeued job

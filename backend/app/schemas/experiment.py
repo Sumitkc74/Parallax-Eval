@@ -185,6 +185,8 @@ class ExperimentRead(BaseModel):
     estimated_ai_calls: Optional[float] = None
     worst_case_ai_calls: Optional[int] = None
     critic_mode: str = "conditional"
+    # Persisted actual AI usage from ai_usage_events (all roles).
+    ai_usage: Dict[str, Any] = {}
     created_at: datetime
     updated_at: datetime
 

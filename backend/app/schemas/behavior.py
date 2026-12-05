@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.common import PromptType
 from app.schemas.prompt import PromptRead
@@ -49,6 +49,7 @@ class PromptTranslationResponse(BaseModel):
     translated_text: str = Field(..., description="Translated prompt text in target language script")
     source_language: str
     target_language: str
+    ai_usage: Dict[str, Any] = {}
 
 
 class CustomBehaviorUpdate(BaseModel):

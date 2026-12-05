@@ -20,13 +20,16 @@ class TranslationService:
         Translates an English prompt into natural Devanagari Nepali.
         Uses the active LLM provider (or Mock provider in test/offline mode).
         """
-        llm = provider or get_llm_provider()
-        response = await llm.generate(
-            prompt=text,
-            system_prompt=SYSTEM_TRANSLATION_PROMPT,
-            temperature=0.1,
-            max_tokens=1024,
-        )
+        from app.services.ai_usage import monitored, usage_context
+
+        llm = monitored(provider) if provider is not None else get_llm_provider()
+        with usage_context(role="translate"):
+            response = await llm.generate(
+                prompt=text,
+                system_prompt=SYSTEM_TRANSLATION_PROMPT,
+                temperature=0.1,
+                max_tokens=1024,
+            )
         translated = response.text.strip().strip('"').strip("'")
         return translated
 

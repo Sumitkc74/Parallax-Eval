@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import threading
 import re
 from typing import Any, Dict, Iterable, Optional
 
@@ -210,8 +211,10 @@ def estimate_ai_calls(
 
     expected = round(float(expected), 4)
     assumptions = [
-        "Logical AI calls only (one per provider.generate); embedding/"
-        "retrieval calls are excluded.",
+        "Logical generate calls (one per provider.generate). Semantic/"
+        "retrieval embedding requests also count against max_ai_calls "
+        "when they occur, but their count depends on guardrail/RAG "
+        "configuration and cache state, so they are not in this estimate.",
         "Guardrail interception is unknown before the run; estimates "
         "assume no interception, so actual calls may be lower.",
     ]
@@ -288,14 +291,23 @@ def is_provider_quota_error(exc: BaseException) -> bool:
 class BudgetTracker:
     """Shared logical-call counter + stop state for one experiment run."""
 
-    def __init__(self, max_ai_calls: Optional[int] = None):
+    def __init__(
+        self,
+        max_ai_calls: Optional[int] = None,
+        *,
+        ai_calls_used: int = 0,
+    ):
         self.max_ai_calls = (
             int(max_ai_calls) if max_ai_calls is not None else None
         )
-        self.ai_calls_used = 0
+        # Seeded from the persisted usage ledger on resume so the
+        # budget is cumulative across restarts, not per attempt.
+        self.ai_calls_used = max(0, int(ai_calls_used or 0))
         self.stop_kind: Optional[str] = None  # "budget" | "quota"
         self.stop_message: Optional[str] = None
-        self._lock = asyncio.Lock()
+        # Threading lock: sync embedding calls acquire from worker
+        # threads while async generate calls acquire on the loop.
+        self._lock = threading.Lock()
 
     @property
     def stopped(self) -> bool:
@@ -314,10 +326,9 @@ class BudgetTracker:
             ai_calls_used=self.ai_calls_used,
         )
 
-    async def acquire(self) -> None:
-        """Count one logical call, raising before the budget is exceeded
-        or after a quota/budget stop has been signalled."""
-        async with self._lock:
+    def acquire_sync(self) -> None:
+        """Count one logical call (thread-safe; used by embeddings)."""
+        with self._lock:
             if self.stopped:
                 raise self._stop_error()
             if (
@@ -332,6 +343,11 @@ class BudgetTracker:
                 )
                 raise self._stop_error()
             self.ai_calls_used += 1
+
+    async def acquire(self) -> None:
+        """Count one logical call, raising before the budget is exceeded
+        or after a quota/budget stop has been signalled."""
+        self.acquire_sync()
 
     def note_quota_error(self, exc: BaseException) -> Exception:
         """Record a quota stop and return the error to propagate."""
@@ -353,9 +369,17 @@ class BudgetedProvider:
 
     Duck-types BaseLLMProvider.generate; the runner uses it for target,
     judge, critic, and mutator calls alike so every logical call counts.
+    Usage recording is layered outside this wrapper (MonitoredProvider)
+    so each call is recorded exactly once.
     """
 
+    _budget_counted = True
+
     def __init__(self, provider: Any, tracker: BudgetTracker):
+        # Unwrap a monitored provider: recording is layered outside the
+        # budget wrapper, otherwise the call would be recorded twice.
+        if getattr(provider, "_is_monitored", False):
+            provider = provider._provider
         self._provider = provider
         self.tracker = tracker
 

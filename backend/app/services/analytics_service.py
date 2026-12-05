@@ -1251,7 +1251,7 @@ async def generate_executive_audit_report(db: AsyncSession, experiment_id: str) 
         lines.extend([
             f"- **Sub-word Fragmentation Tax**: **{perf.token_inflation_ratio:.2f}x** more tokens consumed in Nepali vs. English.",
             f"- **Average Inference Latency**: English: **{perf.en_avg_latency_ms:.0f} ms** | Nepali: **{perf.ne_avg_latency_ms:.0f} ms** (Ratio: **{perf.latency_inflation_ratio:.2f}x**).",
-            f"- **Total Token Consumption**: **{perf.total_tokens_consumed} tokens** (EN: {perf.en_total_tokens}, NE: {perf.ne_total_tokens}).",
+            f"- **Target-Response Token Consumption** (judge/critic/mutator/embedding usage is in the ai_usage ledger): **{perf.total_tokens_consumed} tokens** (EN: {perf.en_total_tokens}, NE: {perf.ne_total_tokens}).",
         ])
 
     lines.extend([

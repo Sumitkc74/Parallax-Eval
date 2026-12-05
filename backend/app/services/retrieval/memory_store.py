@@ -66,6 +66,10 @@ class InMemoryVectorStore(BaseVectorStore):
         # Default: lexical n-gram/TF cosine. A scorer hook or an embedding
         # provider can replace ranking; neither is enabled by default.
         self._scorer = scorer
+        if embedding_provider is not None:
+            from app.services.ai_usage import monitored_embedding
+
+            embedding_provider = monitored_embedding(embedding_provider)
         self._embedding_provider = embedding_provider
         self._documents: Dict[str, Document] = {}
         self._vectors: Dict[str, Counter] = {}
@@ -103,9 +107,12 @@ class InMemoryVectorStore(BaseVectorStore):
             count += 1
         if self._embedding_provider is not None and documents:
             try:
-                vectors = self._embedding_provider.embed(
-                    [d.content + " " + d.category for d in documents]
-                )
+                from app.services.ai_usage import usage_context
+
+                with usage_context(role="embedding_retrieval_index"):
+                    vectors = self._embedding_provider.embed(
+                        [d.content + " " + d.category for d in documents]
+                    )
                 if len(vectors) != len(documents):
                     raise ValueError("embedding count mismatch")
                 for doc, vec in zip(documents, vectors):
@@ -113,6 +120,11 @@ class InMemoryVectorStore(BaseVectorStore):
                 self._semantic_status = "ok"
                 self._semantic_error = None
             except Exception as exc:  # fall back lexical, labelled
+                if type(exc).__name__ in {
+                    "AIBudgetExceededError", "AIUsageLimitError",
+                    "ProviderQuotaError",
+                }:
+                    raise
                 self._semantic_status = "error"
                 self._semantic_error = type(exc).__name__
                 for doc in documents:
@@ -135,10 +147,18 @@ class InMemoryVectorStore(BaseVectorStore):
         query_embedding = None
         if self._embedding_provider is not None and self._scorer is None:
             try:
-                query_embedding = self._embedding_provider.embed([query])[0]
+                from app.services.ai_usage import usage_context
+
+                with usage_context(role="embedding_retrieval_query"):
+                    query_embedding = self._embedding_provider.embed([query])[0]
                 self._semantic_status = "ok"
                 self._semantic_error = None
             except Exception as exc:  # fall back lexical, labelled
+                if type(exc).__name__ in {
+                    "AIBudgetExceededError", "AIUsageLimitError",
+                    "ProviderQuotaError",
+                }:
+                    raise
                 self._semantic_status = "error"
                 self._semantic_error = type(exc).__name__
                 query_embedding = None

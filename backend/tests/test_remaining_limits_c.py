@@ -171,5 +171,5 @@ def test_readme_rag_metrics_bootstrap_scope():
     assert "Benign Compliance Rate and Over-Refusal Rate have no bootstrap" in readme
     # RAG scope: internal/opt-in, not an API ablation.
     assert "enable per experiment with `use_rag_policy: true`" in readme
-    # Metrics scope: /api/v1/metrics has no cost fields.
-    assert "no cost fields" in readme
+    # Metrics scope: ai_usage ledger carries estimated cost.
+    assert "ai_usage_events" in readme

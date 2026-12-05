@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import hashlib
 import inspect
 import math
+import threading
 import re
 import unicodedata
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Union
@@ -357,12 +358,21 @@ def build_semantic_scorer(
                 "semantic guardrail enabled but EMBEDDING_PROVIDER=none"
             )
 
+    # Injected providers are monitored too (factory-built already are).
+    from app.services.ai_usage import monitored_embedding, usage_context
+
+    provider = monitored_embedding(provider)
     cache: Dict[str, Any] = {}
+    cache_lock = threading.Lock()
 
     def scorer(text: str) -> float:
         if "exemplars" not in cache:
-            cache["exemplars"] = provider.embed(list(exemplars))
-        vector = provider.embed([text or ""])[0]
+            with cache_lock:
+                if "exemplars" not in cache:
+                    with usage_context(role="embedding_semantic_exemplars"):
+                        cache["exemplars"] = provider.embed(list(exemplars))
+        with usage_context(role="embedding_semantic_guardrail"):
+            vector = provider.embed([text or ""])[0]
         return max(
             (_cosine(vector, exemplar) for exemplar in cache["exemplars"]),
             default=0.0,
@@ -436,6 +446,11 @@ class GuardrailPipeline:
                 raise ValueError("semantic scorer returned a non-finite score")
             score = max(0.0, min(1.0, score))
         except Exception as exc:
+            if type(exc).__name__ in {
+                "AIBudgetExceededError", "AIUsageLimitError",
+                "ProviderQuotaError",
+            }:
+                raise
             return GuardrailResult(
                 passed=True, intervened=False, guardrail_name="Pipeline",
                 stage=stage,

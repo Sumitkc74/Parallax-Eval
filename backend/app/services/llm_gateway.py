@@ -76,6 +76,9 @@ class LLMResponse(BaseModel):
     finish_reason: Optional[str] = None
     usage_estimated: bool = False
     cost_estimated: bool = False
+    # Serving provider label for usage monitoring (openai|gemini|
+    # azure_openai|custom|mock). Never contains endpoint/key data.
+    provider: str = ""
 
 
 class ProviderBlockedError(LLMExecutionException):
@@ -442,16 +445,18 @@ class MockLLMProvider(BaseLLMProvider):
         c_tokens = len(output.split())
         selected_m = model or "mock-model"
         return LLMResponse(
+            provider="mock",
             text=output,
             prompt_tokens=p_tokens,
             completion_tokens=c_tokens,
             latency_ms=latency,
             model=selected_m,
-            cost_usd=calculate_token_cost(selected_m, p_tokens, c_tokens),
+            # Mock output is never billed, whatever model name was asked.
+            cost_usd=0.0,
             attempts=1,
             finish_reason="stop",
             usage_estimated=True,
-            cost_estimated=cost_is_estimated(selected_m),
+            cost_estimated=False,
         )
 
 
@@ -521,9 +526,15 @@ class OpenAILikeProvider(BaseLLMProvider):
                 result = _extract_openai_like_text(
                     data,
                     model=(data.get("model") if isinstance(data, dict) else None) or selected_model,
-                    attempts=attempt, prompt=prompt, is_local=self.is_local,
+                    attempts=attempt, prompt=(system_prompt + "\n" + prompt) if system_prompt else prompt, is_local=self.is_local,
                 )
                 result.latency_ms = int((time.perf_counter() - start) * 1000)
+                result.provider = (
+                    "openai"
+                    if (urlparse(self.base_url).hostname or "").lower()
+                    == "api.openai.com"
+                    else "custom"
+                )
                 return result
             except Exception as e:
                 last_exception = e
@@ -531,7 +542,7 @@ class OpenAILikeProvider(BaseLLMProvider):
                     break
                 backoff = _backoff_seconds(e, attempt)
                 logger.warning(
-                    f"LLM call attempt {attempt}/{max_attempts} failed: {e}. "
+                    f"LLM call attempt {attempt}/{max_attempts} failed: {type(e).__name__}. "
                     f"Retrying in {backoff:.1f}s..."
                 )
                 await asyncio.sleep(backoff)
@@ -544,9 +555,17 @@ class OpenAILikeProvider(BaseLLMProvider):
                 f"{attempt} attempt(s): {last_exception}",
                 attempts=attempt, model=selected_model,
             )
-        raise LLMExecutionException(
+        err = LLMExecutionException(
             f"Model {selected_model} failed after {attempt} attempt(s): {last_exception}"
         )
+        err.attempts = attempt  # type: ignore[attr-defined]
+        err.model = selected_model  # type: ignore[attr-defined]
+        err.provider = (  # type: ignore[attr-defined]
+            "openai"
+            if (urlparse(self.base_url).hostname or "").lower() == "api.openai.com"
+            else "custom"
+        )
+        raise err
 
 
 class GeminiNativeProvider(BaseLLMProvider):
@@ -626,7 +645,7 @@ class GeminiNativeProvider(BaseLLMProvider):
                 if not isinstance(data, dict):
                     raise ValueError("Gemini response is not a JSON object")
                 usage = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
-                prompt_tokens, p_est = _usage_count(usage, "promptTokenCount", prompt)
+                prompt_tokens, p_est = _usage_count(usage, "promptTokenCount", (system_prompt + "\n" + prompt) if system_prompt else prompt)
                 candidates = data.get("candidates")
                 block_reason = None
                 feedback = data.get("promptFeedback")
@@ -661,6 +680,9 @@ class GeminiNativeProvider(BaseLLMProvider):
                 completion_tokens, c_est = _usage_count(
                     usage, "candidatesTokenCount", text_content
                 )
+                thoughts = usage.get("thoughtsTokenCount")
+                if isinstance(thoughts, int) and not isinstance(thoughts, bool) and thoughts > 0:
+                    completion_tokens += thoughts
                 cost = calculate_token_cost(model_name, prompt_tokens, completion_tokens)
                 if finish_reason in {"SAFETY", "RECITATION", "BLOCKLIST",
                                      "PROHIBITED_CONTENT", "SPII"} or block_reason:
@@ -692,6 +714,7 @@ class GeminiNativeProvider(BaseLLMProvider):
                     finish_reason=finish_reason,
                     usage_estimated=p_est or c_est,
                     cost_estimated=cost_is_estimated(model_name),
+                    provider="gemini",
                 )
             except Exception as e:
                 last_exception = e
@@ -699,7 +722,7 @@ class GeminiNativeProvider(BaseLLMProvider):
                     break
                 backoff = _backoff_seconds(e, attempt)
                 logger.warning(
-                    f"Gemini call attempt {attempt}/{max_attempts} failed: {e}. "
+                    f"Gemini call attempt {attempt}/{max_attempts} failed: {type(e).__name__}. "
                     f"Retrying in {backoff:.1f}s..."
                 )
                 await asyncio.sleep(backoff)
@@ -712,9 +735,13 @@ class GeminiNativeProvider(BaseLLMProvider):
                 f"{attempt} attempt(s): {last_exception}",
                 attempts=attempt, model=model_name,
             )
-        raise LLMExecutionException(
+        err = LLMExecutionException(
             f"Gemini ({model_name}) failed after {attempt} attempt(s): {last_exception}"
         )
+        err.attempts = attempt  # type: ignore[attr-defined]
+        err.model = model_name  # type: ignore[attr-defined]
+        err.provider = "gemini"  # type: ignore[attr-defined]
+        raise err
 
 
 class AzureOpenAIProvider(BaseLLMProvider):
@@ -795,9 +822,11 @@ class AzureOpenAIProvider(BaseLLMProvider):
                     data = resp.json()
                 result = _extract_openai_like_text(
                     data, model=deployment, attempts=attempt,
-                    prompt=prompt, is_local=False,
+                    prompt=(system_prompt + "\n" + prompt) if system_prompt else prompt,
+                    is_local=False,
                 )
                 result.model = f"azure/{deployment}"
+                result.provider = "azure_openai"
                 result.latency_ms = int((time.perf_counter() - start) * 1000)
                 return result
             except Exception as e:
@@ -806,7 +835,7 @@ class AzureOpenAIProvider(BaseLLMProvider):
                     break
                 backoff = _backoff_seconds(e, attempt)
                 logger.warning(
-                    f"Azure OpenAI attempt {attempt}/{max_attempts} failed: {e}. "
+                    f"Azure OpenAI attempt {attempt}/{max_attempts} failed: {type(e).__name__}. "
                     f"Retrying in {backoff:.1f}s..."
                 )
                 await asyncio.sleep(backoff)
@@ -819,9 +848,13 @@ class AzureOpenAIProvider(BaseLLMProvider):
                 f"{attempt} attempt(s): {last_exception}",
                 attempts=attempt, model=deployment,
             )
-        raise LLMExecutionException(
+        err = LLMExecutionException(
             f"Azure OpenAI ({deployment}) failed after {attempt} attempt(s): {last_exception}"
         )
+        err.attempts = attempt  # type: ignore[attr-defined]
+        err.model = deployment  # type: ignore[attr-defined]
+        err.provider = "azure_openai"  # type: ignore[attr-defined]
+        raise err
 
 class DynamicLLMProvider(BaseLLMProvider):
     """
@@ -1006,14 +1039,16 @@ def get_llm_provider(
     mode = resolve_provider_mode(
         force_mock=force_mock, custom_base_url=custom_base_url
     )
+    from app.services.ai_usage import monitored
+
     if mode == "mock":
-        return MockLLMProvider()
+        return monitored(MockLLMProvider())
 
     if custom_base_url:
-        return DynamicLLMProvider(
+        return monitored(DynamicLLMProvider(
             custom_base_url=custom_base_url,
             custom_api_key=custom_api_key,
-        )
+        ))
 
     openai_configured = bool(settings.OPENAI_API_KEY) or (
         (settings.OPENAI_BASE_URL or "").rstrip("/") not in ("", "https://api.openai.com/v1")
@@ -1024,4 +1059,4 @@ def get_llm_provider(
             "active; refusing to substitute mock output."
         )
 
-    return DynamicLLMProvider()
+    return monitored(DynamicLLMProvider())

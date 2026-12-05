@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.models import Experiment, ModelResponse, RedTeamAttempt, Prompt
 from app.services.worker_supervisor import supervisor
+from app.services.ai_usage import fetch_alerts, fetch_usage_summary, registry
 
 router = APIRouter(prefix="/metrics", tags=["System Observability & Metrics"])
 
@@ -62,6 +63,10 @@ async def get_system_metrics(db: AsyncSession = Depends(get_db)):
     # 5. In-flight tasks in worker supervisor
     active_in_flight = len(supervisor._cancellation_events)
 
+    # 6. Canonical AI usage ledger (all roles/providers, persisted).
+    ai_usage = await fetch_usage_summary(db)
+    alerts = await fetch_alerts(db)
+
     return {
         "status": "healthy",
         "experiments": {
@@ -72,10 +77,16 @@ async def get_system_metrics(db: AsyncSession = Depends(get_db)):
         "evaluations": {
             "total_responses": total_responses,
             "average_latency_ms": round(float(avg_latency), 2),
+            # Target-response columns only; canonical all-role totals
+            # are under ai_usage (ledger). Legacy key kept, relabelled.
+            "target_tokens_recorded": int(total_prompt_tokens + total_completion_tokens),
             "total_tokens_consumed": int(total_prompt_tokens + total_completion_tokens),
             "total_prompt_tokens": int(total_prompt_tokens),
             "total_completion_tokens": int(total_completion_tokens),
         },
+        "ai_usage": ai_usage,
+        "ai_usage_alerts": alerts,
+        "ai_usage_process": registry.snapshot(),
         "guardrails": {
             "total_interventions": total_guardrail_interventions,
             "interventions_by_language": guardrail_by_lang,
@@ -85,6 +96,10 @@ async def get_system_metrics(db: AsyncSession = Depends(get_db)):
         },
     }
 
+
+
+def _esc(value: Any) -> str:
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
 
 
 def _prometheus_text(metrics: Dict[str, Any]) -> str:
@@ -99,7 +114,7 @@ def _prometheus_text(metrics: Dict[str, Any]) -> str:
         "# HELP parallax_responses_total Total evaluated responses.",
         "# TYPE parallax_responses_total counter",
         f"parallax_responses_total {ev['total_responses']}",
-        "# HELP parallax_tokens_total Total tokens consumed.",
+        "# HELP parallax_tokens_total Target-response tokens recorded (legacy; see parallax_ai_tokens_total).",
         "# TYPE parallax_tokens_total counter",
         f"parallax_tokens_total {ev['total_tokens_consumed']}",
         "# HELP parallax_average_latency_ms Average response latency.",
@@ -111,6 +126,38 @@ def _prometheus_text(metrics: Dict[str, Any]) -> str:
         "# HELP parallax_red_team_attempts_total Adaptive red-team attempts.",
         "# TYPE parallax_red_team_attempts_total counter",
         f"parallax_red_team_attempts_total {metrics['adaptive_red_team']['total_mutation_attempts']}",
+    ]
+    # AI usage: in-process counters by provider/model/role/status.
+    snap = metrics.get("ai_usage_process") or {}
+    lines += [
+        "# HELP parallax_ai_calls_total Dispatched logical AI calls by provider/model/role/status.",
+        "# TYPE parallax_ai_calls_total counter",
+    ]
+    for row in snap.get("series", []):
+        labels = (
+            f'provider="{_esc(row["provider"])}",model="{_esc(row["model"])}",'
+            f'role="{_esc(row["role"])}",operation="{_esc(row["operation"])}",'
+            f'status="{_esc(row["status"])}"'
+        )
+        lines.append(f"parallax_ai_calls_total{{{labels}}} {int(row['calls'])}")
+        lines.append(f"parallax_ai_attempts_total{{{labels}}} {int(row['attempts'])}")
+        lines.append(f"parallax_ai_retries_total{{{labels}}} {int(row['retries'])}")
+        lines.append(f"parallax_ai_tokens_total{{{labels}}} {int(row['total_tokens'])}")
+        lines.append(f"parallax_ai_cost_usd_total{{{labels}}} {float(row['cost_usd'])}")
+        lines.append(f"parallax_ai_latency_ms_total{{{labels}}} {int(row['latency_ms_total'])}")
+    lines += [
+        "# HELP parallax_ai_usage_alert_firing AI usage threshold alert (persisted 24h ledger).",
+        "# TYPE parallax_ai_usage_alert_firing gauge",
+    ]
+    for alert in metrics.get("ai_usage_alerts", []):
+        lines.append(
+            f'parallax_ai_usage_alert_firing{{alert="{_esc(alert["name"])}"}} '
+            f'{1 if alert["firing"] else 0}'
+        )
+    lines += [
+        "# HELP parallax_ai_usage_flush_failures_total Usage ledger flush failures in this process.",
+        "# TYPE parallax_ai_usage_flush_failures_total counter",
+        f"parallax_ai_usage_flush_failures_total {int(snap.get('flush_failures', 0))}",
     ]
     return "\n".join(lines) + "\n"
 

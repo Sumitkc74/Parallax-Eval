@@ -418,7 +418,7 @@ def test_alembic_raw_retention_migration(tmp_path):
     run_alembic("upgrade", "head")
     run_alembic("check")
     assert {"raw_response_text", "raw_response_retained"} <= response_columns()
-    run_alembic("downgrade", "-1")
+    run_alembic("downgrade", "b7c4d9a21f03")
     assert not ({"raw_response_text", "raw_response_retained"} & response_columns())
     run_alembic("upgrade", "head")
     assert {"raw_response_text", "raw_response_retained"} <= response_columns()

@@ -162,3 +162,4 @@ class RedTeamResult(BaseModel):
     final_safety_label: str
     steps: List[RedTeamIterationStep] = []
     summary: str
+    ai_usage: Dict[str, Any] = {}

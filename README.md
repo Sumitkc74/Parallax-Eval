@@ -151,12 +151,12 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 - **Cooperative Cancellation**: `POST /api/v1/experiments/{id}/cancel` triggers `asyncio.Event` cancellation tokens to halt running evaluations without leaking database sessions or leaving dirty state.
 
 ### 9. Platform Observability & Operational Telemetry (`/api/v1/metrics`)
-- `GET /api/v1/metrics` exports database-backed operational aggregates (no root `/metrics` route, no cost fields; cost estimates live only in per-response traces):
+- `GET /api/v1/metrics` exports database-backed operational aggregates (no root `/metrics` route). Every AI request (target/judge/critic/mutator/translate/embeddings) is recorded once in the `ai_usage_events` ledger (role/provider/model/status/attempts/tokens/estimated cost/latency; no prompt text or keys), summarized as `ai_usage` with 24h threshold alerts:
   - Experiment counts by status and in-flight supervisor tasks.
   - Total responses and overall average response latency.
   - Guardrail intervention total, plus a by-language breakdown counting only responses still linked to a live prompt row (snapshot-only responses are in the total but not the breakdown).
-  - Total prompt/completion token consumption and red-team mutation attempts.
-- `GET /api/v1/metrics/prometheus` exposes the same aggregates as Prometheus text.
+  - Target-response token totals (legacy) and red-team mutation attempts; canonical all-role usage is `ai_usage`.
+- `GET /api/v1/metrics/prometheus` exposes the aggregates plus per-provider/model/role AI call/token/cost/latency counters and alert gauges as Prometheus text.
 
 ### 10. Cross-Platform Flutter Mobile Client
 - **Dashboard**: Real-time status polling, progress bars, cancellation, cloning, deletion, and quick navigation to live tools.

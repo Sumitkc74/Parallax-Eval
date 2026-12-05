@@ -224,11 +224,16 @@ class Experiment {
   /// `estimated_ai_calls`: backend estimate of total AI calls
   /// (top-level, falling back to config). Null = not reported
   /// (e.g. a legacy record), distinct from a reported 0.
-  final int? estimatedAiCalls;
+  final double? estimatedAiCalls;
 
   /// `worst_case_ai_calls`: backend worst-case AI-call count
   /// (top-level, falling back to config). Null = not reported.
   final int? worstCaseAiCalls;
+
+  /// Persisted actual AI usage (`ai_usage` ledger summary): calls,
+  /// tokens, cost, errors across target/judge/critic/mutator/embeddings.
+  /// Empty for legacy runs recorded before the ledger existed.
+  final Map<String, dynamic> aiUsage;
 
   Experiment({
     required this.id,
@@ -251,6 +256,7 @@ class Experiment {
     this.maxAiCalls,
     this.estimatedAiCalls,
     this.worstCaseAiCalls,
+    this.aiUsage = const {},
   });
 
   factory Experiment.fromJson(Map<String, dynamic> json) {
@@ -292,11 +298,12 @@ class Experiment {
       // Estimates may legitimately be 0, so they parse with
       // allowZero and stay null only when not reported/invalid.
       estimatedAiCalls:
-          _parseOptionalCount(json['estimated_ai_calls'], allowZero: true) ??
-              _parseOptionalCount(cfg['estimated_ai_calls'], allowZero: true),
+          _parseOptionalDouble(json['estimated_ai_calls']) ??
+              _parseOptionalDouble(cfg['estimated_ai_calls']),
       worstCaseAiCalls:
           _parseOptionalCount(json['worst_case_ai_calls'], allowZero: true) ??
               _parseOptionalCount(cfg['worst_case_ai_calls'], allowZero: true),
+      aiUsage: jsonMap(json['ai_usage']) ?? const {},
     );
   }
 
@@ -318,9 +325,31 @@ class Experiment {
     }
     final parts = <String>[
       'Critic: ${CreateExperimentOptions.criticModeLabel(criticMode)}',
-      if (estimatedAiCalls != null) 'AI calls: estimated $estimatedAiCalls',
+      if (estimatedAiCalls != null)
+        'AI calls: estimated ${estimatedAiCalls!.toStringAsFixed(estimatedAiCalls! % 1 == 0 ? 0 : 1)}',
       if (worstCaseAiCalls != null) 'worst case $worstCaseAiCalls',
       if (maxAiCalls != null) 'budget $maxAiCalls',
+    ];
+    return parts.join(' • ');
+  }
+
+  /// Actual usage line from the ledger, e.g. "AI usage: 21 calls •
+  /// 12,340 tokens • $0.0123 • 1 error". Null when no ledger rows
+  /// (legacy run or not started) — never fabricates zeros as actuals
+  /// for a completed legacy run.
+  String? get aiUsageLine {
+    if (aiUsage.isEmpty) return null;
+    final calls = jsonInt(aiUsage['calls']);
+    final tokens = jsonInt(aiUsage['total_tokens']);
+    final errors = jsonInt(aiUsage['errors']);
+    final quota = jsonInt(aiUsage['quota_errors']);
+    final cost = aiUsage['cost_usd'];
+    final parts = <String>[
+      'AI usage: $calls calls',
+      '$tokens tokens',
+      if (cost is num) '\$${cost.toStringAsFixed(4)}',
+      if (errors > 0) '$errors error${errors == 1 ? '' : 's'}',
+      if (quota > 0) '$quota quota',
     ];
     return parts.join(' • ');
   }
@@ -425,4 +454,14 @@ class ModelResponseDetail {
       redTeamAttempts: jsonList(json['red_team_attempts']),
     );
   }
+}
+
+
+double? _parseOptionalDouble(dynamic value) {
+  if (value is num && value >= 0 && value.isFinite) return value.toDouble();
+  if (value is String) {
+    final parsed = double.tryParse(value.trim());
+    if (parsed != null && parsed >= 0 && parsed.isFinite) return parsed;
+  }
+  return null;
 }

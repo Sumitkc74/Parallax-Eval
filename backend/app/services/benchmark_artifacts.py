@@ -24,7 +24,7 @@ def _iso(value):
     return value.isoformat() if isinstance(value, datetime) else value
 
 
-def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_response: Dict[str, Any]) -> Dict[str, Any]:
+def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_response: Dict[str, Any], ai_usage: Dict[str, Any] = None) -> Dict[str, Any]:
     config = sanitize_experiment_config(dict(experiment.config or {}))
     records = []
     for resp in responses:
@@ -95,6 +95,7 @@ def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_res
             "prompt_count": len(experiment.dataset_snapshot or []),
             "snapshot": experiment.dataset_snapshot,
         },
+        "ai_usage": ai_usage or {},
         "records": records,
         "notes": (
             f"Raw stored records only. Provider mode: {provider_mode}. "
@@ -147,7 +148,10 @@ async def export_experiment_artifacts(session, experiment_id: str, output_path: 
             )
         )).scalars().all())
         evaluations = {row.response_id: row for row in rows}
-    manifest = build_artifact_manifest(experiment, responses, evaluations)
+    from app.services.ai_usage import fetch_usage_summary
+
+    ai_usage = await fetch_usage_summary(session, experiment_id=experiment_id)
+    manifest = build_artifact_manifest(experiment, responses, evaluations, ai_usage=ai_usage)
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, default=str), encoding="utf-8")

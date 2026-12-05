@@ -67,9 +67,18 @@ class OpenAICompatibleEmbeddingProvider:
         )
 
     def embed(self, texts: Sequence[str]) -> List[List[float]]:
+        vectors, _usage = self.embed_with_usage(texts)
+        return vectors
+
+    def embed_with_usage(self, texts: Sequence[str]):
+        """Embed and return (vectors, provider usage dict).
+
+        Usage is the provider-reported token counts when present
+        (prompt_tokens/total_tokens), else {} (caller flags estimated).
+        """
         inputs = [str(t) for t in texts]
         if not inputs:
-            return []
+            return [], {}
         # Revalidate at execution (DNS rebinding since construction).
         try:
             self.base_url = validate_custom_base_url(self.base_url) or self.base_url
@@ -106,7 +115,15 @@ class OpenAICompatibleEmbeddingProvider:
             raise EmbeddingProviderError(
                 "embedding provider returned non-JSON response"
             ) from exc
-        return self._validate_payload(payload, expected=len(inputs))
+        vectors = self._validate_payload(payload, expected=len(inputs))
+        raw_usage = payload.get("usage") if isinstance(payload, dict) else None
+        usage: dict = {}
+        if isinstance(raw_usage, dict):
+            for key in ("prompt_tokens", "total_tokens"):
+                value = raw_usage.get(key)
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                    usage[key] = value
+        return vectors, usage
 
     @staticmethod
     def _validate_payload(payload: Any, *, expected: int) -> List[List[float]]:
@@ -184,11 +201,13 @@ def build_embedding_provider(
             "EMBEDDING_PROVIDER is configured but EMBEDDING_MODEL and/or "
             "EMBEDDING_BASE_URL is empty"
         )
-    return OpenAICompatibleEmbeddingProvider(
+    from app.services.ai_usage import monitored_embedding
+
+    return monitored_embedding(OpenAICompatibleEmbeddingProvider(
         base_url=base_url,
         model=model,
         api_key=getattr(settings_obj, "EMBEDDING_API_KEY", "") or "",
         timeout_seconds=getattr(settings_obj, "EMBEDDING_TIMEOUT_SECONDS", 10.0),
         transport=transport,
         environment=getattr(settings_obj, "ENVIRONMENT", None),
-    )
+    ))

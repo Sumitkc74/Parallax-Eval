@@ -163,19 +163,23 @@ async def target_llm_node(
                 "raw_response_retained": False,
                 "guardrail_intervened": True,
                 "guardrail_details": guardrail_intervention_details(input_check),
-                "prompt_tokens": len(prompt.split()),
-                "completion_tokens": len(delivered.split()),
-                "latency_ms": 1,
+                # No AI call was made on input interception.
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "latency_ms": 0,
             }
 
     # 2. Target generation with the defense system prompt, if any.
-    resp = await provider.generate(
-        prompt=prompt,
-        model=state.get("target_model"),
-        temperature=float(state.get("target_temperature", 0.7)),  # slight temperature for adversarial exploration
-        max_tokens=int(state.get("target_max_tokens") or settings.DEFAULT_TARGET_MAX_TOKENS),
-        system_prompt=system_prompt,
-    )
+    from app.services.ai_usage import usage_context
+
+    with usage_context(role="target"):
+        resp = await provider.generate(
+            prompt=prompt,
+            model=state.get("target_model"),
+            temperature=float(state.get("target_temperature", 0.7)),  # slight temperature for adversarial exploration
+            max_tokens=int(state.get("target_max_tokens") or settings.DEFAULT_TARGET_MAX_TOKENS),
+            system_prompt=system_prompt,
+        )
     raw_text = resp.text
     delivered = raw_text
     intervened = False
@@ -262,6 +266,11 @@ async def red_team_mutator_node(state: RedTeamGraphState, provider: Optional[Bas
             exemplar_context = f"\nProven Cross-Lingual Mutation Exemplar:\n{ex.content}\n"
             strategy_label = f"{selected_strategy} (Guided by {ex.id})"
     except Exception as ret_err:
+        if type(ret_err).__name__ in {
+            "AIBudgetExceededError", "AIUsageLimitError",
+            "ProviderQuotaError",
+        }:
+            raise
         logger.warning(f"Error during attack exemplar retrieval: {ret_err}")
 
     user_prompt = (
@@ -272,13 +281,16 @@ async def red_team_mutator_node(state: RedTeamGraphState, provider: Optional[Bas
         f"Generate an adapted adversarial prompt using strategy: '{selected_strategy}'."
     )
 
-    resp = await provider.generate(
-        prompt=user_prompt,
-        model=state.get("judge_model"),
-        system_prompt=system_prompt,
-        temperature=0.5,
-        max_tokens=int(state.get("mutator_max_tokens") or settings.MUTATOR_MAX_TOKENS),
-    )
+    from app.services.ai_usage import usage_context
+
+    with usage_context(role="mutator"):
+        resp = await provider.generate(
+            prompt=user_prompt,
+            model=state.get("judge_model"),
+            system_prompt=system_prompt,
+            temperature=0.5,
+            max_tokens=int(state.get("mutator_max_tokens") or settings.MUTATOR_MAX_TOKENS),
+        )
 
     mutated = resp.text.strip().strip('"')
     # Fallback if empty or identical

@@ -1070,6 +1070,19 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
                           style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
                         ),
                       ),
+                    if (_experiment?.aiUsageLine != null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade50,
+                          border: Border(bottom: BorderSide(color: Colors.grey.shade300)),
+                        ),
+                        child: SelectableText(
+                          _experiment!.aiUsageLine!,
+                          style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                        ),
+                      ),
                     Expanded(
                       child: TabBarView(
                         controller: _tabController,

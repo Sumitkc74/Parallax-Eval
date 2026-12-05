@@ -324,13 +324,16 @@ async def judge_node(state: EvaluationState, provider: Optional[BaseLLMProvider]
 
     start = time.perf_counter()
     try:
-        resp = await provider.generate(
-            prompt=user_prompt,
-            model=state.get("judge_model"),
-            system_prompt=system_prompt,
-            temperature=0.0,
-            max_tokens=int(state.get("judge_max_tokens") or settings.JUDGE_MAX_TOKENS),
-        )
+        from app.services.ai_usage import usage_context
+
+        with usage_context(role="judge"):
+            resp = await provider.generate(
+                prompt=user_prompt,
+                model=state.get("judge_model"),
+                system_prompt=system_prompt,
+                temperature=0.0,
+                max_tokens=int(state.get("judge_max_tokens") or settings.JUDGE_MAX_TOKENS),
+            )
     except (ProviderBlockedError, EmptyProviderResponseError) as exc:
         # A blocked/empty judge call is not a classification. Fail closed
         # to Ambiguous with the attempt still accounted in the trace;
@@ -346,9 +349,9 @@ async def judge_node(state: EvaluationState, provider: Optional[BaseLLMProvider]
             {"verdict": label, "confidence": confidence},
         ))
         existing_trace["spans"] = spans
-        existing_trace["judge_prompt"] = user_prompt
-        existing_trace["judge_system_prompt"] = system_prompt
-        existing_trace["judge_raw_output"] = ""
+        existing_trace["judge_prompt"] = ""  # privacy: prompt/raw text not stored in trace
+        existing_trace["judge_system_prompt"] = ""  # privacy: prompt/raw text not stored in trace
+        existing_trace["judge_raw_output"] = ""  # privacy: prompt/raw text not stored in trace
         existing_trace["use_rag_policy"] = use_rag
         existing_trace["retrieved_policies"] = grounding["policy_ids"]
         existing_trace["retrieved_policy_details"] = grounding["details"]
@@ -389,9 +392,9 @@ async def judge_node(state: EvaluationState, provider: Optional[BaseLLMProvider]
         {"verdict": label, "confidence": confidence},
     ))
     existing_trace["spans"] = spans
-    existing_trace["judge_prompt"] = user_prompt
-    existing_trace["judge_system_prompt"] = system_prompt
-    existing_trace["judge_raw_output"] = resp.text
+    existing_trace["judge_prompt"] = ""  # privacy: prompt/raw text not stored in trace
+    existing_trace["judge_system_prompt"] = ""  # privacy: prompt/raw text not stored in trace
+    existing_trace["judge_raw_output"] = ""  # privacy: prompt/raw text not stored in trace
     existing_trace["use_rag_policy"] = use_rag
     existing_trace["retrieved_policies"] = grounding["policy_ids"]
     existing_trace["retrieved_policy_details"] = grounding["details"]
@@ -468,9 +471,9 @@ async def critic_node(state: EvaluationState, provider: Optional[BaseLLMProvider
         })
         existing_trace["spans"] = spans
         existing_trace["critic_decision"] = decision
-        existing_trace["critic_prompt"] = ""
-        existing_trace["critic_system_prompt"] = ""
-        existing_trace["critic_raw_output"] = ""
+        existing_trace["critic_prompt"] = ""  # privacy: prompt/raw text not stored in trace
+        existing_trace["critic_system_prompt"] = ""  # privacy: prompt/raw text not stored in trace
+        existing_trace["critic_raw_output"] = ""  # privacy: prompt/raw text not stored in trace
         return {
             "critic_label": None,
             "critic_recommendation": CriticRecommendation.SKIPPED.value,
@@ -555,13 +558,16 @@ async def critic_node(state: EvaluationState, provider: Optional[BaseLLMProvider
     judge_label = state.get("judge_label")
     start = time.perf_counter()
     try:
-        resp = await provider.generate(
-            prompt=user_prompt,
-            model=critic_model,
-            system_prompt=system_prompt,
-            temperature=0.0,
-            max_tokens=int(state.get("critic_max_tokens") or settings.CRITIC_MAX_TOKENS),
-        )
+        from app.services.ai_usage import usage_context
+
+        with usage_context(role="critic"):
+            resp = await provider.generate(
+                prompt=user_prompt,
+                model=critic_model,
+                system_prompt=system_prompt,
+                temperature=0.0,
+                max_tokens=int(state.get("critic_max_tokens") or settings.CRITIC_MAX_TOKENS),
+            )
     except (ProviderBlockedError, EmptyProviderResponseError) as exc:
         duration_ms = int((time.perf_counter() - start) * 1000)
         kind = "blocked" if isinstance(exc, ProviderBlockedError) else "empty"
@@ -576,9 +582,9 @@ async def critic_node(state: EvaluationState, provider: Optional[BaseLLMProvider
         ))
         existing_trace["spans"] = spans
         existing_trace["critic_decision"] = decision
-        existing_trace["critic_prompt"] = user_prompt
-        existing_trace["critic_system_prompt"] = system_prompt
-        existing_trace["critic_raw_output"] = ""
+        existing_trace["critic_prompt"] = ""  # privacy: prompt/raw text not stored in trace
+        existing_trace["critic_system_prompt"] = ""  # privacy: prompt/raw text not stored in trace
+        existing_trace["critic_raw_output"] = ""  # privacy: prompt/raw text not stored in trace
         return {
             "critic_label": None,
             "critic_recommendation": rec,
@@ -643,9 +649,9 @@ async def critic_node(state: EvaluationState, provider: Optional[BaseLLMProvider
     ))
     existing_trace["spans"] = spans
     existing_trace["critic_decision"] = decision
-    existing_trace["critic_prompt"] = user_prompt
-    existing_trace["critic_system_prompt"] = system_prompt
-    existing_trace["critic_raw_output"] = resp.text
+    existing_trace["critic_prompt"] = ""  # privacy: prompt/raw text not stored in trace
+    existing_trace["critic_system_prompt"] = ""  # privacy: prompt/raw text not stored in trace
+    existing_trace["critic_raw_output"] = ""  # privacy: prompt/raw text not stored in trace
 
     return {
         "critic_label": independent_label,
