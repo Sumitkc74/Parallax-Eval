@@ -242,8 +242,8 @@ jobs:
     name: Docker Image & Compose Smoke Test
     runs-on: ubuntu-24.04
     env:
-      POSTGRES_PASSWORD: ci-url-safe-password
-      API_KEY: ci-api-key
+      POSTGRES_PASSWORD: "ci-${{ github.run_id }}-${{ github.run_attempt }}"
+      API_KEY: "ci-${{ github.run_id }}-${{ github.run_attempt }}"
       USE_MOCK_LLM: "true"
       # Prove the optional-dependency build args install cleanly; the
       # smoke run itself keeps QUEUE_BACKEND=db and OTEL off.
