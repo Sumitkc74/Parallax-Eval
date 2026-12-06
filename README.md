@@ -130,7 +130,8 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
   - `compare`: Evaluates candidate vs. baseline experiments against regression thresholds, exiting with code 1 on failure (manual/local gate; not run in CI).
   - `export-artifacts`: Exports a completed experiment as an auditable JSON bundle.
   - There is no `evaluate` CLI subcommand; launch experiments via the REST API, the mobile client, or `scripts/run_experiment_cli.py`.
-- **Automated GitHub Actions Pipeline (`.github/workflows/ci.yml`)**: Dataset schema + pinned-hash check, docs-mirror drift check, Alembic + pytest on SQLite and PostgreSQL, Flutter analyze/test, pip-audit (including optional redis/otel requirements), gitleaks, and a Docker Compose smoke test on a fresh volume.
+- **Automated GitHub Actions Pipeline (`.github/workflows/ci.yml`)**: Dataset schema + pinned-hash check, docs-mirror drift check, Alembic + pytest on SQLite and PostgreSQL, real-service integration tests (Redis 7 service container, real OTEL exporter to a loopback collector, embedding provider over loopback HTTP; `docs/TESTING.md` §4), Flutter analyze/test, pip-audit (including optional redis/otel requirements), gitleaks over full history (`.gitleaks.toml`: upstream defaults, no allowlists), and a Docker Compose smoke test on a fresh volume.
+- **Secret-scan safeguards**: `.gitignore` covers `.env`/`.env.*` (except the placeholder-only `.env.example` templates), keys/certificates, and credential JSON; `.pre-commit-config.yaml` offers an optional local gitleaks hook on staged changes (CI remains authoritative). GitGuardian closure is **not confirmed** — only the Dec 4 alerts are known to this repo, and a clean gitleaks run does not close them; see `docs/DEPLOYMENT.md` §10 for the non-closure note and incident-response steps (rotate/revoke first).
 
 ### 6. Architectural Decision Records (ADRs) & STRIDE Threat Model
 - **Decision Documentation (`docs/adr/`)**:
@@ -157,6 +158,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
   - Guardrail intervention total, plus a by-language breakdown counting only responses still linked to a live prompt row (snapshot-only responses are in the total but not the breakdown).
   - Target-response token totals (legacy) and red-team mutation attempts; canonical all-role usage is `ai_usage`.
 - `GET /api/v1/metrics/prometheus` exposes the aggregates plus per-provider/model/role AI call/token/cost/latency counters and alert gauges as Prometheus text.
+- **Global daily AI caps (opt-in)**: `AI_USAGE_DAILY_MAX_CALLS` / `AI_USAGE_DAILY_MAX_TOKENS` / `AI_USAGE_DAILY_MAX_COST_USD` are DB-backed and global across replicas — before dispatch, a conservative reservation is atomically charged to the shared `ai_usage_daily_counters` row for the UTC day and reconciled to actual tokens/cost afterwards; a request whose reservation would exceed a cap is refused (429, not dispatched). Estimates are conservative and provider actuals can exceed them, so it is a spend brake, not a hard billing guarantee. `EMBEDDING_PRICE_PER_1K_TOKENS_USD` prices embedding tokens into the ledger/cost cap (unset = price unknown, cost recorded as 0; `0` = explicitly free/local). See `docs/DEPLOYMENT.md` §9.
 
 ### 10. Cross-Platform Flutter Mobile Client
 - **Dashboard**: Real-time status polling, progress bars, cancellation, cloning, deletion, and quick navigation to live tools.
@@ -275,6 +277,10 @@ PARALLAX_API_KEY=... python -m app.cli compare --baseline <id> --candidate <id> 
 ```bash
 # Run full backend pytest suite
 python -m pytest backend/tests/ -v
+
+# Real-service integration tests (Redis/OTEL/embedding HTTP) skip locally
+# without the services; CI runs them against a Redis service container
+# with PARALLAX_REQUIRE_REAL_SERVICE_INTEGRATION=1 (docs/TESTING.md §4)
 
 # Run Flutter mobile client tests and analyzer (same flags as CI)
 cd mobile

@@ -1,0 +1,25 @@
+# Optional local secret-scan hook (defense in depth; CI is authoritative).
+#
+# This is a `local`/`system` hook on purpose: it uses the gitleaks binary
+# already on your PATH, so there is no hook-repo revision to pin or drift.
+# Requirements: `pre-commit` and `gitleaks` installed locally, then run
+# `pre-commit install` once. Without the gitleaks binary the hook fails
+# (fail-closed) rather than silently passing -- install gitleaks or do
+# not install the hook; do not bypass it with --no-verify for real work.
+#
+# `gitleaks protect --staged` scans only the staged diff. Newer gitleaks
+# releases deprecate `protect` in favour of
+# `gitleaks git --pre-commit --staged --redact`; if your version has
+# dropped `protect`, change `entry` to that form. Full-history scans
+# remain CI's job (.github/workflows/ci.yml, `secret-scan`), using
+# .gitleaks.toml (upstream defaults, no allowlists).
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks-staged
+        name: gitleaks (staged changes, redacted)
+        entry: gitleaks protect --staged --redact --verbose
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]

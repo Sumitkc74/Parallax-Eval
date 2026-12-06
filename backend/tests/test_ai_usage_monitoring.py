@@ -133,7 +133,8 @@ def test_embedding_monitored_counts_budget_and_inputs():
 
 
 @pytest.mark.asyncio
-async def test_daily_cap_blocks_before_dispatch(monkeypatch):
+async def test_daily_cap_blocks_before_dispatch(monkeypatch, test_db):
+    # Daily caps are DB-backed/global: the counter table must exist.
     fake = FakeProvider()
     provider = monitored(fake)
     monkeypatch.setattr(settings, "AI_USAGE_DAILY_MAX_CALLS", 1)

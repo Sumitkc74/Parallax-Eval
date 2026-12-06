@@ -1,0 +1,28 @@
+# Gitleaks configuration for Parallax-Eval.
+#
+# CI (.github/workflows/ci.yml, job `secret-scan`) runs
+# gitleaks/gitleaks-action over the full history; this file is picked up
+# automatically. Locally: `gitleaks git --redact .` (older releases:
+# `gitleaks detect --redact`), or the optional pre-commit hook in
+# .pre-commit-config.yaml.
+#
+# Policy: the upstream default ruleset is extended, never weakened.
+# There are deliberately NO allowlists, path exclusions, or disabled
+# rules here -- an allowlist broad enough to silence a finding is broad
+# enough to hide a real secret. Committed templates (.env.example,
+# backend/.env.example) must therefore keep obviously-fake placeholder
+# values only. If a scan flags something:
+#   1. Treat it as a real leak until proven otherwise: rotate/revoke
+#      the credential first, then remove it from the tree/history.
+#   2. Only for a proven false positive, prefer fixing the fixture to
+#      an obviously-fake value over adding an allowlist entry. Any
+#      allowlist that is ever added must match the exact fake value
+#      (never a path, directory, or value prefix) and say why inline.
+# See docs/DEPLOYMENT.md, "Secret scanning & incident response".
+# Note: a clean gitleaks run does not close any GitGuardian alert;
+# that status can only be confirmed in GitGuardian itself.
+
+title = "Parallax-Eval gitleaks config (upstream defaults, no allowlists)"
+
+[extend]
+useDefault = true

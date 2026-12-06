@@ -52,7 +52,8 @@ services:
       # Compose defaults to production even if .env says development for
       # local runs; override with COMPOSE_ENVIRONMENT=staging etc. Only
       # production/prod/staging enable production protections (see
-      # docs/DEPLOYMENT.md); there is no validation of other values.
+      # docs/DEPLOYMENT.md); other values are validated at startup
+      # (development/dev/local/test/testing/staging/production/prod).
       - ENVIRONMENT=${COMPOSE_ENVIRONMENT:-production}
       - PROJECT_NAME=${PROJECT_NAME:-Parallax-Eval}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
@@ -82,6 +83,9 @@ services:
       - EMBEDDING_BASE_URL=${EMBEDDING_BASE_URL:-}
       - EMBEDDING_API_KEY=${EMBEDDING_API_KEY:-}
       - EMBEDDING_TIMEOUT_SECONDS=${EMBEDDING_TIMEOUT_SECONDS:-10.0}
+      # Empty = unset (price unknown, embedding cost recorded as 0);
+      # 0 = explicitly free/local. See docs/DEPLOYMENT.md §9.
+      - EMBEDDING_PRICE_PER_1K_TOKENS_USD=${EMBEDDING_PRICE_PER_1K_TOKENS_USD:-}
       - SEMANTIC_GUARDRAIL_ENABLED=${SEMANTIC_GUARDRAIL_ENABLED:-false}
       - SEMANTIC_GUARDRAIL_MODEL=${SEMANTIC_GUARDRAIL_MODEL:-}
       - SEMANTIC_GUARDRAIL_THRESHOLD=${SEMANTIC_GUARDRAIL_THRESHOLD:-0.82}

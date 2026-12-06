@@ -22,14 +22,49 @@ wheels/
 .installed.cfg
 *.egg
 .venv
+.venv*/
 venv/
 ENV/
 
 # Database & Environment
 *.db
 *.db-*
+*.sqlite
 *.sqlite3
+*.dump
+# Every env-file variant is ignored except the committed templates.
+# (.env.example / backend/.env.example contain placeholders only; never
+# put a real value in them to "make it work" -- copy to .env instead.)
 .env
+.env.*
+!.env.example
+.envrc
+
+# Secrets & keys -- never commit. If one of these was ever committed,
+# rotate/revoke it first; deleting the file does not un-leak it
+# (see docs/DEPLOYMENT.md, "Secret scanning & incident response").
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+*.mobileprovision
+*.agekey
+*.secret
+id_rsa*
+id_ed25519*
+id_ecdsa*
+credentials.json
+credentials*.json
+service-account*.json
+google-services.json
+GoogleService-Info.plist
+key.properties
+local.properties
+.aws/
+.gnupg/
+.ssh/
 
 # Pytest / Coverage
 .pytest_cache/

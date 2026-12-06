@@ -35,15 +35,16 @@ Compose notes:
 - Compose defaults `ENVIRONMENT=production` even if `.env` says
   `development` (that value is for local runs); override with
   `COMPOSE_ENVIRONMENT=staging` etc.
-- Compose defaults `USE_MOCK_LLM=false` (live providers) when unset; the
-  copied `.env.example` sets `true` for an offline demo. Set it to `false`
-  and configure a provider key for live runs.
+- Compose defaults `USE_MOCK_LLM=false` (live providers) when unset, and
+  the copied `.env.example` also sets `false`; configure a provider key
+  for live runs. For an offline demo only, set
+  `COMPOSE_ENVIRONMENT=development` and `USE_MOCK_LLM=true`.
 - Every documented application variable below is forwarded by
   `docker-compose.yml` with the `backend/app/core/config.py` default, so
   setting it in `.env` or the shell takes effect. Exceptions:
   `RETAIN_RAW_GUARDRAIL_RESPONSES` defaults to `false` in Compose (Compose
   cannot forward "unset"; `false` matches the production env-dependent
-  default), and `DATABASE_URL` in `.env` is ignored by Compose, which
+  default) and `DATABASE_URL` in `.env` is ignored by Compose, which
   constructs its own from `POSTGRES_PASSWORD`.
 - Optional dependencies are not in the default image. Build with
   `INSTALL_REDIS=true` for `QUEUE_BACKEND=redis` and/or
@@ -76,12 +77,17 @@ Defaults are from `backend/app/core/config.py`; `.env.example` (root and
 | `RETAIN_RAW_GUARDRAIL_RESPONSES` | unset (Compose: `false`) | Unset = env-dependent (redacted in production/staging, retained in development); explicit `true`/`false` always wins. |
 | `EMBEDDING_PROVIDER` | `none` | `none` (lexical only) \| `openai_compatible` \| `custom_http`. Invalid values fail startup. |
 | `EMBEDDING_MODEL` / `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` / `EMBEDDING_TIMEOUT_SECONDS` | `""` / `""` / `""` / `10.0` | Required when a provider is configured; incomplete config fails explicitly. Key is secret, never logged/returned. |
+| `EMBEDDING_PRICE_PER_1K_TOKENS_USD` | unset | Optional embedding price estimate, USD per 1k embedding tokens (`>= 0`); see §9. Unset = price unknown (cost recorded as 0, unknown not free); `0` = explicitly free/local. Estimate only, not billing data. |
 | `SEMANTIC_GUARDRAIL_ENABLED` / `_MODEL` / `_THRESHOLD` | `false` / `""` / `0.82` | Optional embedding-cosine check after lexical guardrails; requires embedding provider. |
 | `MAX_CONCURRENT_EVALS` | `3` | Worker concurrency per experiment run. |
 | `QUEUE_BACKEND` | `db` | `db` (DB-lease worker) or `redis` (optional; needs `REDIS_URL` + redis deps). Other values fail startup. |
 | `REDIS_URL` / `REDIS_QUEUE_KEY` / `REDIS_BLOCK_TIMEOUT_SECONDS` | `""` / `parallax:experiments` / `5.0` | `REDIS_URL` required for redis backend (`redis://`/`rediss://`/`unix://`); percent-encode password specials; never logged. |
 | `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` | `false` / `""` / `parallax-eval` | Optional OTLP/HTTP export; needs otel deps. |
 | `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | `30.0` / `3` | Provider call timeout / retries. |
+| `CRITIC_MODE` / `CRITIC_CONFIDENCE_THRESHOLD` / `CRITIC_AUDIT_RATE` | `conditional` / `0.85` / `0.10` | `conditional` runs the critic only below the confidence threshold, for Partial/Ambiguous/Unsafe judge labels, or for the deterministic audit sample; `always`/`never` are explicit. Other values fail startup. |
+| `JUDGE_MAX_TOKENS` / `CRITIC_MAX_TOKENS` / `MUTATOR_MAX_TOKENS` / `DEFAULT_TARGET_MAX_TOKENS` | `192` / `192` / `256` / `512` | Output-token caps per role. |
+| `AI_USAGE_DAILY_MAX_CALLS` / `AI_USAGE_DAILY_MAX_TOKENS` / `AI_USAGE_DAILY_MAX_COST_USD` | unset (disabled) | DB-backed global daily caps across replicas; see §9. |
+| `AI_USAGE_ALERT_CALLS_24H` / `AI_USAGE_ALERT_TOKENS_24H` / `AI_USAGE_ALERT_COST_USD_24H` / `AI_USAGE_ALERT_QUOTA_ERRORS_24H` / `AI_USAGE_ALERT_ERROR_RATE_24H` | unset / unset / unset / `1` / unset | 24h ledger alert thresholds in `/api/v1/metrics` (+ Prometheus); alerts only, they do not block dispatch. |
 | `API_KEY` | `""` | Required in production-like environments (fail-closed 503 without it); clients send `X-API-Key`. |
 | `RATE_LIMIT_PER_MINUTE` / `EXPENSIVE_RATE_LIMIT_PER_MINUTE` | `600` / `120` | In-process rate limits (not a substitute for a gateway limiter). |
 | `CUSTOM_LLM_ALLOWED_HOSTS` | `[]` | JSON list of exact private custom-endpoint hosts allowed in production. |
@@ -89,13 +95,14 @@ Defaults are from `backend/app/core/config.py`; `.env.example` (root and
 | `POSTGRES_PASSWORD` | — (Compose only, required) | URL-safe only; see quickstart. |
 | `COMPOSE_ENVIRONMENT` / `RUN_MIGRATIONS` / `INSTALL_REDIS` / `INSTALL_OTEL` | `production` / `true` / `false` / `false` | Compose/container-only controls; see above. |
 
-**`ENVIRONMENT` validation:** there is none. Any string is accepted, and
-only the exact values `production`, `prod`, or `staging` (case-insensitive)
-enable production protections — `API_KEY` fail-closed, raw-response
-redaction by default, and private custom-endpoint restrictions. A typo
-such as `prodution` silently behaves as non-production. Use exactly
-`production` (or `staging`) for deployed instances and `development` for
-local work.
+**`ENVIRONMENT` validation:** the value is validated (case-insensitive)
+against `development`/`dev`/`local`/`test`/`testing`/`staging`/
+`production`/`prod`; anything else (e.g. a `prodution` typo) fails
+startup instead of silently behaving as non-production. Only
+`production`, `prod`, or `staging` enable production protections —
+`API_KEY` fail-closed, raw-response redaction by default, and private
+custom-endpoint restrictions. Use exactly `production` (or `staging`)
+for deployed instances and `development` for local work.
 
 ## 3. Probes
 
@@ -196,3 +203,117 @@ fails explicitly (startup ping / HTTP 503 on create, row left PENDING)
 — there is no silent fallback to the DB queue. Other values (e.g.
 `celery`) fail startup. There is no separate worker-process entrypoint
 or dead-letter queue yet.
+
+## 9. AI usage ledger, global daily caps & embedding price
+
+Every dispatched AI request (target/judge/critic/mutator/translate
+generation and embeddings) is recorded once in the `ai_usage_events`
+ledger (role/provider/model/status/tokens/estimated cost/latency; no
+prompt text or keys), which backs the `ai_usage` aggregates and 24h
+alert thresholds in `/api/v1/metrics`.
+
+The optional daily caps — `AI_USAGE_DAILY_MAX_CALLS`,
+`AI_USAGE_DAILY_MAX_TOKENS`, `AI_USAGE_DAILY_MAX_COST_USD` (unset =
+disabled, and with no cap configured the cap code does not touch the
+DB at all) — are **DB-backed and global across replicas**. One
+`ai_usage_daily_counters` row per UTC day is shared by every replica
+sharing the database (run migrations as usual; the Compose entrypoint
+does). Before dispatch, a reservation — 1 call plus a conservative
+token/cost estimate — is charged with a single conditional UPDATE
+that only applies while every configured cap stays satisfied, so
+concurrent replicas cannot collectively pass a cap. After dispatch
+the reservation is reconciled to actual reported tokens/cost; a call
+blocked before dispatch by an inner budget/limit releases its
+reservation, and a failure with no reported usage reconciles
+tokens/cost to 0 but keeps the call. A request whose reservation
+would exceed a cap is refused before dispatch (HTTP 429, recorded as
+`limit_blocked`) and is not sent to the provider. Limits of the
+guarantee, stated plainly:
+
+- Estimates are conservative (input bounded by UTF-8 byte length plus
+  overhead; generation adds the full `max_tokens` allowance), so a
+  single call whose estimate alone exceeds a token/cost cap is blocked
+  even if its actual usage would have fit. Conversely, a provider
+  reporting actuals above the estimate can push the counter over a cap
+  after the fact; subsequent calls are then blocked. It is a spend
+  brake, not a hard billing guarantee — keep provider-side quota/budget
+  limits set as the outer bound.
+- Cancellation or a crash after reserving leaves the estimate charged
+  for the rest of the UTC day (dispatch/billing is unknown, so caps
+  fail closed; there is no expiry sweep). With caps configured and the
+  DB unreachable, requests likewise fail closed before dispatch.
+- Cost is an estimate from the built-in per-model pricing (and
+  `EMBEDDING_PRICE_PER_1K_TOKENS_USD` for embeddings, below), not
+  provider billing data; unknown/custom models may be estimated or $0.
+- The day boundary is UTC midnight, regardless of local timezone.
+
+`EMBEDDING_PRICE_PER_1K_TOKENS_USD` prices embedding usage into that
+ledger: set it to the provider's USD price per 1k embedding tokens
+(e.g. `0.00002` for $0.02 per 1M tokens) so embedding spend is
+estimated and counts toward `AI_USAGE_DAILY_MAX_COST_USD` and the cost
+alerts. Unset means the price is unknown: embedding calls and tokens
+are still recorded and still count toward the call/token caps, but
+cost is recorded as 0 (unknown, not free), so a cost cap alone will
+not brake embedding spend; set `0` only for an explicitly free/local
+model. Update it when the provider/model changes; historical ledger
+rows are not repriced.
+
+## 10. Secret scanning & incident response
+
+Safeguards in the repo:
+
+- **CI gitleaks** (`.github/workflows/ci.yml`, job `secret-scan`) scans
+  the full history on push/PR. `.gitleaks.toml` extends the upstream
+  default ruleset (`useDefault = true`) with **no allowlists, path
+  exclusions, or disabled rules** — deliberately, so nothing in the
+  config can hide a real secret. Committed templates
+  (`.env.example`, `backend/.env.example`) therefore keep
+  obviously-fake placeholders/empty values only; real values go in a
+  copied `.env` or the deployment's secret store.
+- **`.gitignore`** covers `.env` and every `.env.*` variant (except
+  `.env.example`), `.envrc`, private keys/certificates
+  (`*.pem`/`*.key`/`*.p12`/`*.pfx`/`*.keystore`/`*.jks`/`id_rsa*`/…),
+  credential JSON (`credentials*.json`, `service-account*.json`,
+  `google-services.json`, …), and local signing config
+  (`key.properties`, `local.properties`). Ignore rules only prevent
+  *new* accidental commits; they do nothing for a file already tracked
+  or already in history.
+- **Optional pre-commit hook** (`.pre-commit-config.yaml`): a local
+  system hook running `gitleaks protect --staged --redact` on staged
+  changes. It needs `pre-commit` and the `gitleaks` binary installed
+  locally (`pre-commit install` once); without the binary it fails
+  closed rather than passing. It is defense in depth only — CI is
+  authoritative, and `--no-verify` must not be used to push past a
+  finding.
+
+**GitGuardian status — not confirmed closed.** The only GitGuardian
+information available to this repo is the Dec 4 alerts; nothing in the
+repo, CI, or a clean gitleaks run confirms those incidents are closed,
+and this document does not claim closure. Closure can only be verified
+in GitGuardian itself (incident status after rotation/removal), by
+someone with access to that dashboard. Treat the Dec 4 alerts as open
+until that check is done and recorded.
+
+If a secret is (or may have been) committed, pushed, pasted into an
+issue/log, or flagged by gitleaks/GitGuardian:
+
+1. **Rotate/revoke first.** Assume anything that reached a remote,
+   fork, clone, CI log, or scanner is compromised. Issue a replacement
+   at the provider, deploy it via `.env`/secret store, then revoke the
+   old value. Deleting the file or rewriting history does not un-leak
+   it and is never a substitute for rotation.
+2. **Check for misuse** in the provider's usage/audit logs for the
+   exposure window; for this app also review `ai_usage_events`/metrics
+   for unexpected spend.
+3. **Remove it from the tree**, and if it is in history, coordinate a
+   history rewrite (e.g. `git filter-repo`) + force-push with everyone
+   who has clones/forks, knowing copies outside your control may
+   persist — which is why step 1 comes first.
+4. **Re-scan** (gitleaks full history; GitGuardian incident status in
+   its dashboard) and record what was rotated, when, and the scan
+   result. Only then mark an incident resolved, in the system that
+   raised it.
+5. For a proven false positive, fix the fixture to an obviously-fake
+   value in preference to an allowlist. Any allowlist ever added to
+   `.gitleaks.toml` must match the exact fake value (never a path,
+   directory, or value prefix) with the reason stated inline.

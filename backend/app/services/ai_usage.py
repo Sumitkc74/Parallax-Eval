@@ -10,8 +10,12 @@ exactly once by the monitored wrappers below:
   ``ai_usage_events`` table (experiment runs and standalone endpoints),
   giving persisted per-experiment and aggregate usage that survives
   restart/resume;
-* optional in-process daily caps (calls/tokens/cost) enforced before
-  dispatch. Per-experiment ``max_ai_calls`` budget enforcement stays in
+* optional DB-backed global daily caps (calls/tokens/cost), shared
+  across replicas: a conservative reservation is atomically charged to
+  ``ai_usage_daily_counters`` before dispatch and reconciled to actual
+  tokens/cost afterwards (released when an inner budget/limit blocks
+  before dispatch). Caps unset = no DB access at all. Per-experiment
+  ``max_ai_calls`` budget enforcement stays in
   ``ai_budget.BudgetTracker``; embedding requests now also acquire from
   that tracker when they run inside an experiment context.
 
@@ -23,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import math
 import threading
 import time
 import uuid
@@ -31,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Optional, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.core.config import settings
 from app.core.logging import logger
@@ -41,14 +46,33 @@ _BLOCKED_STATUSES = {"budget_blocked", "limit_blocked"}
 
 
 class AIUsageLimitError(RuntimeError):
-    """Daily AI usage cap reached; raised before dispatch (HTTP 429)."""
+    """Daily AI usage cap reached; raised before dispatch (HTTP 429).
+
+    Also raised (``status_code=503``, ``cap_unavailable=True``) when
+    caps are configured but the cap database cannot be reached: the
+    request fails closed and is not dispatched. The type name is kept
+    identical for both so existing callers that re-raise
+    ``AIUsageLimitError`` by name never swallow a cap outage as a
+    degradable provider error.
+    """
 
     status_code = 429
 
-    def __init__(self, message: str, *, attempts: int = 0, model: str = ""):
+    def __init__(
+        self,
+        message: str,
+        *,
+        attempts: int = 0,
+        model: str = "",
+        status_code: Optional[int] = None,
+        cap_unavailable: bool = False,
+    ):
         super().__init__(message)
         self.attempts = attempts
         self.model = model
+        if status_code is not None:
+            self.status_code = status_code
+        self.cap_unavailable = cap_unavailable
 
 
 @dataclass
@@ -137,11 +161,14 @@ class UsageRegistry:
             self._day_totals = {"calls": 0, "tokens": 0, "cost_usd": 0.0}
 
     def check_daily_caps(self) -> None:
-        """Raise before dispatch when a configured daily cap is reached.
+        """Local fast-path pre-check against this process's day totals.
 
-        In-process only: with multiple replicas each process enforces
-        its own share; the persisted ledger + alerts are the aggregate
-        source of truth. Caps are opt-in (None = disabled).
+        The authoritative global check is the DB reservation
+        (``reserve_daily_cap`` / ``reserve_daily_cap_sync``), which
+        counts every replica. This pre-check only avoids a DB round
+        trip when this process alone has already reached a cap (for
+        example usage recorded before caps were enabled that day).
+        Caps are opt-in (None = disabled).
         """
         max_calls = getattr(settings, "AI_USAGE_DAILY_MAX_CALLS", None)
         max_tokens = getattr(settings, "AI_USAGE_DAILY_MAX_TOKENS", None)
@@ -219,6 +246,580 @@ class UsageRegistry:
 
 
 registry = UsageRegistry()
+
+# --- DB-backed global daily caps ---------------------------------------
+#
+# One ai_usage_daily_counters row per UTC day, shared by every replica.
+# Before dispatch a reservation (1 call + conservative token/cost
+# estimate) is charged with a single conditional UPDATE, so concurrent
+# replicas cannot collectively pass a configured cap: the update only
+# applies while calls/tokens/cost stay within every configured cap.
+# After dispatch the reservation is reconciled to the actual reported
+# tokens/cost (delta may be negative); a call blocked before dispatch
+# by an inner budget/limit releases the whole reservation. Failures
+# with no reported usage reconcile tokens/cost to 0 but keep the call.
+# Cancellation (or a crash) after reserving leaves the estimate
+# charged for the rest of the UTC day -- dispatch/billing is unknown,
+# so caps fail closed rather than refunding; there is no expiry sweep.
+# A provider reporting actuals above the estimate (retries billed
+# separately, max_tokens ignored) can push the counter over a cap
+# after the fact; subsequent calls are then blocked.
+#
+# Estimates are deliberately conservative: prompt/input tokens are
+# bounded by UTF-8 byte length (+ fixed template overhead) and
+# generate adds the full max_tokens completion allowance, priced with
+# the gateway pricing table. A single call whose estimate alone
+# exceeds a token/cost cap is therefore blocked even if its actual
+# usage would have fit. Embedding cost uses
+# EMBEDDING_PRICE_PER_1K_TOKENS_USD; unset price reserves/records 0
+# (unknown, not free), so a cost cap cannot account embeddings until
+# a price is configured.
+#
+# When no cap is configured nothing here touches the DB (no session
+# factory resolution, no bridge thread). When caps are configured and
+# the DB is unreachable the request fails closed with
+# AIUsageLimitError(cap_unavailable=True) before dispatch.
+
+_RESERVATION_OVERHEAD_TOKENS = 64
+_SYNC_BRIDGE_TIMEOUT_SECONDS = 30.0
+_CAP_DB_RETRY_ATTEMPTS = 5
+
+
+def _daily_caps():
+    """(max_calls, max_tokens, max_cost_micro_usd); None = uncapped."""
+    max_calls = getattr(settings, "AI_USAGE_DAILY_MAX_CALLS", None)
+    max_tokens = getattr(settings, "AI_USAGE_DAILY_MAX_TOKENS", None)
+    max_cost = getattr(settings, "AI_USAGE_DAILY_MAX_COST_USD", None)
+    return (
+        int(max_calls) if max_calls is not None else None,
+        int(max_tokens) if max_tokens is not None else None,
+        int(round(float(max_cost) * 1_000_000)) if max_cost is not None else None,
+    )
+
+
+def daily_caps_configured() -> bool:
+    return any(cap is not None for cap in _daily_caps())
+
+
+def _utc_day() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _micro_ceil(cost_usd: float) -> int:
+    return max(0, math.ceil(round(float(cost_usd or 0.0) * 1_000_000, 6)))
+
+
+def _micro_round(cost_usd: float) -> int:
+    return max(0, int(round(float(cost_usd or 0.0) * 1_000_000)))
+
+
+def _embedding_price_per_1k() -> Optional[float]:
+    price = getattr(settings, "EMBEDDING_PRICE_PER_1K_TOKENS_USD", None)
+    if price is None:
+        return None
+    price = float(price)
+    # Config validation rejects negative/non-finite; a monkeypatched
+    # invalid price is treated as unconfigured rather than recorded.
+    return price if math.isfinite(price) and price > 0 else None
+
+
+def calculate_embedding_cost(tokens: int):
+    """(cost_usd, cost_estimated) for an embedding token count.
+
+    Unset/zero price -> (0.0, False): unknown or explicitly free.
+    A positive configured price -> cost from that price, flagged
+    estimated (operator pricing, not a provider invoice), whether or
+    not the token count itself was estimated.
+    """
+    price = _embedding_price_per_1k()
+    if price is None:
+        return 0.0, False
+    return round(max(0, int(tokens or 0)) / 1000.0 * price, 6), True
+
+
+def _embedding_reservation_cost_micro(est_tokens: int) -> int:
+    price = _embedding_price_per_1k()
+    if price is None:
+        return 0
+    return max(0, math.ceil(round(est_tokens / 1000.0 * price * 1_000_000, 6)))
+
+
+def _utf8_len(value: Any) -> int:
+    if value is None:
+        return 0
+    text = value if isinstance(value, str) else str(value)
+    return len(text.encode("utf-8", "ignore"))
+
+
+def _estimated_text_tokens(texts: Sequence[str]) -> int:
+    """Fallback recorded token estimate (~4 chars/token) when the
+    provider reports no usage. Flagged usage_estimated by callers."""
+    total = 0
+    for text in texts:
+        text = str(text or "")
+        if text:
+            total += max(1, math.ceil(len(text) / 4))
+    return total
+
+
+# Session-factory injection: per-provider constructor argument wins,
+# then this process-wide override, then the app async_session_maker
+# (read dynamically so tests/deployments swapping it are honoured).
+_cap_session_factory_override: Any = None
+
+
+def set_daily_cap_session_factory(session_factory: Any) -> Any:
+    """Set/clear (None) the process-wide cap session factory.
+
+    Returns the previous override. The factory must return an async
+    context manager yielding an AsyncSession (async_sessionmaker).
+    """
+    global _cap_session_factory_override
+    previous = _cap_session_factory_override
+    _cap_session_factory_override = session_factory
+    return previous
+
+
+def _explicit_cap_session_factory(session_factory: Any) -> Any:
+    if session_factory is not None:
+        return session_factory
+    return _cap_session_factory_override
+
+
+def _default_cap_session_factory() -> Any:
+    from app.core import database
+
+    return database.async_session_maker
+
+
+# Dedicated engine for the synchronous embedding path when no factory
+# is injected: the app engine's pooled connections belong to the main
+# event loop and must not be used from the bridge loop, so the bridge
+# owns an engine created in its own loop from DATABASE_URL. A
+# file/PG database is shared with other replicas as intended; an
+# in-memory SQLite DATABASE_URL is a separate empty database here and
+# caps fail closed (inject a factory to share an in-memory DB).
+_dedicated_sync_engine: Any = None
+_dedicated_sync_factory: Any = None
+_dedicated_sync_url: Optional[str] = None
+
+
+async def _dedicated_sync_session_factory() -> Any:
+    """Bridge-loop only: session factory on a bridge-owned engine."""
+    global _dedicated_sync_engine, _dedicated_sync_factory, _dedicated_sync_url
+    url = settings.DATABASE_URL
+    if _dedicated_sync_factory is not None and url == _dedicated_sync_url:
+        return _dedicated_sync_factory
+    if _dedicated_sync_engine is not None:
+        await _dedicated_sync_engine.dispose()
+    from sqlalchemy import event
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    connect_args: Dict[str, Any] = {}
+    if url.startswith("sqlite"):
+        connect_args = {"check_same_thread": False, "timeout": 30.0}
+    engine = create_async_engine(url, connect_args=connect_args)
+    if url.startswith("sqlite"):
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def _cap_sqlite_pragma(dbapi_connection, _record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA busy_timeout=30000;")
+            cursor.execute("PRAGMA foreign_keys=ON;")
+            cursor.close()
+
+    _dedicated_sync_engine = engine
+    _dedicated_sync_factory = async_sessionmaker(
+        bind=engine, expire_on_commit=False, autoflush=False
+    )
+    _dedicated_sync_url = url
+    return _dedicated_sync_factory
+
+
+class _SyncCapBridge:
+    """Persistent daemon thread + event loop running cap DB work for
+    the synchronous embedding path. Started lazily, only when caps
+    are configured and a sync embed actually reserves."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._thread: Optional[threading.Thread] = None
+
+    def _ensure_started(self) -> asyncio.AbstractEventLoop:
+        with self._lock:
+            if self._loop is not None and self._loop.is_running():
+                return self._loop
+            loop = asyncio.new_event_loop()
+            ready = threading.Event()
+
+            def _run() -> None:
+                asyncio.set_event_loop(loop)
+                ready.set()
+                loop.run_forever()
+
+            thread = threading.Thread(
+                target=_run, name="ai-usage-cap-bridge", daemon=True
+            )
+            thread.start()
+            ready.wait(timeout=5.0)
+            self._loop, self._thread = loop, thread
+            return loop
+
+    def run(self, coro_factory, timeout: float = _SYNC_BRIDGE_TIMEOUT_SECONDS):
+        loop = self._ensure_started()
+        future = asyncio.run_coroutine_threadsafe(coro_factory(), loop)
+        try:
+            return future.result(timeout)
+        except TimeoutError:
+            future.cancel()
+            raise
+
+
+_sync_bridge_instance: Optional[_SyncCapBridge] = None
+_sync_bridge_lock = threading.Lock()
+
+
+def _sync_bridge() -> _SyncCapBridge:
+    global _sync_bridge_instance
+    with _sync_bridge_lock:
+        if _sync_bridge_instance is None:
+            _sync_bridge_instance = _SyncCapBridge()
+        return _sync_bridge_instance
+
+
+def _is_transient_cap_db_error(exc: BaseException) -> bool:
+    message = f"{type(exc).__name__}: {exc}".lower()
+    return any(
+        marker in message
+        for marker in ("locked", "busy", "deadlock", "serialization",
+                       "could not serialize")
+    )
+
+
+def _cap_unavailable_error(exc: BaseException) -> AIUsageLimitError:
+    return AIUsageLimitError(
+        f"Daily AI cap check unavailable ({type(exc).__name__}); "
+        "request not dispatched.",
+        status_code=503,
+        cap_unavailable=True,
+    )
+
+
+def _cap_exceeded_message(row, caps, est_tokens: int, est_cost_micro: int) -> str:
+    max_calls, max_tokens, max_cost_micro = caps
+    calls, tokens, cost_micro = row if row is not None else (0, 0, 0)
+    parts = []
+    if max_calls is not None and int(calls) + 1 > max_calls:
+        parts.append(f"calls {int(calls)}+1/{max_calls}")
+    if max_tokens is not None and int(tokens) + est_tokens > max_tokens:
+        parts.append(f"tokens {int(tokens)}+{est_tokens}/{max_tokens}")
+    if max_cost_micro is not None and int(cost_micro) + est_cost_micro > max_cost_micro:
+        parts.append(
+            f"cost ${int(cost_micro) / 1_000_000:.4f}"
+            f"+${est_cost_micro / 1_000_000:.4f}"
+            f"/${max_cost_micro / 1_000_000:.4f}"
+        )
+    detail = "; ".join(parts) if parts else "reservation exceeds configured cap"
+    return f"Daily AI cap reached ({detail}); request not dispatched."
+
+
+async def _reserve_in_db(factory, *, day, est_tokens, est_cost_micro, caps) -> None:
+    from app.models.ai_usage import AIUsageDailyCounter as C
+
+    max_calls, max_tokens, max_cost_micro = caps
+    last_exc: Optional[BaseException] = None
+    for attempt in range(_CAP_DB_RETRY_ATTEMPTS):
+        try:
+            async with factory() as session:
+                now = datetime.now(timezone.utc)
+                bind = session.get_bind()
+                dialect = bind.dialect.name if bind is not None else ""
+                values = dict(
+                    day=day, calls=0, tokens=0, cost_micro_usd=0,
+                    created_at=now, updated_at=now,
+                )
+                if dialect == "postgresql":
+                    from sqlalchemy.dialects.postgresql import insert as _insert
+                    stmt = _insert(C).values(**values).on_conflict_do_nothing(
+                        index_elements=["day"]
+                    )
+                elif dialect == "sqlite":
+                    from sqlalchemy.dialects.sqlite import insert as _insert
+                    stmt = _insert(C).values(**values).on_conflict_do_nothing(
+                        index_elements=["day"]
+                    )
+                else:
+                    raise RuntimeError(
+                        f"unsupported database dialect {dialect!r} for "
+                        "daily AI caps (postgresql/sqlite only)"
+                    )
+                await session.execute(stmt)
+                conditions = [C.day == day]
+                if max_calls is not None:
+                    conditions.append(C.calls + 1 <= max_calls)
+                if max_tokens is not None:
+                    conditions.append(C.tokens + est_tokens <= max_tokens)
+                if max_cost_micro is not None:
+                    conditions.append(
+                        C.cost_micro_usd + est_cost_micro <= max_cost_micro
+                    )
+                result = await session.execute(
+                    update(C).where(*conditions).values(
+                        calls=C.calls + 1,
+                        tokens=C.tokens + est_tokens,
+                        cost_micro_usd=C.cost_micro_usd + est_cost_micro,
+                        updated_at=now,
+                    )
+                )
+                if result.rowcount == 1:
+                    await session.commit()
+                    return
+                row = (await session.execute(
+                    select(C.calls, C.tokens, C.cost_micro_usd)
+                    .where(C.day == day)
+                )).first()
+                await session.rollback()
+                raise AIUsageLimitError(
+                    _cap_exceeded_message(row, caps, est_tokens, est_cost_micro)
+                )
+        except AIUsageLimitError:
+            raise
+        except Exception as exc:  # DB down / locked / missing table
+            last_exc = exc
+            if attempt + 1 < _CAP_DB_RETRY_ATTEMPTS and _is_transient_cap_db_error(exc):
+                await asyncio.sleep(0.02 * (attempt + 1))
+                continue
+            break
+    raise _cap_unavailable_error(last_exc) from last_exc
+
+
+async def _settle_in_db(factory, *, day, delta_calls, delta_tokens,
+                        delta_cost_micro) -> None:
+    if delta_calls == 0 and delta_tokens == 0 and delta_cost_micro == 0:
+        return
+    from app.models.ai_usage import AIUsageDailyCounter as C
+
+    last_exc: Optional[BaseException] = None
+    for attempt in range(_CAP_DB_RETRY_ATTEMPTS):
+        try:
+            async with factory() as session:
+                result = await session.execute(
+                    update(C).where(C.day == day).values(
+                        calls=C.calls + delta_calls,
+                        tokens=C.tokens + delta_tokens,
+                        cost_micro_usd=C.cost_micro_usd + delta_cost_micro,
+                        updated_at=datetime.now(timezone.utc),
+                    )
+                )
+                if result.rowcount == 1:
+                    await session.commit()
+                    return
+                await session.rollback()
+                raise LookupError(f"daily AI counter row missing for {day}")
+        except Exception as exc:
+            last_exc = exc
+            if attempt + 1 < _CAP_DB_RETRY_ATTEMPTS and _is_transient_cap_db_error(exc):
+                await asyncio.sleep(0.02 * (attempt + 1))
+                continue
+            break
+    raise last_exc  # type: ignore[misc]
+
+
+@dataclass
+class DailyCapReservation:
+    """A charged reservation; settle/release exactly once (idempotent).
+
+    ``_session_factory=None`` means the dedicated sync-bridge factory
+    (only produced by ``reserve_daily_cap_sync`` without injection).
+    Settle failures are logged, never raised into dispatched work:
+    the estimate simply remains charged for the day.
+    """
+
+    day: str
+    est_tokens: int
+    est_cost_micro_usd: int
+    _session_factory: Any = None
+    _settled: bool = field(default=False, repr=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    @property
+    def settled(self) -> bool:
+        with self._lock:
+            return self._settled
+
+    def _claim_settle(self) -> bool:
+        with self._lock:
+            if self._settled:
+                return False
+            self._settled = True
+            return True
+
+    def abandon(self) -> None:
+        """Mark settled without reconciling (cancellation: the
+        estimate remains charged, fail-closed)."""
+        self._claim_settle()
+
+    async def _settle(self, actual_tokens: int, actual_cost_micro: int,
+                      release_call: bool) -> None:
+        if not self._claim_settle():
+            return
+        try:
+            factory = self._session_factory
+            if factory is None:
+                factory = await _dedicated_sync_session_factory()
+            await _settle_in_db(
+                factory,
+                day=self.day,
+                delta_calls=-1 if release_call else 0,
+                delta_tokens=int(actual_tokens) - self.est_tokens,
+                delta_cost_micro=int(actual_cost_micro) - self.est_cost_micro_usd,
+            )
+        except Exception:
+            logger.warning(
+                "AI daily cap reconcile failed for %s; reservation "
+                "estimate remains charged", self.day,
+            )
+
+    async def settle_async(self, *, actual_tokens: int = 0,
+                           actual_cost_usd: float = 0.0,
+                           release_call: bool = False) -> None:
+        await self._settle(
+            max(0, int(actual_tokens or 0)),
+            _micro_round(actual_cost_usd),
+            release_call,
+        )
+
+    async def release_async(self) -> None:
+        """Undo the whole reservation (blocked before dispatch)."""
+        await self.settle_async(release_call=True)
+
+    def settle_sync(self, *, actual_tokens: int = 0,
+                    actual_cost_usd: float = 0.0,
+                    release_call: bool = False) -> None:
+        if self.settled:
+            return
+        try:
+            _sync_bridge().run(
+                lambda: self.settle_async(
+                    actual_tokens=actual_tokens,
+                    actual_cost_usd=actual_cost_usd,
+                    release_call=release_call,
+                )
+            )
+        except Exception:
+            logger.warning(
+                "AI daily cap reconcile failed for %s; reservation "
+                "estimate remains charged", self.day,
+            )
+
+    def release_sync(self) -> None:
+        self.settle_sync(release_call=True)
+
+
+async def reserve_daily_cap(
+    *,
+    est_tokens: int,
+    est_cost_usd: Optional[float] = None,
+    est_cost_micro_usd: Optional[int] = None,
+    session_factory: Any = None,
+) -> Optional[DailyCapReservation]:
+    """Atomically reserve 1 call + estimate against today's caps.
+
+    Returns None (no DB access) when no cap is configured. Raises
+    AIUsageLimitError when a cap would be exceeded, or with
+    ``cap_unavailable=True`` when the cap DB cannot be reached.
+    """
+    caps = _daily_caps()
+    if all(cap is None for cap in caps):
+        return None
+    est_tokens = max(0, int(est_tokens or 0))
+    est_micro = (
+        max(0, int(est_cost_micro_usd))
+        if est_cost_micro_usd is not None
+        else _micro_ceil(est_cost_usd or 0.0)
+    )
+    try:
+        factory = _explicit_cap_session_factory(session_factory) \
+            or _default_cap_session_factory()
+    except Exception as exc:
+        raise _cap_unavailable_error(exc) from exc
+    day = _utc_day()
+    await _reserve_in_db(
+        factory, day=day, est_tokens=est_tokens,
+        est_cost_micro=est_micro, caps=caps,
+    )
+    return DailyCapReservation(day, est_tokens, est_micro, _session_factory=factory)
+
+
+def reserve_daily_cap_sync(
+    *,
+    est_tokens: int,
+    est_cost_usd: Optional[float] = None,
+    est_cost_micro_usd: Optional[int] = None,
+    session_factory: Any = None,
+) -> Optional[DailyCapReservation]:
+    """Synchronous reserve_daily_cap for the embedding path.
+
+    Runs the same atomic reservation on the bridge loop; an injected
+    factory is used as-is there, otherwise a bridge-owned engine on
+    DATABASE_URL. Same None / fail-closed semantics.
+    """
+    caps = _daily_caps()
+    if all(cap is None for cap in caps):
+        return None
+    est_tokens = max(0, int(est_tokens or 0))
+    est_micro = (
+        max(0, int(est_cost_micro_usd))
+        if est_cost_micro_usd is not None
+        else _micro_ceil(est_cost_usd or 0.0)
+    )
+    explicit = _explicit_cap_session_factory(session_factory)
+    day = _utc_day()
+
+    async def _do_reserve() -> DailyCapReservation:
+        factory = explicit or await _dedicated_sync_session_factory()
+        await _reserve_in_db(
+            factory, day=day, est_tokens=est_tokens,
+            est_cost_micro=est_micro, caps=caps,
+        )
+        return DailyCapReservation(
+            day, est_tokens, est_micro, _session_factory=explicit
+        )
+
+    try:
+        return _sync_bridge().run(_do_reserve)
+    except AIUsageLimitError:
+        raise
+    except Exception as exc:
+        raise _cap_unavailable_error(exc) from exc
+
+
+def _generate_reservation_estimate(args, kwargs, model):
+    """(est_tokens, est_cost_micro) for a generate call.
+
+    Prompt/system bounded by UTF-8 bytes + template overhead, plus
+    the full max_tokens completion allowance, priced via the gateway
+    table (unknown models at fallback pricing, mock/local at 0).
+    Only the lengths are read; prompt text is never stored/logged.
+    """
+    prompt = kwargs.get("prompt", args[0] if len(args) > 0 else "")
+    system = kwargs.get("system_prompt", args[4] if len(args) > 4 else None)
+    raw_max = kwargs.get("max_tokens", args[3] if len(args) > 3 else 512)
+    try:
+        max_tokens = int(raw_max)
+    except (TypeError, ValueError):
+        max_tokens = 512
+    if max_tokens < 1:
+        max_tokens = 512
+    max_tokens = min(max_tokens, 100_000_000)
+    est_prompt = (
+        _utf8_len(prompt) + _utf8_len(system) + _RESERVATION_OVERHEAD_TOKENS
+    )
+    from app.services.llm_gateway import calculate_token_cost
+
+    est_cost = calculate_token_cost(str(model or ""), est_prompt, max_tokens)
+    return est_prompt + max_tokens, _micro_ceil(est_cost)
 
 
 class UsageRecorder:
@@ -362,15 +963,22 @@ def _status_for_error(exc: BaseException) -> str:
 
 
 class MonitoredProvider:
-    """Generate wrapper recording each logical call exactly once."""
+    """Generate wrapper recording each logical call exactly once.
+
+    ``cap_session_factory`` injects the daily-cap DB session factory
+    (tests / non-default DB); None uses the process override or the
+    app session maker. Ignored entirely when no cap is configured.
+    """
 
     _is_monitored = True
 
-    def __init__(self, provider: Any, role: Optional[str] = None):
+    def __init__(self, provider: Any, role: Optional[str] = None,
+                 cap_session_factory: Any = None):
         # Never double-wrap: an already-monitored provider records itself.
         self._provider = getattr(provider, "_provider", provider) \
             if getattr(provider, "_is_monitored", False) else provider
         self._role = role
+        self._cap_session_factory = cap_session_factory
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._provider, name)
@@ -380,8 +988,18 @@ class MonitoredProvider:
             or (current_context().role if current_context() else None) or "unknown"
         model = kwargs.get("model") or (args[1] if len(args) > 1 else None) or ""
         start = time.perf_counter()
+        reservation: Optional[DailyCapReservation] = None
         try:
             registry.check_daily_caps()
+            if daily_caps_configured():
+                est_tokens, est_cost_micro = _generate_reservation_estimate(
+                    args, kwargs, model
+                )
+                reservation = await reserve_daily_cap(
+                    est_tokens=est_tokens,
+                    est_cost_micro_usd=est_cost_micro,
+                    session_factory=self._cap_session_factory,
+                )
         except AIUsageLimitError as exc:
             _record_event(
                 role=role, operation="generate",
@@ -390,27 +1008,65 @@ class MonitoredProvider:
                 error_type=type(exc).__name__,
             )
             raise
-        try:
-            resp = await self._provider.generate(*args, **kwargs)
         except Exception as exc:
-            status = _status_for_error(exc)
+            # Cap estimation/reservation infrastructure failure:
+            # fail closed before dispatch, explicitly.
             _record_event(
                 role=role, operation="generate",
-                provider=infer_provider(
-                    str(getattr(exc, "model", "") or model),
-                    getattr(exc, "provider", None),
-                ),
-                model=str(getattr(exc, "model", "") or model),
-                status=status,
-                attempts=int(getattr(exc, "attempts", 1) or 1)
-                if status not in _BLOCKED_STATUSES else 0,
-                prompt_tokens=int(getattr(exc, "prompt_tokens", 0) or 0),
-                completion_tokens=int(getattr(exc, "completion_tokens", 0) or 0),
-                cost_usd=float(getattr(exc, "cost_usd", 0.0) or 0.0),
-                latency_ms=int((time.perf_counter() - start) * 1000),
+                provider=infer_provider(str(model)), model=str(model),
+                status="limit_blocked", attempts=0,
                 error_type=type(exc).__name__,
             )
+            raise _cap_unavailable_error(exc) from exc
+        try:
+            resp = await self._provider.generate(*args, **kwargs)
+        except BaseException as exc:
+            if isinstance(exc, Exception):
+                status = _status_for_error(exc)
+                prompt_tokens = int(getattr(exc, "prompt_tokens", 0) or 0)
+                completion_tokens = int(
+                    getattr(exc, "completion_tokens", 0) or 0
+                )
+                cost_usd = float(getattr(exc, "cost_usd", 0.0) or 0.0)
+                _record_event(
+                    role=role, operation="generate",
+                    provider=infer_provider(
+                        str(getattr(exc, "model", "") or model),
+                        getattr(exc, "provider", None),
+                    ),
+                    model=str(getattr(exc, "model", "") or model),
+                    status=status,
+                    attempts=int(getattr(exc, "attempts", 1) or 1)
+                    if status not in _BLOCKED_STATUSES else 0,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    cost_usd=cost_usd,
+                    latency_ms=int((time.perf_counter() - start) * 1000),
+                    error_type=type(exc).__name__,
+                )
+                if reservation is not None:
+                    if status in _BLOCKED_STATUSES:
+                        # Inner budget/limit stopped it pre-dispatch.
+                        await reservation.release_async()
+                    else:
+                        await reservation.settle_async(
+                            actual_tokens=prompt_tokens + completion_tokens,
+                            actual_cost_usd=cost_usd,
+                        )
+            elif reservation is not None:
+                # Cancellation: dispatch/billing unknown, keep the
+                # reservation charged (fail-closed), as before no
+                # ledger event is recorded for a cancelled call.
+                reservation.abandon()
             raise
+        prompt_tokens = int(getattr(resp, "prompt_tokens", 0) or 0)
+        completion_tokens = int(getattr(resp, "completion_tokens", 0) or 0)
+        cost_usd = float(getattr(resp, "cost_usd", 0.0) or 0.0)
+        if reservation is not None:
+            await reservation.settle_async(
+                actual_tokens=prompt_tokens + completion_tokens,
+                actual_cost_usd=cost_usd,
+            )
         _record_event(
             role=role, operation="generate",
             provider=infer_provider(
@@ -420,9 +1076,9 @@ class MonitoredProvider:
             model=str(getattr(resp, "model", "") or model),
             status="success",
             attempts=int(getattr(resp, "attempts", 1) or 1),
-            prompt_tokens=int(getattr(resp, "prompt_tokens", 0) or 0),
-            completion_tokens=int(getattr(resp, "completion_tokens", 0) or 0),
-            cost_usd=float(getattr(resp, "cost_usd", 0.0) or 0.0),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cost_usd=cost_usd,
             latency_ms=int(getattr(resp, "latency_ms", 0) or 0)
             or int((time.perf_counter() - start) * 1000),
             usage_estimated=bool(getattr(resp, "usage_estimated", False)),
@@ -431,21 +1087,32 @@ class MonitoredProvider:
         return resp
 
 
-def monitored(provider: Any, role: Optional[str] = None) -> MonitoredProvider:
+def monitored(provider: Any, role: Optional[str] = None,
+              cap_session_factory: Any = None) -> MonitoredProvider:
     if getattr(provider, "_is_monitored", False):
         return provider  # type: ignore[return-value]
-    return MonitoredProvider(provider, role=role)
+    return MonitoredProvider(
+        provider, role=role, cap_session_factory=cap_session_factory
+    )
 
 
 class MonitoredEmbeddingProvider:
-    """Embedding wrapper: one event per request, input_count = texts."""
+    """Embedding wrapper: one event per request, input_count = texts.
+
+    Cost comes from EMBEDDING_PRICE_PER_1K_TOKENS_USD (see
+    calculate_embedding_cost); tokens are provider-reported when
+    available, else a flagged chars/4 estimate. Daily caps reserve
+    via the sync bridge before dispatch and reconcile afterwards.
+    """
 
     _is_monitored = True
 
-    def __init__(self, provider: Any, role: Optional[str] = None):
+    def __init__(self, provider: Any, role: Optional[str] = None,
+                 cap_session_factory: Any = None):
         self._provider = getattr(provider, "_provider", provider) \
             if getattr(provider, "_is_monitored", False) else provider
         self._role = role
+        self._cap_session_factory = cap_session_factory
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._provider, name)
@@ -462,12 +1129,28 @@ class MonitoredEmbeddingProvider:
         role = self._role or (ctx.role if ctx else None) or "embedding"
         model = self.model
         start = time.perf_counter()
+        reservation: Optional[DailyCapReservation] = None
         try:
             registry.check_daily_caps()
+            if daily_caps_configured():
+                est_tokens = (
+                    sum(_utf8_len(text) for text in inputs)
+                    + _RESERVATION_OVERHEAD_TOKENS
+                )
+                reservation = reserve_daily_cap_sync(
+                    est_tokens=est_tokens,
+                    est_cost_micro_usd=_embedding_reservation_cost_micro(
+                        est_tokens
+                    ),
+                    session_factory=self._cap_session_factory,
+                )
             # Inside an experiment, embeddings count against max_ai_calls.
             if ctx is not None and ctx.budget_tracker is not None:
                 ctx.budget_tracker.acquire_sync()
         except Exception as exc:
+            if reservation is not None:
+                # Budget blocked after reserving: not dispatched.
+                reservation.release_sync()
             _record_event(
                 role=role, operation="embedding", provider="embedding",
                 model=model, status=_status_for_error(exc), attempts=0,
@@ -485,34 +1168,63 @@ class MonitoredEmbeddingProvider:
             status = _status_for_error(exc)
             if status == "error" and "429" in str(exc):
                 status = "quota"
+            prompt_tokens = int(getattr(exc, "prompt_tokens", 0) or 0)
+            cost_usd = float(getattr(exc, "cost_usd", 0.0) or 0.0)
             _record_event(
                 role=role, operation="embedding", provider="embedding",
                 model=model, status=status, attempts=1,
-                input_count=len(inputs),
+                input_count=len(inputs), prompt_tokens=prompt_tokens,
+                cost_usd=cost_usd,
                 latency_ms=int((time.perf_counter() - start) * 1000),
                 error_type=type(exc).__name__,
             )
+            if reservation is not None:
+                if status in _BLOCKED_STATUSES:
+                    reservation.release_sync()
+                else:
+                    reservation.settle_sync(
+                        actual_tokens=prompt_tokens,
+                        actual_cost_usd=cost_usd,
+                    )
             # Embedding quota inside an experiment stops remaining work
             # like generate quota instead of silently degrading.
             if status == "quota" and ctx is not None and ctx.budget_tracker is not None:
                 raise ctx.budget_tracker.note_quota_error(exc) from exc
             raise
-        prompt_tokens = int(usage.get("prompt_tokens") or usage.get("total_tokens") or 0)
+        raw_tokens = None
+        if isinstance(usage, dict):
+            raw_tokens = usage.get("prompt_tokens", usage.get("total_tokens"))
+        if isinstance(raw_tokens, int) and not isinstance(raw_tokens, bool) \
+                and raw_tokens >= 0:
+            prompt_tokens = raw_tokens
+            usage_estimated = False
+        else:
+            prompt_tokens = _estimated_text_tokens(inputs)
+            usage_estimated = True
+        cost_usd, cost_estimated = calculate_embedding_cost(prompt_tokens)
+        if reservation is not None:
+            reservation.settle_sync(
+                actual_tokens=prompt_tokens, actual_cost_usd=cost_usd
+            )
         _record_event(
             role=role, operation="embedding", provider="embedding",
             model=model, status="success", attempts=1,
             input_count=len(inputs), prompt_tokens=prompt_tokens,
+            cost_usd=cost_usd,
             latency_ms=int((time.perf_counter() - start) * 1000),
-            usage_estimated=not bool(usage),
+            usage_estimated=usage_estimated,
+            cost_estimated=cost_estimated,
         )
         return vectors
 
 
-def monitored_embedding(provider: Any, role: Optional[str] = None) -> Any:
+def monitored_embedding(provider: Any, role: Optional[str] = None,
+                        cap_session_factory: Any = None) -> Any:
     if provider is None or getattr(provider, "_is_monitored", False):
         return provider
-    return MonitoredEmbeddingProvider(provider, role=role)
-
+    return MonitoredEmbeddingProvider(
+        provider, role=role, cap_session_factory=cap_session_factory
+    )
 
 # --- Aggregation helpers (persisted ledger) ------------------------------
 

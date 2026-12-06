@@ -1,3 +1,4 @@
+import math
 from typing import List, Optional
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -54,6 +55,13 @@ class Settings(BaseSettings):
     EMBEDDING_BASE_URL: str = ""
     EMBEDDING_API_KEY: str = ""
     EMBEDDING_TIMEOUT_SECONDS: float = 10.0
+    # Operator-supplied embedding price, USD per 1,000 tokens, applied
+    # to the single configured embedding model. None (default) = price
+    # unknown: embedding cost is recorded as 0 (unknown, not free).
+    # 0 = explicitly free/local. A positive price makes recorded
+    # embedding cost an estimate (cost_estimated=True), never an
+    # invoice amount. See app.services.ai_usage.calculate_embedding_cost.
+    EMBEDDING_PRICE_PER_1K_TOKENS_USD: Optional[float] = None
     # Optional semantic guardrail check (embedding cosine vs harmful
     # exemplars) layered after the lexical guardrails. Off by default;
     # requires a configured embedding provider. SEMANTIC_GUARDRAIL_MODEL
@@ -97,9 +105,13 @@ class Settings(BaseSettings):
 
     # AI usage monitoring / handling. Every generate + embedding request
     # is recorded in ai_usage_events and in-process counters (see
-    # app.services.ai_usage). Daily caps are opt-in, enforced in-process
-    # before dispatch (per replica); None disables. Alert thresholds
-    # evaluate the persisted last-24h ledger in /metrics + Prometheus.
+    # app.services.ai_usage). Daily caps are opt-in (None disables) and
+    # DB-backed/global across replicas: a reservation is atomically
+    # charged to ai_usage_daily_counters before dispatch and reconciled
+    # to actual tokens/cost afterwards. When any cap is configured the
+    # database must be reachable or requests fail closed. Alert
+    # thresholds evaluate the persisted last-24h ledger in /metrics +
+    # Prometheus.
     AI_USAGE_DAILY_MAX_CALLS: Optional[int] = None
     AI_USAGE_DAILY_MAX_TOKENS: Optional[int] = None
     AI_USAGE_DAILY_MAX_COST_USD: Optional[float] = None
@@ -270,6 +282,25 @@ class Settings(BaseSettings):
         if float(value) <= 0:
             raise ValueError("EMBEDDING_TIMEOUT_SECONDS must be > 0")
         return float(value)
+
+    @field_validator("EMBEDDING_PRICE_PER_1K_TOKENS_USD", mode="before")
+    @classmethod
+    def _empty_embedding_price(cls, value):
+        # Compose forwards an unset price as an empty string.
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("EMBEDDING_PRICE_PER_1K_TOKENS_USD")
+    @classmethod
+    def _validate_embedding_price(cls, value: Optional[float]) -> Optional[float]:
+        if value is None:
+            return None
+        price = float(value)
+        if not math.isfinite(price) or price < 0:
+            raise ValueError(
+                "EMBEDDING_PRICE_PER_1K_TOKENS_USD must be a finite "
+                "number >= 0 or unset"
+            )
+        return price
 
     @field_validator("QUEUE_BACKEND")
     @classmethod

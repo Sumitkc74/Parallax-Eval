@@ -6,7 +6,7 @@ from app.models.response import ModelResponse
 from app.models.evaluation import AutomatedEvaluation
 from app.models.annotation import HumanAnnotation
 from app.models.red_team_attempt import RedTeamAttempt
-from app.models.ai_usage import AIUsageEvent
+from app.models.ai_usage import AIUsageDailyCounter, AIUsageEvent
 
 __all__ = [
     "Base",
@@ -20,5 +20,6 @@ __all__ = [
     "HumanAnnotation",
     "RedTeamAttempt",
     "AIUsageEvent",
+    "AIUsageDailyCounter",
 ]
 

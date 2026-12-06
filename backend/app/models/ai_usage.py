@@ -1,6 +1,9 @@
 from typing import Optional
 
-from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String
+from sqlalchemy import (
+    BigInteger, Boolean, CheckConstraint, Float, ForeignKey, Index,
+    Integer, String,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -48,3 +51,34 @@ class AIUsageEvent(Base, UUIDMixin, TimestampMixin):
     cost_estimated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # Exception class name only; never the message (may echo provider data).
     error_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+
+
+class AIUsageDailyCounter(Base, TimestampMixin):
+    """Global daily AI-cap counter: one row per UTC day, all replicas.
+
+    ``calls``/``tokens``/``cost_micro_usd`` hold committed actuals plus
+    in-flight reservations (conservative estimates charged atomically
+    before dispatch, reconciled to actuals afterwards; see
+    ``app.services.ai_usage``). Cost is integer micro-USD so cap
+    arithmetic is exact on PostgreSQL and SQLite. Rows are never
+    updated after their UTC day except by a late reconcile of a
+    reservation made that day; old rows are kept for audit and may be
+    pruned by operators.
+    """
+
+    __tablename__ = "ai_usage_daily_counters"
+    __table_args__ = (
+        CheckConstraint("calls >= 0", name="ck_ai_usage_daily_calls_nonneg"),
+        CheckConstraint("tokens >= 0", name="ck_ai_usage_daily_tokens_nonneg"),
+        CheckConstraint(
+            "cost_micro_usd >= 0", name="ck_ai_usage_daily_cost_nonneg"
+        ),
+    )
+
+    # UTC calendar day, ISO format (YYYY-MM-DD).
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    calls: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    cost_micro_usd: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0
+    )
