@@ -135,7 +135,7 @@ class _DataConsentDialogState extends State<DataConsentDialog> {
         ),
         ElevatedButton.icon(
           style: ElevatedButton.styleFrom(
-            backgroundColor: _canProceed ? (isDark ? const Color(0xFF3B82F6) : const Color(0xFF1E3A8A)) : Colors.grey,
+            backgroundColor: _canProceed ? (isDark ? const Color(0xFF2563EB) : const Color(0xFF1E3A8A)) : Colors.grey,
             foregroundColor: Colors.white,
           ),
           icon: const Icon(Icons.check, size: 16),

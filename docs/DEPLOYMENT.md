@@ -318,3 +318,27 @@ issue/log, or flagged by gitleaks/GitGuardian:
    value in preference to an allowlist. Any allowlist ever added to
    `.gitleaks.toml` must match the exact fake value (never a path,
    directory, or value prefix) with the reason stated inline.
+
+## 11. Android release signing & cleartext
+
+Android release artifacts are never signed with the debug keys, and
+no keystore or signing secret lives in this repo. A release build
+takes one complete signing set — either the
+`ANDROID_KEYSTORE_PATH` / `ANDROID_KEYSTORE_PASSWORD` /
+`ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` environment variables
+(injected from the CI secret store), or a gitignored
+`mobile/android/key.properties` copied from
+`mobile/android/key.properties.example`. With no set, an incomplete
+set, or a missing keystore file, release packaging fails closed
+with an error naming what is missing; debug/profile builds are
+unaffected. If a keystore or signing password is ever committed or
+leaked, treat it as compromised per §10 (a leaked upload key also
+needs the store's key-reset process; deleting the file is not
+enough).
+
+Cleartext HTTP on Android is scoped in every build type (debug,
+profile, release) by
+`mobile/android/app/src/main/res/xml/network_security_config.xml`:
+HTTP only to `10.0.2.2`, `127.0.0.1` and `localhost`; every other
+host must use HTTPS. See `mobile/README.md` for the local-only
+debug override for a LAN backend.

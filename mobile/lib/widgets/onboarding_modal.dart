@@ -102,7 +102,7 @@ class _OnboardingModalState extends State<OnboardingModal> {
     final textMuted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF5A6675);
     final footerBg = isDark ? const Color(0xFF19202B) : const Color(0xFFFDFDFD);
     final footerBorder = isDark ? const Color(0xFF2E3B4E) : const Color(0xFFEAEAEA);
-    final primaryBtnBg = isDark ? const Color(0xFF3B82F6) : const Color(0xFF1A283B);
+    final primaryBtnBg = isDark ? const Color(0xFF2563EB) : const Color(0xFF1A283B);
 
     return Dialog(
       backgroundColor: Colors.transparent,

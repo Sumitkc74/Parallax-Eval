@@ -73,7 +73,7 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
       if (!mounted) return;
       setState(() => _isSubmitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error saving annotation: $e'), backgroundColor: Colors.red),
+        SnackBar(content: Text('Error saving annotation: $e'), backgroundColor: Colors.red.shade800),
       );
     }
   }
@@ -115,7 +115,7 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.check_circle_outline, size: 72, color: Colors.green),
+            Icon(Icons.check_circle_outline, size: 72, color: AppThemeColors.successText(context)),
             const SizedBox(height: 16),
             const Text(
               'Review Queue Completed!',
@@ -126,7 +126,7 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
               'You annotated $_reviewedCount response${_reviewedCount == 1 ? '' : 's'}. '
               'Re-annotating as the same annotator corrects your earlier label.',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 14, color: Colors.grey),
+              style: TextStyle(fontSize: 14, color: AppThemeColors.textMuted(context)),
             ),
             const SizedBox(height: 24),
             ElevatedButton.icon(
@@ -156,7 +156,7 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
 
     return Column(
       children: [
-        LinearProgressIndicator(value: progress, minHeight: 6, color: Colors.indigo, backgroundColor: Colors.indigo.shade50),
+        LinearProgressIndicator(value: progress, minHeight: 6, color: AppThemeColors.accentText(context), backgroundColor: AppThemeColors.subCardBg(context)),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
@@ -165,7 +165,7 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
               Text('Item ${_currentIndex + 1} of $total', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
               Chip(
                 label: Text(isNepali ? 'NEPALI (NE)' : 'ENGLISH (EN)', style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold)),
-                backgroundColor: isNepali ? Colors.deepOrange : const Color(0xFF1E3A8A),
+                backgroundColor: isNepali ? const Color(0xFFC2410C) : const Color(0xFF1E3A8A),
                 padding: EdgeInsets.zero,
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),

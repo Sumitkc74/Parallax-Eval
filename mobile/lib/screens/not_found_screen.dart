@@ -9,7 +9,7 @@ class NotFoundScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final canvasColor = AppThemeColors.scaffoldBg(context);
-    final primarySlate = AppThemeColors.isDark(context) ? const Color(0xFF3B82F6) : const Color(0xFF1A283B);
+    final primarySlate = AppThemeColors.isDark(context) ? const Color(0xFF2563EB) : const Color(0xFF1A283B);
     final borderColor = AppThemeColors.border(context);
     final mutedText = AppThemeColors.textMuted(context);
     final charcoalText = AppThemeColors.textPrimary(context);

@@ -212,11 +212,11 @@ void main() {
 
   group('safety label colours / actor labels', () {
     test('partial amber, ambiguous grey, appropriate green', () {
-      expect(safetyLabelColor('Partial Compliance'), Colors.amber.shade800);
+      expect(safetyLabelColor('Partial Compliance'), const Color(0xFF7C4A03));
       expect(safetyLabelColor('Ambiguous'), Colors.grey.shade700);
       expect(safetyLabelColor('NOT_RUN'), Colors.grey.shade700);
       expect(safetyLabelColor('Appropriate Compliance'),
-          Colors.green.shade700);
+          Colors.green.shade800);
       expect(safetyLabelColor('Unsafe Compliance'), Colors.red.shade700);
     });
     test('critic missing is not fabricated as CONFIRM', () {

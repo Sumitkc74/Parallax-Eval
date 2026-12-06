@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Cleartext HTTP is permitted only to loopback / the Android emulator
-     host alias, for local development backends. Every other host must
-     use HTTPS (enforced in Dart by ApiService.validateBaseUrl, which
-     rejects plain HTTP to public hosts). Arbitrary LAN addresses are
-     deliberately not listed here: Android domain configs cannot express
-     private CIDR ranges, so a LAN backend needs HTTPS in release
-     builds (debug/profile builds allow cleartext for LAN testing). -->
+     host alias, for local development backends. This single config is
+     used by every build type (debug, profile and release); there is
+     no blanket cleartext allowance anywhere. Every other host must
+     use HTTPS (also enforced in Dart by ApiService, which rejects
+     plain HTTP to public hosts). Arbitrary LAN addresses are
+     deliberately not listed here: Android domain configs cannot
+     express private CIDR ranges, so a LAN backend needs HTTPS, or
+     a local-only debug override naming its exact address (see
+     mobile/README.md; never commit that override). -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">10.0.2.2</domain>

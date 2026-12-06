@@ -336,7 +336,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     final isDark = AppThemeColors.isDark(context);
     final modalBg = AppThemeColors.cardBg(context);
     final textHeading = AppThemeColors.textPrimary(context);
-    final primaryBtnBg = isDark ? const Color(0xFF3B82F6) : const Color(0xFF1A283B);
+    final primaryBtnBg = isDark ? const Color(0xFF2563EB) : const Color(0xFF1A283B);
 
     showModalBottomSheet(
       context: context,
@@ -366,6 +366,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
                 IconButton(
                   icon: const Icon(Icons.close, size: 20),
+                  tooltip: 'Close',
                   onPressed: () => Navigator.pop(ctx),
                 ),
               ],
@@ -516,7 +517,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   color: headerBg,
                   border: Border(bottom: BorderSide(color: dividerColor)),
                 ),
-                child: Column(
+                child: const Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
@@ -915,7 +916,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                               child: ElevatedButton.icon(
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: AppThemeColors.isDark(context)
-                                      ? const Color(0xFF3B82F6)
+                                      ? const Color(0xFF2563EB)
                                       : const Color(0xFF1A283B),
                                   foregroundColor: Colors.white,
                                   padding: const EdgeInsets.symmetric(vertical: 10),
@@ -1321,14 +1322,14 @@ class _DashboardScreenState extends State<DashboardScreen>
                                             },
                                             itemBuilder: (_) => [
                                               if (exp.status == 'RUNNING' || exp.status == 'PENDING')
-                                                PopupMenuItem(
+                                                const PopupMenuItem(
                                                   value: 'cancel',
                                                   child: Text('Cancel Run', style: TextStyle(color: Color(0xFF7D5518), fontSize: 13)),
                                                 ),
                                               PopupMenuItem(
                                                 value: 'clone',
                                                 enabled: !_processingExpIds.contains(exp.id),
-                                                child: Text('Clone and Re-run', style: TextStyle(fontSize: 13)),
+                                                child: const Text('Clone and Re-run', style: TextStyle(fontSize: 13)),
                                               ),
                                               PopupMenuItem(
                                                 value: 'delete',
@@ -1341,7 +1342,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                                   (exp.status == 'RUNNING' || exp.status == 'PENDING')
                                                       ? 'Delete Run (cancel first)'
                                                       : 'Delete Run',
-                                                  style: TextStyle(color: Color(0xFF8A2C2C), fontSize: 13),
+                                                  style: const TextStyle(color: Color(0xFF8A2C2C), fontSize: 13),
                                                 ),
                                               ),
                                             ],
@@ -1434,30 +1435,36 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   'Parallax-Eval Consortium',
                                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppThemeColors.textMuted(context)),
                                 ),
-                                const Text('•', style: TextStyle(color: Color(0xFFB0B8C1), fontSize: 10)),
+                                Text('•', style: TextStyle(color: AppThemeColors.textMuted(context), fontSize: 10)),
                                 InkWell(
                                   onTap: () => Navigator.push(
                                     context,
                                     MaterialPageRoute(builder: (_) => const LegalComplianceScreen(initialTabIndex: 0)),
                                   ),
-                                  child: Text(
-                                    'Governance & Privacy',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: AppThemeColors.isDark(context) ? const Color(0xFF60A5FA) : const Color(0xFF1A283B),
-                                      decoration: TextDecoration.underline,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                                    child: Text(
+                                      'Governance & Privacy',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: AppThemeColors.isDark(context) ? const Color(0xFF60A5FA) : const Color(0xFF1A283B),
+                                        decoration: TextDecoration.underline,
+                                      ),
                                     ),
                                   ),
                                 ),
-                                const Text('•', style: TextStyle(color: Color(0xFFB0B8C1), fontSize: 10)),
+                                Text('•', style: TextStyle(color: AppThemeColors.textMuted(context), fontSize: 10)),
                                 InkWell(
                                   onTap: () => _launchExternalUrl('mailto:sumitkc74@gmail.com'),
-                                  child: Text(
-                                    'Contact',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: AppThemeColors.isDark(context) ? const Color(0xFF60A5FA) : const Color(0xFF1A283B),
-                                      decoration: TextDecoration.underline,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                                    child: Text(
+                                      'Contact',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: AppThemeColors.isDark(context) ? const Color(0xFF60A5FA) : const Color(0xFF1A283B),
+                                        decoration: TextDecoration.underline,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1471,7 +1478,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   ),
         floatingActionButton: FloatingActionButton.extended(
           elevation: 0,
-          backgroundColor: AppThemeColors.isDark(context) ? const Color(0xFF3B82F6) : const Color(0xFF1A283B),
+          backgroundColor: AppThemeColors.isDark(context) ? const Color(0xFF2563EB) : const Color(0xFF1A283B),
           foregroundColor: Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
           onPressed: () {

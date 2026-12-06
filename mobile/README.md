@@ -11,6 +11,17 @@ local backend). Android emulator: use `http://10.0.2.2:8000/api/v1`
 reachable HTTPS backend URL; release builds refuse loopback/emulator
 URLs.
 
+Android cleartext (plain HTTP) is scoped in **every** build type —
+debug, profile and release — by
+`android/app/src/main/res/xml/network_security_config.xml`: HTTP is
+permitted only to `10.0.2.2`, `127.0.0.1` and `localhost`; every
+other host must use HTTPS. A LAN backend over HTTP therefore does
+not work out of the box on Android. For local testing only, copy
+that file to
+`android/app/src/debug/res/xml/network_security_config.xml`, add
+your backend's exact LAN address as an extra `<domain>` there, and
+delete the copy afterwards — do not commit it.
+
 ```bash
 flutter pub get
 flutter run
@@ -19,6 +30,28 @@ flutter analyze --no-fatal-infos
 ```
 
 ## Release build
+
+Release artifacts are **never signed with the debug keys**. Supply
+one complete signing set — never a mix of the two sources — using a
+keystore you create and keep outside this repo:
+
+1. Environment variables (preferred for CI; inject them from the CI
+   secret store, never hardcode them in a workflow file):
+   `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
+   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+2. Or copy `android/key.properties.example` to
+   `android/key.properties` (gitignored) and fill in `storeFile`,
+   `storePassword`, `keyAlias` and `keyPassword` locally. A relative
+   `storeFile` is resolved against `mobile/android/`; an absolute
+   path outside the repo is preferred. Use forward slashes in
+   Windows paths (properties parsing treats `\` as an escape).
+
+Never commit a keystore (`*.keystore`/`*.jks`), a filled
+`key.properties`, or any signing password. With no signing set, an
+incomplete set, or a missing keystore file, release packaging
+(`flutter build apk/appbundle --release`, and likewise
+`flutter run --release`) fails with an error naming what is
+missing; debug/profile builds are unaffected.
 
 The API base URL is supplied at build time; no secret is embedded by default:
 

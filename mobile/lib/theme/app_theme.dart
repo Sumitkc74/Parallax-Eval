@@ -102,6 +102,29 @@ class AppThemeColors {
           ? const Color(0xFF9B2C2C)
           : const Color(0xFFE8CFCF);
 
+  // Accent text/icon tokens: each shade clears WCAG AA (4.5:1) for
+  // normal text on the card/scaffold backgrounds of its brightness,
+  // unlike the raw Material accent colours they replace.
+  static Color accentText(BuildContext context) =>
+      isDark(context)
+          ? const Color(0xFFA5B4FC)
+          : const Color(0xFF3730A3);
+
+  static Color orangeText(BuildContext context) =>
+      isDark(context)
+          ? const Color(0xFFF59E0B)
+          : const Color(0xFFB45309);
+
+  static Color deepOrangeText(BuildContext context) =>
+      isDark(context)
+          ? const Color(0xFFFB923C)
+          : const Color(0xFFC2410C);
+
+  static Color tealText(BuildContext context) =>
+      isDark(context)
+          ? const Color(0xFF5EEAD4)
+          : const Color(0xFF0F766E);
+
   // Error related tokens
   static Color errorBg(BuildContext context) =>
       isDark(context)
@@ -127,12 +150,12 @@ class AppThemeColors {
   static Color warningBorder(BuildContext context) =>
       isDark(context)
           ? const Color(0xFFD69E2E)
-          : const Color(0xFFB0895D);
+          : const Color(0xFF8A5A12);
 
   static Color warningText(BuildContext context) =>
       isDark(context)
           ? const Color(0xFFFBD38D)
-          : const Color(0xFFB0895D);
+          : const Color(0xFF7C4A03);
 
   // Success related tokens
   static Color successBg(BuildContext context) =>
@@ -143,12 +166,12 @@ class AppThemeColors {
   static Color successBorder(BuildContext context) =>
       isDark(context)
           ? const Color(0xFF2F855A)
-          : const Color(0xFF4CAF50);
+          : const Color(0xFF2E7D32);
 
   static Color successText(BuildContext context) =>
       isDark(context)
           ? const Color(0xFF68D391)
-          : const Color(0xFF4CAF50);
+          : const Color(0xFF245E43);
 }
 
 class AppTheme {
@@ -163,9 +186,13 @@ class AppTheme {
       dividerColor: const Color(0xFFE2E4E8),
       colorScheme: const ColorScheme.light(
         primary: Color(0xFF1A283B),
+        onPrimary: Colors.white,
         secondary: Color(0xFF2C3E50),
+        onSecondary: Colors.white,
         surface: Colors.white,
+        onSurface: Color(0xFF1A283B),
         error: Color(0xFF8A2C2C),
+        onError: Colors.white,
         surfaceContainerLow: Color(0xFFF8F8F6),
         surfaceContainer: Colors.white,
         surfaceContainerHigh: Color(0xFFF1F3F5),
@@ -214,7 +241,7 @@ class AppTheme {
         fillColor: Colors.white,
         filled: true,
         labelStyle: const TextStyle(color: Color(0xFF5A6675)),
-        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
+        hintStyle: const TextStyle(color: Color(0xFF5A6675)),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
           borderSide: const BorderSide(color: Color(0xFFE2E4E8)),
@@ -245,10 +272,10 @@ class AppTheme {
         secondary: Color(0xFF94A3B8),
         surface: Color(0xFF1E2632),
         error: Color(0xFFFEB2B2),
-        onPrimary: Colors.white,
-        onSecondary: Colors.white,
+        onPrimary: Color(0xFF0B1F3A),
+        onSecondary: Color(0xFF141920),
         onSurface: Colors.white,
-        onError: Colors.white,
+        onError: Color(0xFF3D1B1B),
         surfaceContainerLow: Color(0xFF1A222C),
         surfaceContainer: Color(0xFF1E2632),
         surfaceContainerHigh: Color(0xFF243040),
@@ -297,7 +324,7 @@ class AppTheme {
         fillColor: const Color(0xFF161E28),
         filled: true,
         labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
-        hintStyle: const TextStyle(color: Color(0xFF64748B)),
+        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
           borderSide: const BorderSide(color: Color(0xFF2E3B4E)),

@@ -5,8 +5,13 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- Dev-only: allow cleartext to LAN/emulator backends (e.g. a
-         private 192.168.x.x API host). Release builds use the scoped
-         network_security_config in src/main instead. -->
-    <application android:usesCleartextTraffic="true"/>
+    <!-- Cleartext stays scoped in every build type: the shared
+         network_security_config in src/main permits HTTP only to
+         loopback / the emulator host alias (10.0.2.2, 127.0.0.1,
+         localhost); every other host must use HTTPS. There is no
+         blanket cleartext allowance for LAN hosts; see
+         mobile/README.md for the local-only debug override. -->
+    <application
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config"/>
 </manifest>

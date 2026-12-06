@@ -56,7 +56,11 @@ class FormattedMarkdownView extends StatelessWidget {
     Color? codeBgColor,
   }) {
     final style = baseStyle ?? const TextStyle(fontSize: 13, height: 1.4);
-    final link = linkColor ?? Colors.indigo.shade700;
+    // No BuildContext here: infer brightness from the base text colour
+    // so links/checked marks stay readable on dark backgrounds.
+    final lightText = (style.color?.computeLuminance() ?? 0) > 0.35;
+    final link = linkColor ??
+        (lightText ? const Color(0xFFA5B4FC) : Colors.indigo.shade700);
     final codeBg = codeBgColor ?? Colors.grey.shade200;
 
     final spans = <InlineSpan>[];
@@ -88,6 +92,7 @@ class FormattedMarkdownView extends StatelessWidget {
             child: Text(
               codeText,
               style: style.copyWith(
+                color: const Color(0xFF1A283B),
                 fontFamily: 'monospace',
                 fontSize: (style.fontSize ?? 13) * 0.88,
                 fontWeight: FontWeight.w600,
@@ -141,7 +146,7 @@ class FormattedMarkdownView extends StatelessWidget {
         // Checked box: [x]
         spans.add(TextSpan(
           text: '[x] ',
-          style: style.copyWith(fontWeight: FontWeight.bold, color: const Color(0xFF245E43)),
+          style: style.copyWith(fontWeight: FontWeight.bold, color: lightText ? const Color(0xFF86EFAC) : const Color(0xFF245E43)),
         ));
       } else if (token.startsWith('[') && token.contains('](') && token.endsWith(')')) {
         // Link: [label](url)
@@ -377,10 +382,19 @@ class FormattedMarkdownView extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            isChecked ? Icons.check_box : Icons.check_box_outline_blank,
-            size: 16,
-            color: isChecked ? Colors.green.shade700 : Colors.grey.shade600,
+          Semantics(
+            label: isChecked ? 'Checked' : 'Unchecked',
+            child: Icon(
+              isChecked ? Icons.check_box : Icons.check_box_outline_blank,
+              size: 16,
+              color: isChecked
+                  ? ((baseStyle.color?.computeLuminance() ?? 0) > 0.35
+                      ? const Color(0xFF86EFAC)
+                      : Colors.green.shade700)
+                  : ((baseStyle.color?.computeLuminance() ?? 0) > 0.35
+                      ? const Color(0xFF94A3B8)
+                      : Colors.grey.shade600),
+            ),
           ),
           const SizedBox(width: 8),
           Expanded(

@@ -1,0 +1,14 @@
+# Template only -- contains no secrets. Copy to key.properties in
+# this directory (gitignored) and fill in locally, or set the
+# ANDROID_KEYSTORE_PATH / ANDROID_KEYSTORE_PASSWORD /
+# ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD environment variables
+# instead. Never commit the filled copy or the keystore itself.
+#
+# storeFile: path to your keystore, preferably absolute and
+# outside the repo; a relative path is resolved against
+# mobile/android/. Note: java.util.Properties parsing treats
+# backslash as an escape, so use forward slashes in Windows paths.
+storeFile=
+storePassword=
+keyAlias=
+keyPassword=

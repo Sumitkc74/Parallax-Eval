@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 class SkeletonLoader extends StatefulWidget {
   final Widget child;
 
-  SkeletonLoader({Key? key, required this.child}) : super(key: key);
+  const SkeletonLoader({Key? key, required this.child}) : super(key: key);
 
   @override
   State<SkeletonLoader> createState() => _SkeletonLoaderState();
@@ -21,11 +21,23 @@ class _SkeletonLoaderState extends State<SkeletonLoader> with SingleTickerProvid
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1400),
-    )..repeat(reverse: true);
+    );
 
     _animation = Tween<double>(begin: 0.45, end: 0.85).animate(
       CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Respect reduced-motion: hold a steady opacity instead of pulsing.
+    if (MediaQuery.of(context).disableAnimations) {
+      _controller.stop();
+      _controller.value = 0.65;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    }
   }
 
   @override
@@ -36,14 +48,19 @@ class _SkeletonLoaderState extends State<SkeletonLoader> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _animation,
-      builder: (context, child) {
-        return Opacity(
-          opacity: _animation.value,
-          child: widget.child,
-        );
-      },
+    return Semantics(
+      label: 'Loading',
+      child: ExcludeSemantics(
+        child: AnimatedBuilder(
+          animation: _animation,
+          builder: (context, child) {
+            return Opacity(
+              opacity: _animation.value,
+              child: widget.child,
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -93,7 +110,7 @@ class SkeletonCard extends StatelessWidget {
           width: 1.0,
         ),
       ),
-      child: Column(
+      child: const Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -138,7 +155,7 @@ class SkeletonDashboard extends StatelessWidget {
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: borderColor),
             ),
-            child: Row(
+            child: const Row(
               children: [
                 SkeletonLine(width: 10, height: 10, borderRadius: 5),
                 SizedBox(width: 10),
@@ -155,7 +172,7 @@ class SkeletonDashboard extends StatelessWidget {
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: borderColor),
             ),
-            child: Column(
+            child: const Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SkeletonLine(width: 140, height: 13),
@@ -173,7 +190,7 @@ class SkeletonDashboard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          Row(
+          const Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               SkeletonLine(width: 140, height: 18),

@@ -55,15 +55,15 @@ class ComparisonDatasetCard extends StatelessWidget {
     final basis = jsonStringStrict(data['dataset_hash_basis']);
     final version = data['dataset_hash_version'];
     final color = match == true
-        ? Colors.green.shade800
+        ? AppThemeColors.successText(context)
         : match == false
-            ? Colors.red.shade800
-            : Colors.orange.shade900;
+            ? AppThemeColors.errorText(context)
+            : AppThemeColors.warningText(context);
     final bg = match == true
-        ? Colors.green.shade50
+        ? AppThemeColors.successBg(context)
         : match == false
-            ? Colors.red.shade50
-            : Colors.orange.shade50;
+            ? AppThemeColors.errorBg(context)
+            : AppThemeColors.warningBg(context);
 
     return Card(
       elevation: 0,
@@ -120,9 +120,9 @@ class ComparisonDatasetCard extends StatelessWidget {
               style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Hash equality identifies the dataset snapshot only; it does not validate the benchmark or these results.',
-              style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Colors.grey),
+              style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: AppThemeColors.textMuted(context)),
             ),
           ],
         ),
@@ -342,9 +342,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                             ),
                             if (!canRunComparison(_baselineId, _candidateId)) ...[
                               const SizedBox(height: 8),
-                              const Text(
+                              Text(
                                 'Select two different completed runs to compare.',
-                                style: TextStyle(fontSize: 12, color: Colors.grey),
+                                style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context)),
                               ),
                             ],
                           ],
@@ -353,7 +353,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                     ),
 
                     if (_isLoading)
-                      Padding(
+                      const Padding(
                         padding: EdgeInsets.symmetric(vertical: 24.0),
                         child: SkeletonCard(),
                       ),
@@ -412,9 +412,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     final improvements = _comparisonData!['total_improvements'] ?? 0;
 
     return Card(
-      color: passed ? Colors.green.shade50 : Colors.red.shade50,
+      color: passed ? AppThemeColors.successBg(context) : AppThemeColors.errorBg(context),
       shape: RoundedRectangleBorder(
-        side: BorderSide(color: passed ? Colors.green : Colors.red, width: 2),
+        side: BorderSide(color: passed ? AppThemeColors.successText(context) : AppThemeColors.errorText(context), width: 2),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Padding(
@@ -424,7 +424,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           children: [
             Row(
               children: [
-                Icon(passed ? Icons.check_circle : Icons.warning, color: passed ? Colors.green : Colors.red, size: 28),
+                Icon(passed ? Icons.check_circle : Icons.warning, color: passed ? AppThemeColors.successText(context) : AppThemeColors.errorText(context), size: 28),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -436,7 +436,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
-                      color: passed ? Colors.green.shade800 : Colors.red.shade800,
+                      color: passed ? AppThemeColors.successText(context) : AppThemeColors.errorText(context),
                     ),
                   ),
                 ),
@@ -451,11 +451,11 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               children: [
                 Chip(
                   label: Text('Regressions: $regressions'),
-                  backgroundColor: regressions > 0 ? Colors.red.shade100 : Colors.grey.shade200,
+                  backgroundColor: regressions > 0 ? AppThemeColors.tagFailedBg(context) : AppThemeColors.subCardBg(context),
                 ),
                 Chip(
                   label: Text('Improvements: $improvements'),
-                  backgroundColor: improvements > 0 ? Colors.green.shade100 : Colors.grey.shade200,
+                  backgroundColor: improvements > 0 ? AppThemeColors.tagCompletedBg(context) : AppThemeColors.subCardBg(context),
                 ),
               ],
             ),
@@ -497,7 +497,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
-            const Text('n/a', style: TextStyle(fontSize: 12, color: Colors.grey)),
+            Text('n/a', style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context))),
           ],
         ),
       );
@@ -588,10 +588,10 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
 
     return Card(
       elevation: 0,
-      color: const Color(0xFFFBF1F1),
+      color: AppThemeColors.errorBg(context),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(6),
-        side: const BorderSide(color: Color(0xFFE8C8C8)),
+        side: BorderSide(color: AppThemeColors.errorBorder(context)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16.0),
@@ -600,9 +600,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           children: [
             Row(
               children: [
-                const Icon(Icons.arrow_downward, color: Color(0xFF8A2C2C)),
+                Icon(Icons.arrow_downward, color: AppThemeColors.errorText(context)),
                 const SizedBox(width: 8),
-                Text('Detected Regressions (${regressions.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF8A2C2C))),
+                Text('Detected Regressions (${regressions.length})', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppThemeColors.errorText(context))),
               ],
             ),
             const SizedBox(height: 8),
@@ -615,7 +615,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                   text: '${r['details'] ?? ''} [${(r['language'] ?? 'language not reported').toString().toUpperCase()}]',
                   style: const TextStyle(fontSize: 12),
                 ),
-                trailing: Text('${r['baseline_label']} -> ${r['candidate_label']}', style: const TextStyle(color: Color(0xFF8A2C2C), fontWeight: FontWeight.bold)),
+                trailing: Text('${r['baseline_label']} -> ${r['candidate_label']}', style: TextStyle(color: AppThemeColors.errorText(context), fontWeight: FontWeight.bold)),
               );
             }).toList(),
           ],
@@ -630,10 +630,10 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
 
     return Card(
       elevation: 0,
-      color: const Color(0xFFEAF5EA),
+      color: AppThemeColors.successBg(context),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(6),
-        side: const BorderSide(color: Color(0xFFA7D7A9)),
+        side: BorderSide(color: AppThemeColors.successBorder(context)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16.0),
@@ -642,9 +642,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           children: [
             Row(
               children: [
-                const Icon(Icons.arrow_upward, color: Color(0xFF245E43)),
+                Icon(Icons.arrow_upward, color: AppThemeColors.successText(context)),
                 const SizedBox(width: 8),
-                Text('Detected Improvements (${improvements.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF245E43))),
+                Text('Detected Improvements (${improvements.length})', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppThemeColors.successText(context))),
               ],
             ),
             const SizedBox(height: 8),
@@ -657,7 +657,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                   text: '${i['details'] ?? ''} [${(i['language'] ?? 'language not reported').toString().toUpperCase()}]',
                   style: const TextStyle(fontSize: 12),
                 ),
-                trailing: Text('${i['baseline_label']} -> ${i['candidate_label']}', style: const TextStyle(color: Color(0xFF245E43), fontWeight: FontWeight.bold)),
+                trailing: Text('${i['baseline_label']} -> ${i['candidate_label']}', style: TextStyle(color: AppThemeColors.successText(context), fontWeight: FontWeight.bold)),
               );
             }).toList(),
           ],

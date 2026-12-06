@@ -21,6 +21,77 @@ if (flutterVersionName == null) {
     flutterVersionName = '1.0'
 }
 
+// --- Release signing: no secrets or keystore in the repo ---
+// Supply ONE complete set, never a mix of the two sources:
+//   1. Environment (preferred for CI, from the CI secret store):
+//      ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD,
+//      ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+//   2. Gitignored mobile/android/key.properties (see
+//      key.properties.example) with storeFile, storePassword,
+//      keyAlias, keyPassword. A relative storeFile is resolved
+//      against mobile/android/; an absolute path outside the repo
+//      is preferred.
+// A partial set is treated as no signing config: debug/profile
+// builds still work, but release packaging fails closed below.
+// Release builds are never signed with the debug keys, and no
+// signing value is ever printed.
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('key.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withReader('UTF-8') { reader ->
+        keystoreProperties.load(reader)
+    }
+}
+
+def releaseSigning = [:]
+def releaseSigningMissing = []
+def envSigningNames = [
+    'ANDROID_KEYSTORE_PATH',
+    'ANDROID_KEYSTORE_PASSWORD',
+    'ANDROID_KEY_ALIAS',
+    'ANDROID_KEY_PASSWORD',
+]
+def envSigningValues = [:]
+envSigningNames.each { name ->
+    def value = System.getenv(name)
+    if (value != null && !value.isEmpty()) {
+        envSigningValues[name] = value
+    }
+}
+if (!envSigningValues.isEmpty()) {
+    envSigningNames.each { name ->
+        if (!envSigningValues.containsKey(name)) {
+            releaseSigningMissing.add(name)
+        }
+    }
+    if (releaseSigningMissing.isEmpty()) {
+        releaseSigning.storeFile = envSigningValues['ANDROID_KEYSTORE_PATH']
+        releaseSigning.storePassword = envSigningValues['ANDROID_KEYSTORE_PASSWORD']
+        releaseSigning.keyAlias = envSigningValues['ANDROID_KEY_ALIAS']
+        releaseSigning.keyPassword = envSigningValues['ANDROID_KEY_PASSWORD']
+    }
+} else if (keystorePropertiesFile.exists()) {
+    ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].each { name ->
+        def value = keystoreProperties.getProperty(name)
+        if (value == null || value.isEmpty()) {
+            releaseSigningMissing.add('key.properties:' + name)
+        } else {
+            releaseSigning[name] = value
+        }
+    }
+    if (!releaseSigningMissing.isEmpty()) {
+        releaseSigning.clear()
+    }
+}
+def hasReleaseSigning = !releaseSigning.isEmpty()
+def releaseKeystoreFile = null
+if (hasReleaseSigning) {
+    def storePath = releaseSigning.storeFile
+    releaseKeystoreFile = new File(storePath).isAbsolute()
+        ? new File(storePath)
+        : rootProject.file(storePath)
+}
+
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 apply from: "$flutterRoot/packages/flutter_tools/gradle/flutter.gradle"
@@ -53,11 +124,63 @@ android {
         versionName flutterVersionName
     }
 
+    signingConfigs {
+        release {
+            // Left empty when no complete signing set was supplied;
+            // the task guard below then refuses release packaging
+            // instead of falling back to the debug keys.
+            if (hasReleaseSigning) {
+                keyAlias releaseSigning.keyAlias
+                keyPassword releaseSigning.keyPassword
+                storeFile releaseKeystoreFile
+                storePassword releaseSigning.storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig signingConfigs.debug
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+
+// Fail closed: packaging a release artifact without a complete,
+// existing keystore config is an error, never a debug-signed or
+// silently unsigned artifact. Debug/profile tasks are unaffected.
+def releasePackagingTasks = [
+    'assembleRelease',
+    'bundleRelease',
+    'packageRelease',
+    'packageReleaseBundle',
+    'signReleaseBundle',
+    'installRelease',
+    'validateSigningRelease',
+] as Set
+tasks.matching { task ->
+    releasePackagingTasks.contains(task.name)
+}.configureEach { task ->
+    task.doFirst {
+        if (!hasReleaseSigning) {
+            def detail = releaseSigningMissing.isEmpty()
+                ? 'no signing config found'
+                : 'incomplete signing config, missing: ' +
+                    releaseSigningMissing.join(', ')
+            throw new GradleException(
+                'Android release build refused: ' + detail + '. ' +
+                'Set ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ' +
+                'ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, or create ' +
+                'the gitignored mobile/android/key.properties ' +
+                '(see mobile/README.md). Release builds are never ' +
+                'signed with the debug keys.')
+        }
+        if (!releaseKeystoreFile.exists()) {
+            throw new GradleException(
+                'Android release build refused: the configured ' +
+                'keystore file (ANDROID_KEYSTORE_PATH / ' +
+                'key.properties storeFile) does not exist.')
         }
     }
 }

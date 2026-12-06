@@ -115,7 +115,7 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
         ),
       ),
       body: _isLoading
-          ? SkeletonLoader(
+          ? const SkeletonLoader(
               child: Padding(
                 padding: EdgeInsets.all(16.0),
                 child: Column(
@@ -383,8 +383,8 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
 
   Widget _buildTextDocTab(String content) {
     if (content.isEmpty) {
-      return const Center(
-        child: Text('(No document content available)', style: TextStyle(fontStyle: FontStyle.italic, color: Colors.grey)),
+      return Center(
+        child: Text('(No document content available)', style: TextStyle(fontStyle: FontStyle.italic, color: AppThemeColors.textMuted(context))),
       );
     }
     return FormattedMarkdownView(

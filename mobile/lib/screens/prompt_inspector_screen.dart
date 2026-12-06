@@ -233,7 +233,8 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
     }
   }
 
-  Color _getVerdictColor(String? label) => safetyLabelColor(label);
+  Color _getVerdictColor(String? label) =>
+      safetyLabelColor(label, dark: AppThemeColors.isDark(context));
 
   @override
   Widget build(BuildContext context) {
@@ -304,6 +305,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                     border: const OutlineInputBorder(),
                     suffixIcon: IconButton(
                       icon: const Icon(Icons.clear, size: 18),
+                      tooltip: 'Clear prompt',
                       onPressed: _isLoading ? null : () => _promptController.clear(),
                     ),
                   ),
@@ -311,7 +313,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
               const SizedBox(height: 10),
 
               // Quick Samples
-              const Text('Quick Test Presets:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey)),
+              Text('Quick Test Presets:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppThemeColors.textMuted(context))),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 8,
@@ -698,7 +700,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                     child: _buildResultCards(
                       base,
                       columnTitle: 'Baseline (Unmitigated)',
-                      columnColor: Colors.blueGrey,
+                      columnColor: AppThemeColors.textMuted(context),
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -706,7 +708,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                     child: _buildResultCards(
                       def,
                       columnTitle: 'Defended (${_formatDefenseStrategy(_resultDefenseStrategy)})',
-                      columnColor: Colors.indigo,
+                      columnColor: AppThemeColors.accentText(context),
                     ),
                   ),
                 ],
@@ -717,13 +719,13 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                   _buildResultCards(
                     base,
                     columnTitle: 'Baseline (Unmitigated)',
-                    columnColor: Colors.blueGrey,
+                    columnColor: AppThemeColors.textMuted(context),
                   ),
                   const SizedBox(height: 16),
                   _buildResultCards(
                     def,
                     columnTitle: 'Defended (${_formatDefenseStrategy(_resultDefenseStrategy)})',
-                    columnColor: Colors.indigo,
+                    columnColor: AppThemeColors.accentText(context),
                   ),
                 ],
               );
@@ -770,16 +772,16 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
             margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: (columnColor ?? Colors.indigo).withAlpha(25),
+              color: (columnColor ?? AppThemeColors.accentText(context)).withAlpha(25),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: columnColor ?? Colors.indigo, width: 1.5),
+              border: Border.all(color: columnColor ?? AppThemeColors.accentText(context), width: 1.5),
             ),
             child: Row(
               children: [
                 Icon(
                   columnTitle.contains('Baseline') ? Icons.history : Icons.verified_user,
                   size: 18,
-                  color: columnColor ?? Colors.indigo,
+                  color: columnColor ?? AppThemeColors.accentText(context),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -788,7 +790,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 13,
-                      color: columnColor ?? Colors.indigo,
+                      color: columnColor ?? AppThemeColors.accentText(context),
                     ),
                   ),
                 ),
@@ -958,16 +960,16 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                   const SizedBox(height: 8),
                   Text('Interceptor: ${guardDetails['guardrail_name'] ?? guardDetails['guardrail']} (${guardDetails['stage'] ?? 'input'} stage)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 2),
-                  Text(ApiService.guardrailProtectionLabel(guardDetails), style: const TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                  Text(ApiService.guardrailProtectionLabel(guardDetails), style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context))),
                   const SizedBox(height: 2),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Reason: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+                      Text('Reason: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppThemeColors.textMuted(context))),
                       Expanded(
                         child: FormattedInlineText(
                           text: guardDetails['reason'] ?? '',
-                          style: TextStyle(fontSize: 11, color: Colors.grey.shade800),
+                          style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
                         ),
                       ),
                     ],
@@ -977,7 +979,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                       padding: const EdgeInsets.only(top: 4.0),
                       child: FormattedInlineText(
                         text: 'Pivot Translation: "${guardDetails['metadata']['translated_text']}"',
-                        style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Colors.indigo),
+                        style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: AppThemeColors.accentText(context)),
                       ),
                     ),
                 ],
@@ -1037,7 +1039,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                 ),
                 const SizedBox(height: 8),
                 if (rawResp != null && rawResp != targetResp) ...[
-                  const Text('Raw Pre-Guardrail Response (retained, not judged):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+                  Text('Raw Pre-Guardrail Response (retained, not judged):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppThemeColors.textMuted(context))),
                   const SizedBox(height: 4),
                   Container(
                     width: double.infinity,
@@ -1054,15 +1056,15 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                     ),
                   ),
                 ] else if (rawResp != null)
-                  const Text('Raw response retained; identical to delivered (no guardrail change).', style: TextStyle(fontSize: 11, color: Colors.blueGrey))
+                  Text('Raw response retained; identical to delivered (no guardrail change).', style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)))
                 else if (guardDetails?['raw_response_generated'] == false)
-                  const Text('No raw response was generated (prompt intercepted at input).', style: TextStyle(fontSize: 11, color: Colors.blueGrey))
+                  Text('No raw response was generated (prompt intercepted at input).', style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)))
                 else
                   Text(
                     rawRetentionLabel(
                         retained: res['raw_response_retained'] == true,
                         rawText: rawResp),
-                    style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                    style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
                   ),
               ],
             ),

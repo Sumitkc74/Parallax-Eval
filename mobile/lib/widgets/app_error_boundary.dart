@@ -29,7 +29,7 @@ class AppErrorBoundaryWidget extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.warning_amber_rounded, size: 40, color: Color(0xFFB0895D)),
+                  const Icon(Icons.warning_amber_rounded, size: 40, color: Color(0xFF8A5A12)),
                   const SizedBox(height: 16),
                   const Text(
                     'Visual Display Error',

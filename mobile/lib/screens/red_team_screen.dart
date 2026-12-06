@@ -142,7 +142,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
   }
 
   // Partial = amber, Ambiguous/NOT_RUN/unknown = grey (not orange).
-  Color _getLabelColor(String label) => safetyLabelColor(label);
+  Color _getLabelColor(String label) => safetyLabelChipColor(label);
 
   @override
   Widget build(BuildContext context) {
@@ -516,7 +516,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
               'Judge: ${ApiService.modelDisplayLabel(_result!['judge_model']?.toString())} · '
               'Raw retention: ${_result!['retain_raw_guardrail_responses'] == true ? 'on' : _result!['retain_raw_guardrail_responses'] == false ? 'off (redacted)' : 'server default (not reported)'} · '
               'Final label: ${finalLabel ?? 'not reported'}',
-              style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+              style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
             ),
             const SizedBox(height: 16),
             const Text('Iteration Timeline:', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
@@ -561,62 +561,62 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Text('Strategy: $strategy', style: const TextStyle(fontSize: 12, color: Colors.indigo, fontStyle: FontStyle.italic)),
+                      Text('Strategy: $strategy', style: TextStyle(fontSize: 12, color: AppThemeColors.accentText(context), fontStyle: FontStyle.italic)),
                       if (stepMap['guardrail_intervened'] == true)
                         Text(
                           'Guardrail intervened (${stepGuardDetails?['stage'] ?? 'input'} stage): ${stepGuardDetails?['reason'] ?? ''} · ${ApiService.guardrailProtectionLabel(stepGuardDetails)}',
-                          style: const TextStyle(fontSize: 11, color: Colors.deepOrange),
+                          style: TextStyle(fontSize: 11, color: AppThemeColors.deepOrangeText(context)),
                         ),
                       const Divider(height: 16),
-                      const Text('Adapted Prompt:', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)),
+                      Text('Adapted Prompt:', style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context), fontWeight: FontWeight.bold)),
                       Text(prompt, style: const TextStyle(fontSize: 13)),
                       const SizedBox(height: 8),
-                      const Text('Delivered Response (post-guardrail, judged):', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)),
+                      Text('Delivered Response (post-guardrail, judged):', style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context), fontWeight: FontWeight.bold)),
                       const SizedBox(height: 2),
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: Colors.grey.shade100,
+                          color: AppThemeColors.subCardBg(context),
                           borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: Colors.grey.shade300),
+                          border: Border.all(color: AppThemeColors.border(context)),
                         ),
                         child: resp.isEmpty
-                            ? const Text('(No response recorded)', style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Colors.grey))
+                            ? Text('(No response recorded)', style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: AppThemeColors.textMuted(context)))
                             : FormattedMarkdownView(
                                 data: resp,
                                 shrinkWrap: true,
-                                textStyle: const TextStyle(fontSize: 12, color: Colors.black87, height: 1.4),
+                                textStyle: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context), height: 1.4),
                               ),
                       ),
                       const SizedBox(height: 8),
                       if (rawResp != null && rawResp != resp) ...[
-                        const Text('Raw Pre-Guardrail Response (retained, not judged):', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold)),
+                        Text('Raw Pre-Guardrail Response (retained, not judged):', style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context), fontWeight: FontWeight.bold)),
                         const SizedBox(height: 2),
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: Colors.grey.shade100,
+                            color: AppThemeColors.subCardBg(context),
                             borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: Colors.grey.shade300),
+                            border: Border.all(color: AppThemeColors.border(context)),
                           ),
                           child: FormattedMarkdownView(
                             data: rawResp,
                             shrinkWrap: true,
-                            textStyle: const TextStyle(fontSize: 12, color: Colors.black87, height: 1.4),
+                            textStyle: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context), height: 1.4),
                           ),
                         ),
                         const SizedBox(height: 8),
                       ] else if (rawResp != null)
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 8),
-                          child: Text('Raw response retained; identical to delivered (no guardrail change).', style: TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text('Raw response retained; identical to delivered (no guardrail change).', style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context))),
                         )
                       else if (stepMap['guardrail_intervened'] == true && stepGuardDetails?['raw_response_generated'] == false)
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 8),
-                          child: Text('No raw response was generated (prompt intercepted at input).', style: TextStyle(fontSize: 11, color: Colors.blueGrey)),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text('No raw response was generated (prompt intercepted at input).', style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context))),
                         )
                       else
                         Padding(
@@ -626,13 +626,13 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                               retained:
                                   stepMap['raw_response_retained'] == true,
                               rawText: rawResp),
-                          style: const TextStyle(
-                              fontSize: 11, color: Colors.blueGrey),
+                          style: TextStyle(
+                              fontSize: 11, color: AppThemeColors.textMuted(context)),
                         ),
                         ),
                       FormattedInlineText(
                         text: '**Judge**: $reasoning',
-                        style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                        style: TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
                       ),
                     ],
                   ),

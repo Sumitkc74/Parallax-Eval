@@ -543,12 +543,15 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
                                       setState(() => _consentAgreed = true);
                                     }
                                   },
-                                  child: Text(
-                                    'Review Consent',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: primary,
-                                      decoration: TextDecoration.underline,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                                    child: Text(
+                                      'Review Consent',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: primary,
+                                        decoration: TextDecoration.underline,
+                                      ),
                                     ),
                                   ),
                                 ),
