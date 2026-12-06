@@ -119,6 +119,55 @@ jobs:
           python -m pytest tests -v
         working-directory: ./backend
 
+  integration:
+    name: Real-Service Integration (Redis + OTEL + Embedding HTTP)
+    runs-on: ubuntu-24.04
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: "sqlite+aiosqlite:///:memory:"
+      USE_MOCK_LLM: "true"
+      ENVIRONMENT: "development"
+      PYTHONPATH: "."
+      # tests/conftest.py clears REDIS_URL for the hermetic unit
+      # suite, so the integration test reads TEST_REDIS_URL first;
+      # REDIS_URL is set too so the app-level config matches.
+      TEST_REDIS_URL: "redis://127.0.0.1:6379/0?socket_connect_timeout=5&socket_timeout=10"
+      REDIS_URL: "redis://127.0.0.1:6379/0?socket_connect_timeout=5&socket_timeout=10"
+      # Redis/OTEL tests must run here, not skip: missing service or
+      # optional package fails this job instead of passing silently.
+      PARALLAX_REQUIRE_REAL_SERVICE_INTEGRATION: "1"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Dependencies (incl. optional Redis + OTEL)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt -r backend/requirements-redis.txt -r backend/requirements-otel.txt
+
+      - name: Run Real-Service Integration Tests
+        run: |
+          python -m pytest tests/test_real_service_integrations.py -v -rs
+        working-directory: ./backend
+
   mobile-test:
     name: Flutter Lint & Tests
     runs-on: ubuntu-24.04
