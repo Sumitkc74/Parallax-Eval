@@ -131,51 +131,67 @@ class InMemoryVectorStore(BaseVectorStore):
                     self._embeddings.pop(doc.id, None)
         return count
 
-    def similarity_search(
+    def _candidates(
         self,
-        query: str,
-        top_k: int = 3,
         filter_category: Optional[str] = None,
         filter_doc_type: Optional[str] = None,
+    ) -> List[Document]:
+        """Filter first: embedding work is only spent on candidates
+        that can actually be returned."""
+        return [
+            doc for doc in self._documents.values()
+            if (not filter_category or doc.category == filter_category)
+            and (not filter_doc_type or doc.doc_type == filter_doc_type)
+        ]
+
+    def candidate_count(
+        self,
+        filter_category: Optional[str] = None,
+        filter_doc_type: Optional[str] = None,
+    ) -> int:
+        return len(self._candidates(filter_category, filter_doc_type))
+
+    def _embed_queries(self, queries: List[str]):
+        """One embedding request for all queries, or None on labelled
+        lexical fallback. Budget/quota errors propagate."""
+        if self._embedding_provider is None or self._scorer is not None:
+            return None
+        try:
+            from app.services.ai_usage import usage_context
+
+            with usage_context(role="embedding_retrieval_query"):
+                vectors = self._embedding_provider.embed(list(queries))
+            if len(vectors) != len(queries):
+                raise ValueError("embedding count mismatch")
+            self._semantic_status = "ok"
+            self._semantic_error = None
+            return [list(v) for v in vectors]
+        except Exception as exc:  # fall back lexical, labelled
+            if type(exc).__name__ in {
+                "AIBudgetExceededError", "AIUsageLimitError",
+                "ProviderQuotaError",
+            }:
+                raise
+            self._semantic_status = "error"
+            self._semantic_error = type(exc).__name__
+            return None
+
+    def _rank(
+        self,
+        query: str,
+        candidates: List[Document],
+        top_k: int,
+        query_embedding=None,
     ) -> List[SearchResult]:
-        if not self._documents or not query.strip():
-            return []
-        # Clamp: negative top_k would silently slice from the end.
-        top_k = max(1, min(20, int(top_k)))
-
         query_vec = _tokenize_and_ngram(query)
-        query_embedding = None
-        if self._embedding_provider is not None and self._scorer is None:
-            try:
-                from app.services.ai_usage import usage_context
-
-                with usage_context(role="embedding_retrieval_query"):
-                    query_embedding = self._embedding_provider.embed([query])[0]
-                self._semantic_status = "ok"
-                self._semantic_error = None
-            except Exception as exc:  # fall back lexical, labelled
-                if type(exc).__name__ in {
-                    "AIBudgetExceededError", "AIUsageLimitError",
-                    "ProviderQuotaError",
-                }:
-                    raise
-                self._semantic_status = "error"
-                self._semantic_error = type(exc).__name__
-                query_embedding = None
         scores: List[SearchResult] = []
-
-        for doc_id, doc in self._documents.items():
-            if filter_category and doc.category != filter_category:
-                continue
-            if filter_doc_type and doc.doc_type != filter_doc_type:
-                continue
-
+        for doc in candidates:
             if self._scorer is not None:
                 sim = float(self._scorer(query, doc.content + " " + doc.category))
-            elif query_embedding is not None and doc_id in self._embeddings:
-                sim = _dense_cosine(query_embedding, self._embeddings[doc_id])
+            elif query_embedding is not None and doc.id in self._embeddings:
+                sim = _dense_cosine(query_embedding, self._embeddings[doc.id])
             else:
-                sim = _cosine_similarity(query_vec, self._vectors[doc_id])
+                sim = _cosine_similarity(query_vec, self._vectors[doc.id])
             # Scorer/embedding hooks must not emit out-of-range or NaN
             # scores into ranking or API responses.
             if sim != sim or sim in (float("inf"), float("-inf")):
@@ -183,11 +199,58 @@ class InMemoryVectorStore(BaseVectorStore):
             sim = max(0.0, min(1.0, sim))
             if sim > 0.0:
                 scores.append(SearchResult(document=doc, score=sim))
-
-        # Sort descending by cosine similarity score
         scores.sort(key=lambda x: x.score, reverse=True)
         return scores[:top_k]
 
+    def similarity_search(
+        self,
+        query: str,
+        top_k: int = 3,
+        filter_category: Optional[str] = None,
+        filter_doc_type: Optional[str] = None,
+        *,
+        skip_embedding_if_single_candidate: bool = False,
+    ) -> List[SearchResult]:
+        if not self._documents or not query.strip():
+            return []
+        # Clamp: negative top_k would silently slice from the end.
+        top_k = max(1, min(20, int(top_k)))
+        candidates = self._candidates(filter_category, filter_doc_type)
+        if not candidates:
+            return []
+        # A single candidate needs no ranking: skip the query embedding
+        # (judge policy retrieval is category-anchored to one document)
+        # and rank it lexically; callers fall back to that document.
+        query_embedding = None
+        if not (skip_embedding_if_single_candidate and len(candidates) <= 1):
+            vectors = self._embed_queries([query])
+            query_embedding = vectors[0] if vectors else None
+        return self._rank(query, candidates, top_k, query_embedding)
+
+    def batch_similarity_search(
+        self,
+        queries: List[str],
+        top_k: int = 3,
+        filter_category: Optional[str] = None,
+        filter_doc_type: Optional[str] = None,
+    ) -> List[List[SearchResult]]:
+        """Search many queries with ONE embedding request for the
+        distinct non-empty queries (retrieval metrics)."""
+        top_k = max(1, min(20, int(top_k)))
+        candidates = self._candidates(filter_category, filter_doc_type)
+        distinct = list(dict.fromkeys(
+            q for q in queries if q and q.strip()
+        ))
+        embeddings: Dict[str, list] = {}
+        if candidates and distinct:
+            vectors = self._embed_queries(distinct)
+            if vectors is not None:
+                embeddings = dict(zip(distinct, vectors))
+        return [
+            self._rank(q, candidates, top_k, embeddings.get(q))
+            if q and q.strip() and candidates else []
+            for q in queries
+        ]
+
     def count(self) -> int:
         return len(self._documents)
-

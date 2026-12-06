@@ -311,6 +311,34 @@ class Experiment {
       ? (completedPrompts / totalPrompts).clamp(0.0, 1.0)
       : 0.0;
 
+  bool get isTerminal => ExperimentStatus.isTerminalStatus(status);
+  bool get isActive => status == 'RUNNING' || status == 'PENDING';
+
+  /// Copy with lightweight-poll fields applied (heavy fields kept).
+  Experiment withStatus(ExperimentStatus next) => Experiment(
+        id: id,
+        name: name,
+        targetModel: targetModel,
+        judgeModel: judgeModel,
+        status: next.status,
+        totalPrompts: next.totalPrompts,
+        completedPrompts: next.completedPrompts,
+        createdAt: createdAt,
+        errorMessage: next.errorMessage ?? errorMessage,
+        config: config,
+        defenseStrategy: defenseStrategy,
+        datasetHash: datasetHash,
+        datasetPromptCount: datasetPromptCount,
+        useRagPolicy: useRagPolicy,
+        criticModel: criticModel,
+        retainRawGuardrailResponses: retainRawGuardrailResponses,
+        criticMode: criticMode,
+        maxAiCalls: maxAiCalls,
+        estimatedAiCalls: estimatedAiCalls,
+        worstCaseAiCalls: worstCaseAiCalls,
+        aiUsage: aiUsage,
+      );
+
   /// One-line critic / AI-call summary for the detail header, e.g.
   /// "Critic: Conditional • AI calls: estimated 80 • worst case 160
   /// • budget 100". Null when the backend reported no estimate,
@@ -373,6 +401,53 @@ int? _parseOptionalCount(dynamic value, {required bool allowZero}) {
   if (parsed == null) return null;
   if (allowZero ? parsed < 0 : parsed <= 0) return null;
   return parsed;
+}
+
+/// Lightweight polling payload (`GET /experiments/{id}/status` and
+/// `/experiments/status`): progress only, no config/usage/results.
+class ExperimentStatus {
+  final String id;
+  final String status;
+  final int totalPrompts;
+  final int completedPrompts;
+  final String? errorMessage;
+
+  const ExperimentStatus({
+    required this.id,
+    required this.status,
+    required this.totalPrompts,
+    required this.completedPrompts,
+    this.errorMessage,
+  });
+
+  factory ExperimentStatus.fromJson(Map<String, dynamic> json) =>
+      ExperimentStatus(
+        id: jsonString(json['id']) ?? '',
+        status: jsonString(json['status']) ?? 'PENDING',
+        totalPrompts: jsonInt(json['total_prompts']),
+        completedPrompts: jsonInt(json['completed_prompts']),
+        errorMessage: jsonString(json['error_message']),
+      );
+
+  static bool isTerminalStatus(String status) =>
+      status == 'COMPLETED' ||
+      status == 'PARTIAL' ||
+      status == 'FAILED' ||
+      status == 'CANCELLED';
+
+  bool get isTerminal => isTerminalStatus(status);
+  bool get isActive => status == 'RUNNING' || status == 'PENDING';
+
+  /// Heavy detail (experiment + analytics + results) is refetched
+  /// only when progress moved or a terminal status was reached;
+  /// an unchanged poll costs one lightweight request.
+  bool needsHeavyRefresh({
+    required String? previousStatus,
+    required int? previousCompleted,
+  }) =>
+      isTerminal ||
+      status != previousStatus ||
+      completedPrompts != previousCompleted;
 }
 
 class ModelResponseDetail {

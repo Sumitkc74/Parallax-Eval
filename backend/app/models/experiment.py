@@ -43,6 +43,11 @@ class Experiment(Base, UUIDMixin, TimestampMixin):
 
     @property
     def dataset_prompt_count(self) -> int:
+        # List/get queries defer dataset_snapshot; reading it here would
+        # trigger a lazy load (and fail in async context). The snapshot
+        # length equals total_prompts for created/cloned runs.
+        if "dataset_snapshot" not in self.__dict__:
+            return int(self.total_prompts or 0)
         return len(self.dataset_snapshot or [])
 
     # --- AI budget / critic config, resolved from the config JSON ---
@@ -64,10 +69,13 @@ class Experiment(Base, UUIDMixin, TimestampMixin):
         stored = (self.config or {}).get("ai_call_estimate")
         if isinstance(stored, dict) and stored:
             return stored
-        if self.dataset_snapshot:
+        # Only recompute from an already-loaded snapshot; a deferred
+        # snapshot must not lazy-load from a property (async context).
+        snapshot = self.__dict__.get("dataset_snapshot")
+        if snapshot:
             from app.services.ai_budget import estimate_ai_calls
 
-            return estimate_ai_calls(self.dataset_snapshot, self.config or {})
+            return estimate_ai_calls(snapshot, self.config or {})
         return {}
 
     @property

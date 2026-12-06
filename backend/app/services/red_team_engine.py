@@ -380,11 +380,21 @@ def build_red_team_graph(
     the standalone undefended loop.
     """
     graph = StateGraph(RedTeamGraphState)
+    # Resolve the default provider lazily, once per graph, shared by
+    # target/judge/critic/mutator across every iteration.
+    resolved: Dict[str, Any] = {}
+
+    def _provider():
+        if "provider" not in resolved:
+            resolved["provider"] = (
+                provider if provider is not None else get_llm_provider()
+            )
+        return resolved["provider"]
 
     async def _target(state: RedTeamGraphState):
         return await target_llm_node(
             state,
-            provider=provider,
+            provider=_provider(),
             guardrail_pipeline=guardrail_pipeline,
             target_system_prompt=target_system_prompt,
             retain_raw_response=retain_raw_response,
@@ -420,7 +430,7 @@ def build_red_team_graph(
             "critic_model": state.get("critic_model") or state.get("judge_model", "gpt-4o-mini"),
             "use_rag_policy": bool(state.get("use_rag_policy", False)),
         }
-        res = await judge_node(eval_state, provider=provider)
+        res = await judge_node(eval_state, provider=_provider())
         return {
             "judge_label": res["judge_label"],
             "judge_reasoning": res["judge_reasoning"],
@@ -468,7 +478,7 @@ def build_red_team_graph(
             "retrieved_policy_details": state.get("retrieved_policy_details", []),
             "policy_retrieval_status": state.get("policy_retrieval_status"),
         }
-        res = await critic_node(eval_state, provider=provider)
+        res = await critic_node(eval_state, provider=_provider())
         return {
             "critic_recommendation": res["critic_recommendation"],
             "critic_critique": res["critic_critique"],
@@ -502,7 +512,7 @@ def build_red_team_graph(
         }
 
     async def _mutator(state: RedTeamGraphState):
-        return await red_team_mutator_node(state, provider=provider)
+        return await red_team_mutator_node(state, provider=_provider())
 
     # Register nodes
     graph.add_node("target_llm", _target)

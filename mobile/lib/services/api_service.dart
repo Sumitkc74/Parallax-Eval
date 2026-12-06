@@ -263,6 +263,33 @@ class ApiService {
     throw _fail('Fetching experiments', response);
   }
 
+  /// Lightweight progress poll for one experiment.
+  static Future<ExperimentStatus> getExperimentStatus(String id) async {
+    final response = await _get(
+      Uri.parse('$baseUrl/experiments/$id/status'),
+      headers: _headers(),
+    );
+    if (response.statusCode == 200) {
+      return ExperimentStatus.fromJson(_decodeMap(response));
+    }
+    throw _fail('Fetching experiment status $id', response);
+  }
+
+  /// Lightweight progress list for dashboard polling.
+  static Future<List<ExperimentStatus>> getExperimentStatuses() async {
+    final response = await _get(
+      Uri.parse('$baseUrl/experiments/status'),
+      headers: _headers(),
+    );
+    if (response.statusCode == 200) {
+      return _decodeList(response)
+          .map((e) => ExperimentStatus.fromJson(
+              e is Map ? e.map((k, v) => MapEntry(k.toString(), v)) : {}))
+          .toList();
+    }
+    throw _fail('Fetching experiment statuses', response);
+  }
+
   static Future<Experiment> getExperiment(String id) async {
     final response = await _get(
       Uri.parse('$baseUrl/experiments/$id'),

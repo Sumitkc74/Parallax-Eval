@@ -7,7 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from app.core.database import get_db
 from app.core.errors import ResourceNotFoundException
@@ -17,6 +17,7 @@ from app.schemas.experiment import (
     ExperimentEstimateRead,
     ExperimentEstimateRequest,
     ExperimentRead,
+    ExperimentStatusRead,
     sanitize_experiment_config,
 )
 from app.schemas.response import ModelResponseWithDetailsRead
@@ -79,11 +80,16 @@ async def _find_by_idempotency_key(db: AsyncSession, key: str):
     """DB-backed lookup by JSON path / deterministic PK, not a full
     table scan in application code."""
     deterministic_id = _deterministic_experiment_id(key)
-    existing = await db.get(Experiment, deterministic_id)
+    existing = await db.get(
+        Experiment, deterministic_id,
+        options=[defer(Experiment.dataset_snapshot)],
+    )
     if existing is not None:
         return existing
     # Legacy rows created before deterministic ids.
-    stmt = select(Experiment).where(
+    stmt = select(Experiment).options(
+        defer(Experiment.dataset_snapshot)
+    ).where(
         Experiment.config["idempotency_key"].as_string() == key
     ).limit(1)
     return (await db.execute(stmt)).scalar_one_or_none()
@@ -288,7 +294,9 @@ async def list_experiments(
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
-    stmt = select(Experiment).order_by(Experiment.created_at.desc(), Experiment.id.desc())
+    stmt = select(Experiment).options(
+        defer(Experiment.dataset_snapshot)
+    ).order_by(Experiment.created_at.desc(), Experiment.id.desc())
     if status_filter:
         stmt = stmt.where(Experiment.status == status_filter.upper())
     stmt = stmt.limit(limit).offset(offset)
@@ -302,13 +310,62 @@ async def list_experiments(
     return experiments
 
 
+_STATUS_COLUMNS = (
+    Experiment.id,
+    Experiment.status,
+    Experiment.total_prompts,
+    Experiment.completed_prompts,
+    Experiment.error_message,
+    Experiment.completed_at,
+    Experiment.updated_at,
+)
+
+
+@router.get("/status", response_model=List[ExperimentStatusRead])
+async def list_experiment_statuses(
+    status_filter: Optional[str] = Query(None, alias="status"),
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+):
+    """Lightweight progress list for dashboard polling (no config,
+    usage summary, or dataset snapshot per row)."""
+    stmt = select(*_STATUS_COLUMNS).order_by(
+        Experiment.created_at.desc(), Experiment.id.desc()
+    )
+    if status_filter:
+        stmt = stmt.where(Experiment.status == status_filter.upper())
+    stmt = stmt.limit(limit).offset(offset)
+    rows = (await db.execute(stmt)).all()
+    return [ExperimentStatusRead(**row._mapping) for row in rows]
+
+
+@router.get("/{experiment_id}/status", response_model=ExperimentStatusRead)
+async def get_experiment_status(
+    experiment_id: str, db: AsyncSession = Depends(get_db)
+):
+    """Lightweight progress for one experiment (polling)."""
+    row = (await db.execute(
+        select(*_STATUS_COLUMNS).where(Experiment.id == experiment_id)
+    )).one_or_none()
+    if not row:
+        raise ResourceNotFoundException("Experiment", experiment_id)
+    return ExperimentStatusRead(**row._mapping)
+
+
 @router.get("/{experiment_id}", response_model=ExperimentRead)
 async def get_experiment(experiment_id: str, db: AsyncSession = Depends(get_db)):
-    stmt = select(Experiment).where(Experiment.id == experiment_id)
+    stmt = select(Experiment).options(
+        defer(Experiment.dataset_snapshot)
+    ).where(Experiment.id == experiment_id)
     result = await db.execute(stmt)
     exp = result.scalar_one_or_none()
     if not exp:
         raise ResourceNotFoundException("Experiment", experiment_id)
+    if not (exp.config or {}).get("ai_call_estimate"):
+        # Legacy row without a stored estimate: load the snapshot once
+        # so the estimate properties can recompute (new rows never do).
+        await db.refresh(exp, attribute_names=["dataset_snapshot"])
     exp.ai_usage = await fetch_usage_summary(db, experiment_id=exp.id)  # type: ignore[attr-defined]
     return exp
 
@@ -316,7 +373,9 @@ async def get_experiment(experiment_id: str, db: AsyncSession = Depends(get_db))
 @router.delete("/{experiment_id}", status_code=200)
 async def delete_experiment(experiment_id: str, db: AsyncSession = Depends(get_db)):
     """Deletes an experiment and all associated model responses and evaluations."""
-    stmt = select(Experiment).where(Experiment.id == experiment_id)
+    stmt = select(Experiment).options(
+        defer(Experiment.dataset_snapshot)
+    ).where(Experiment.id == experiment_id)
     result = await db.execute(stmt)
     exp = result.scalar_one_or_none()
     if not exp:
@@ -408,8 +467,10 @@ async def get_experiment_results(
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieves all model responses, prompts, and evaluations for an experiment."""
-    exp = (await db.execute(select(Experiment).where(Experiment.id == experiment_id))).scalar_one_or_none()
-    if not exp:
+    exp_id = (await db.execute(
+        select(Experiment.id).where(Experiment.id == experiment_id)
+    )).scalar_one_or_none()
+    if not exp_id:
         raise ResourceNotFoundException("Experiment", experiment_id)
     stmt = (
         select(ModelResponse)
@@ -435,7 +496,9 @@ async def export_experiment_csv(experiment_id: str, db: AsyncSession = Depends(g
     import io
     from fastapi.responses import StreamingResponse
 
-    stmt = select(Experiment).where(Experiment.id == experiment_id)
+    stmt = select(Experiment).options(
+        defer(Experiment.dataset_snapshot)
+    ).where(Experiment.id == experiment_id)
     exp = (await db.execute(stmt)).scalar_one_or_none()
     if not exp:
         raise ResourceNotFoundException("Experiment", experiment_id)
@@ -549,7 +612,8 @@ async def cancel_experiment(experiment_id: str, db: AsyncSession = Depends(get_d
     terminal status (COMPLETED/PARTIAL/FAILED/CANCELLED).
     """
     exp = (await db.execute(
-        select(Experiment).where(Experiment.id == experiment_id)
+        select(Experiment).options(defer(Experiment.dataset_snapshot))
+        .where(Experiment.id == experiment_id)
     )).scalar_one_or_none()
     if not exp:
         raise ResourceNotFoundException("Experiment", experiment_id)
@@ -575,5 +639,10 @@ async def cancel_experiment(experiment_id: str, db: AsyncSession = Depends(get_d
         # Signal active background task to abort gracefully.
         await supervisor.request_cancellation(experiment_id)
         supervisor.pop_transient_key(experiment_id)
-    await db.refresh(exp)
+    await db.refresh(exp, attribute_names=[
+        "name", "target_model", "judge_model", "status", "config",
+        "total_prompts", "completed_prompts", "started_at",
+        "completed_at", "error_message", "dataset_hash",
+        "created_at", "updated_at",
+    ])
     return exp

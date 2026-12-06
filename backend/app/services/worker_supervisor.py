@@ -29,6 +29,13 @@ from app.models import Experiment
 
 LEASE_SECONDS = 180
 POLL_SECONDS = 5
+# Idle backoff: consecutive empty polls double the sleep up to this
+# cap (the creating request's BackgroundTask claims new work first;
+# this loop is the restart backstop, with a 30s pending grace).
+POLL_MAX_SECONDS = 30
+# Bounded claim batch per pass: ids are run sequentially, so fetching
+# an unbounded backlog only holds stale ids in memory.
+CLAIM_BATCH_LIMIT = 20
 # Creator-replica transient keys expire eventually even if the job is
 # never claimed/cancelled on this process.
 TRANSIENT_KEY_TTL_SECONDS = 3600.0
@@ -137,7 +144,8 @@ class WorkerSupervisor:
         return count
 
     async def claimable_experiment_ids(
-        self, session_factory, *, pending_grace_seconds: float = 0
+        self, session_factory, *, pending_grace_seconds: float = 0,
+        limit: int = CLAIM_BATCH_LIMIT,
     ) -> List[str]:
         """Ids a worker may claim now: PENDING, or RUNNING with dead lease."""
         now = _now()
@@ -153,7 +161,9 @@ class WorkerSupervisor:
                     (Experiment.status == "RUNNING")
                     & or_(Experiment.lease_expires_at.is_(None), Experiment.lease_expires_at < now),
                 )
-            ).order_by(Experiment.created_at.asc(), Experiment.id.asc())
+            ).order_by(
+                Experiment.created_at.asc(), Experiment.id.asc()
+            ).limit(max(1, int(limit)))
             return list((await session.execute(stmt)).scalars().all())
 
     # --- DB-backed worker loop ---
@@ -181,16 +191,24 @@ class WorkerSupervisor:
         return started
 
     async def _loop(self, session_factory, runner) -> None:
+        idle_seconds = POLL_SECONDS
         while True:
             try:
                 # Grace period lets the creating request's BackgroundTask claim
                 # first; the lease makes double-claim impossible either way.
-                await self.run_once(session_factory, runner, pending_grace_seconds=30)
+                started = await self.run_once(
+                    session_factory, runner, pending_grace_seconds=30
+                )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # keep the loop alive
                 logger.error(f"Worker loop error: {exc}", exc_info=True)
-            await asyncio.sleep(POLL_SECONDS)
+                started = 0
+            if started:
+                idle_seconds = POLL_SECONDS
+            await asyncio.sleep(idle_seconds)
+            if not started:
+                idle_seconds = min(POLL_MAX_SECONDS, idle_seconds * 2)
 
     def start_loop(self, session_factory, runner) -> None:
         if self._loop_task is None or self._loop_task.done():
@@ -450,6 +468,8 @@ class RedisQueueBackend:
 
     async def _loop(self, session_factory, runner) -> None:
         client = self._get_client()
+        recovery_interval = POLL_SECONDS
+        next_recovery = 0.0
         while True:
             exp_id = None
             try:
@@ -460,7 +480,8 @@ class RedisQueueBackend:
                 if exp_id is not None:
                     await self._run_one(exp_id, session_factory, runner)
                     self._failure_counts.pop(exp_id, None)
-                else:
+                    recovery_interval = POLL_SECONDS
+                elif time.monotonic() >= next_recovery:
                     # Idle: periodically re-enqueue claimable DB rows.
                     # Covers messages lost between pop and claim (crash)
                     # and rows whose enqueue failed; duplicates are
@@ -475,6 +496,9 @@ class RedisQueueBackend:
                     except Exception:
                         logger.warning("Redis periodic recovery failed", exc_info=True)
                     self._supervisor.purge_expired_transient_keys()
+                    # Idle: back off the DB recovery scan (5s -> 60s).
+                    next_recovery = time.monotonic() + recovery_interval
+                    recovery_interval = min(60, recovery_interval * 2)
             except asyncio.CancelledError:
                 if exp_id is not None:
                     try:

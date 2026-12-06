@@ -25,6 +25,17 @@ import time
 from pathlib import Path
 import httpx
 
+TERMINAL_STATUSES = ("COMPLETED", "PARTIAL", "FAILED", "CANCELLED")
+POLL_INITIAL_SECONDS = 2.0
+POLL_MAX_SECONDS = 10.0
+
+
+def next_poll_delay(current: float, progressed: bool) -> float:
+    """Back off while progress is unchanged; reset on progress."""
+    if progressed:
+        return POLL_INITIAL_SECONDS
+    return min(POLL_MAX_SECONDS, max(POLL_INITIAL_SECONDS, current * 1.5))
+
 
 def main():
     parser = argparse.ArgumentParser(description="Launch and monitor a Parallax-Eval experiment from the CLI.")
@@ -87,12 +98,18 @@ def main():
         print(f"\n✓ Experiment initiated with ID: {exp_id}")
         print("Tracking background progress...\n")
 
-        # 3. Poll progress until a terminal state (incl. CANCELLED)
+        # 3. Poll the lightweight status endpoint until a terminal
+        # state (incl. PARTIAL/CANCELLED), backing off while progress
+        # is unchanged instead of hammering every second.
         st = None
         status_data = {}
         rq1_resp = rq2_resp = None
+        poll_delay = POLL_INITIAL_SECONDS
+        last_completed = -1
         while True:
-            status_resp = client.get(f"{api_url}/experiments/{exp_id}")
+            status_resp = client.get(
+                f"{api_url}/experiments/{exp_id}/status"
+            )
             if status_resp.status_code != 200:
                 print(f"Error fetching experiment status: {status_resp.text}")
                 sys.exit(1)
@@ -110,11 +127,14 @@ def main():
             sys.stdout.write(f"\r  [{bar}] {comp}/{total} prompts ({pct:.0f}%) | Status: {st}   ")
             sys.stdout.flush()
 
-            if st in ("COMPLETED", "FAILED", "CANCELLED"):
+            if st in TERMINAL_STATUSES:
                 print()
                 break
 
-            time.sleep(1.0)
+            progressed = comp != last_completed
+            last_completed = comp
+            time.sleep(poll_delay)
+            poll_delay = next_poll_delay(poll_delay, progressed)
 
         if st == "FAILED":
             print(f"\nExperiment failed: {status_data.get('error_message')}")
@@ -122,9 +142,19 @@ def main():
         if st == "CANCELLED":
             print("\nExperiment was cancelled; no metrics to report.")
             sys.exit(1)
+        if st == "PARTIAL":
+            print(
+                "\nExperiment finished PARTIAL (budget/quota stop or "
+                f"incomplete coverage): {status_data.get('error_message') or ''}"
+            )
+            print("Metrics below cover completed prompts only.")
 
         print("\n" + "=" * 70)
-        print(" Experiment Completed Successfully!")
+        print(
+            " Experiment Completed Successfully!"
+            if st == "COMPLETED"
+            else " Experiment Partial Results"
+        )
         print("=" * 70)
 
         # 4. Fetch and display RQ1 metrics
@@ -185,6 +215,9 @@ def main():
                 print(f"✓ Exported publication-ready LaTeX tables to {out_path}/")
 
         print("\nEvaluation pipeline complete.")
+        if st == "PARTIAL":
+            # Partial coverage must not pass a CI gate silently.
+            sys.exit(1)
 
 
 if __name__ == "__main__":

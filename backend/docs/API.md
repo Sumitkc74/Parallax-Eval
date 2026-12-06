@@ -88,10 +88,16 @@ Optional `custom_base_url` / `custom_api_key` select a custom OpenAI-compatible 
 **Response (201 Created)**: Experiment object with status `PENDING`, progress counters, frozen dataset snapshot hash/count, and `critic_mode`, `max_ai_calls`, `estimated_ai_calls` (expected), and `worst_case_ai_calls`.
 
 ### `POST /api/v1/experiments/estimate`
-**Description**: Preflight only — creates nothing. Accepts the experiment selection/config fields (name optional) and returns `selection_count`, expected (`estimated_ai_calls`) and `worst_case_ai_calls` logical AI calls, breakdown, and assumptions (guardrail interception is unknown before the run).
+**Description**: Preflight only — creates nothing. Accepts the experiment selection/config fields (name optional) and returns `selection_count`, expected (`estimated_ai_calls`) and `worst_case_ai_calls` logical AI calls (including configured embedding requests; `embedding_expected_calls`/`embedding_worst_case_calls` break those out), `worst_case_http_attempts` (bounded generate retries included), breakdown, and assumptions (guardrail interception is unknown before the run).
 
 ### `GET /api/v1/experiments`
 **Description**: Lists experiments, newest first. Optional `status` query filter.
+
+### `GET /api/v1/experiments/status`
+**Description**: Lightweight progress list for polling (id, status, progress counters, error/completion timestamps; no config, usage summary, or dataset snapshot). Optional `status` filter, `limit`/`offset`.
+
+### `GET /api/v1/experiments/{experiment_id}/status`
+**Description**: Lightweight progress for one experiment, for polling. Fetch the full experiment/results only when progress changes or a terminal status (`COMPLETED`/`PARTIAL`/`FAILED`/`CANCELLED`) is reached.
 
 ### `GET /api/v1/experiments/{experiment_id}`
 **Description**: Returns experiment metadata, progress counters (`total_prompts`, `completed_prompts`), dataset hash, and status.

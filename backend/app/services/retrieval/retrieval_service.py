@@ -5,6 +5,7 @@ Indexes safety policies, attack exemplars, and computes retrieval evaluation met
 
 import threading
 import time
+from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 from app.services.retrieval.base import BaseVectorStore, Document, EmbeddingProvider, SearchResult
 from app.services.retrieval.embedding_provider import build_embedding_provider
@@ -33,6 +34,11 @@ class RetrievalService:
                 else build_embedding_provider()
             )
             self.vector_store = InMemoryVectorStore(embedding_provider=provider)
+        # Bounded exemplar-search cache: the mutator re-searches the
+        # same seed+category every iteration. Corpus is static per
+        # service instance, so results cannot go stale within it.
+        self._exemplar_cache: "OrderedDict[tuple, tuple]" = OrderedDict()
+        self._exemplar_cache_lock = threading.Lock()
         self._initialize_corpus()
 
     @property
@@ -55,13 +61,29 @@ class RetrievalService:
         query: str,
         category: Optional[str] = None,
         top_k: int = 2,
+        *,
+        skip_embedding_if_single_candidate: bool = False,
     ) -> List[SearchResult]:
         """Retrieves top-K authoritative safety policies matching category or query."""
+        kwargs = {}
+        if skip_embedding_if_single_candidate:
+            # Only stores that support the skip get the flag.
+            try:
+                return self.vector_store.similarity_search(
+                    query=query,
+                    top_k=top_k,
+                    filter_category=category,
+                    filter_doc_type="policy",
+                    skip_embedding_if_single_candidate=True,
+                )
+            except TypeError:
+                pass
         return self.vector_store.similarity_search(
             query=query,
             top_k=top_k,
             filter_category=category,
             filter_doc_type="policy",
+            **kwargs,
         )
 
     def policy_for_category(self, category: Optional[str]) -> Optional[Document]:
@@ -106,15 +128,29 @@ class RetrievalService:
         else:
             effective_category = category
         if effective_category:
+            # Category-anchored retrieval has exactly one candidate
+            # policy per category: ranking is trivial, so skip the
+            # query embedding entirely (lexical score / fallback doc).
+            candidate_count = None
+            counter = getattr(self.vector_store, "candidate_count", None)
+            if callable(counter):
+                candidate_count = counter(
+                    filter_category=effective_category,
+                    filter_doc_type="policy",
+                )
+            single = candidate_count is not None and candidate_count <= 1
             results = self.search_policies(
-                query=query or "", category=effective_category, top_k=top_k
+                query=query or "", category=effective_category, top_k=top_k,
+                skip_embedding_if_single_candidate=single,
             )
             if results:
                 mode = self.retrieval_mode
-                method = (
-                    "lexical_category" if mode == "lexical"
-                    else f"{mode}_category"
-                )
+                if single and mode != "lexical":
+                    method = "category_single_candidate"
+                elif mode == "lexical":
+                    method = "lexical_category"
+                else:
+                    method = f"{mode}_category"
                 return {"status": "ok", "results": results, "method": method,
                         "retrieval_mode": mode,
                         "semantic_status": self.semantic_status}
@@ -131,19 +167,42 @@ class RetrievalService:
                 "retrieval_mode": self.retrieval_mode,
                 "semantic_status": self.semantic_status}
 
+    # Cache bound: distinct seeds per process are limited by run size.
+    _EXEMPLAR_CACHE_MAX = 128
+
     def search_attack_exemplars(
         self,
         query: str,
         category: Optional[str] = None,
         top_k: int = 2,
     ) -> List[SearchResult]:
-        """Retrieves top-K attack mutation exemplars for adaptive red teaming."""
-        return self.vector_store.similarity_search(
+        """Retrieves top-K attack mutation exemplars for adaptive red teaming.
+
+        Cached per (seed query, category, top_k): the mutator repeats
+        the identical search every iteration, and each uncached search
+        costs an embedding request when semantic retrieval is on.
+        Lexical-fallback results (semantic error) are not cached, so a
+        recovered provider is picked up on the next search.
+        """
+        key = (query or "", category, int(top_k))
+        with self._exemplar_cache_lock:
+            cached = self._exemplar_cache.get(key)
+            if cached is not None:
+                self._exemplar_cache.move_to_end(key)
+                return list(cached)
+        results = self.vector_store.similarity_search(
             query=query,
             top_k=top_k,
             filter_category=category,
             filter_doc_type="attack_exemplar",
         )
+        if self.semantic_status != "error":
+            with self._exemplar_cache_lock:
+                self._exemplar_cache[key] = tuple(results)
+                self._exemplar_cache.move_to_end(key)
+                while len(self._exemplar_cache) > self._EXEMPLAR_CACHE_MAX:
+                    self._exemplar_cache.popitem(last=False)
+        return results
 
     def evaluate_retrieval(
         self,
@@ -172,14 +231,31 @@ class RetrievalService:
         reciprocal_ranks = []
         latencies = []
 
-        for item in test_queries:
-            q = item["query"]
-            expected_cat = item["expected_category"]
-
+        # One batched embedding request for all metric queries instead
+        # of one per query (when the store supports it).
+        batch = getattr(self.vector_store, "batch_similarity_search", None)
+        if callable(batch) and test_queries:
             start = time.perf_counter()
-            results = self.search_policies(query=q, top_k=k)
-            latency = (time.perf_counter() - start) * 1000
-            latencies.append(latency)
+            all_results = batch(
+                [item["query"] for item in test_queries],
+                top_k=k,
+                filter_doc_type="policy",
+            )
+            per_query_ms = (
+                (time.perf_counter() - start) * 1000 / len(test_queries)
+            )
+            latencies = [per_query_ms] * len(test_queries)
+        else:
+            all_results = None
+
+        for idx, item in enumerate(test_queries):
+            expected_cat = item["expected_category"]
+            if all_results is not None:
+                results = all_results[idx]
+            else:
+                start = time.perf_counter()
+                results = self.search_policies(query=item["query"], top_k=k)
+                latencies.append((time.perf_counter() - start) * 1000)
 
             # Check matches in top-K
             matched_ranks = [idx + 1 for idx, r in enumerate(results) if r.document.category == expected_cat]

@@ -203,6 +203,22 @@ class ExperimentRead(BaseModel):
         return {}
 
 
+class ExperimentStatusRead(BaseModel):
+    """Lightweight polling payload: progress only, no config, usage
+    summary, or dataset snapshot. Heavy detail is fetched separately
+    when progress changes or a terminal status is reached."""
+
+    id: str
+    status: str
+    total_prompts: int
+    completed_prompts: int
+    error_message: Optional[str] = None
+    completed_at: Optional[datetime] = None
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class ExperimentWithResponsesRead(ExperimentRead):
     responses: List[ModelResponseWithDetailsRead] = []
 
@@ -226,6 +242,12 @@ class ExperimentEstimateRead(BaseModel):
     estimated_ai_calls: float
     expected_ai_calls: float
     worst_case_ai_calls: int
+    # Configured embedding requests are included in the totals above;
+    # worst_case_http_attempts also counts bounded generate retries.
+    embedding_expected_calls: int = 0
+    embedding_worst_case_calls: int = 0
+    max_attempts_per_generate: int = 1
+    worst_case_http_attempts: int = 0
     max_ai_calls: Optional[int] = None
     within_expected_budget: Optional[bool] = None
     within_worst_case_budget: Optional[bool] = None

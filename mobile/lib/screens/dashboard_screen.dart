@@ -23,7 +23,8 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen>
+    with WidgetsBindingObserver {
   List<Experiment> _experiments = [];
   bool _isLoading = true;
   String? _error;
@@ -34,28 +35,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool _showAllExperiments = false;
   bool _pollInFlight = false;
   int _loadSeq = 0;
+  bool _appResumed = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadDashboard();
     _startPolling();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    if (_appResumed) _pollTick();
+  }
+
+  bool get _pollVisible =>
+      _appResumed && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  void _pollTick() {
+    if (!mounted || !_pollVisible) return;
+    if (_experiments.any((e) => e.isActive)) {
+      _silentRefresh();
+    }
+  }
+
   void _startPolling() {
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      final hasActive = _experiments.any((e) => e.status == 'RUNNING' || e.status == 'PENDING');
-      if (hasActive) {
-        _silentRefresh();
-      }
-    });
+    // Lightweight status poll; paused while backgrounded or while
+    // another route (e.g. experiment detail) is on top, so the two
+    // screens never poll heavily at the same time.
+    _pollTimer =
+        Timer.periodic(const Duration(seconds: 10), (_) => _pollTick());
   }
 
   Future<void> _silentRefresh() async {
@@ -64,11 +83,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (_pollInFlight) return;
     _pollInFlight = true;
     try {
-      final experiments = await ApiService.getExperiments();
+      final statuses = await ApiService.getExperimentStatuses();
       if (!mounted) return;
+      final byId = {for (final e in _experiments) e.id: e};
+      var needsHeavy = false;
+      final merged = <Experiment>[];
+      for (final status in statuses) {
+        final existing = byId[status.id];
+        if (existing == null) {
+          needsHeavy = true; // new experiment: fetch full rows once
+          continue;
+        }
+        if (status.isTerminal && !existing.isTerminal) {
+          needsHeavy = true; // terminal: refresh usage/final fields
+        }
+        merged.add(existing.withStatus(status));
+      }
+      // Keep rows the status page did not return (pagination tail).
+      final seen = statuses.map((e) => e.id).toSet();
+      merged.addAll(_experiments.where((e) => !seen.contains(e.id)));
       setState(() {
-        _experiments = experiments;
+        _experiments = merged;
       });
+      if (needsHeavy) {
+        final experiments = await ApiService.getExperiments();
+        if (!mounted) return;
+        setState(() {
+          _experiments = experiments;
+        });
+      }
     } catch (_) {
       // Suppress silent poll errors
     } finally {

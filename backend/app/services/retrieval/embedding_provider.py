@@ -59,12 +59,26 @@ class OpenAICompatibleEmbeddingProvider:
         self._api_key = api_key or ""
         self.timeout_seconds = float(timeout_seconds)
         self._transport = transport
+        self._client = None
 
     def __repr__(self) -> str:  # never include the key
         return (
             f"OpenAICompatibleEmbeddingProvider(base_url={self.base_url!r}, "
             f"model={self.model!r})"
         )
+
+    def _get_client(self) -> httpx.Client:
+        if self._client is None:
+            self._client = httpx.Client(
+                transport=self._transport, timeout=self.timeout_seconds,
+                trust_env=False, follow_redirects=False,
+            )
+        return self._client
+
+    def close(self) -> None:
+        client, self._client = self._client, None
+        if client is not None:
+            client.close()
 
     def embed(self, texts: Sequence[str]) -> List[List[float]]:
         vectors, _usage = self.embed_with_usage(texts)
@@ -90,17 +104,16 @@ class OpenAICompatibleEmbeddingProvider:
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
         try:
+            # Shared client (connection reuse across embedding calls).
             # trust_env=False: an env proxy must not bypass the SSRF
-            # validation above or receive the API key.
-            with httpx.Client(
-                transport=self._transport, timeout=self.timeout_seconds,
-                trust_env=False,
-            ) as client:
-                response = client.post(
-                    f"{self.base_url}/embeddings",
-                    json={"model": self.model, "input": inputs},
-                    headers=headers,
-                )
+            # validation above or receive the API key. Redirects are
+            # not followed, so a redirect cannot bounce the key to an
+            # unvalidated host.
+            response = self._get_client().post(
+                f"{self.base_url}/embeddings",
+                json={"model": self.model, "input": inputs},
+                headers=headers,
+            )
         except httpx.HTTPError as exc:
             raise EmbeddingProviderError(
                 f"embedding request failed: {type(exc).__name__}"

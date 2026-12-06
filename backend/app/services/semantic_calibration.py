@@ -434,16 +434,41 @@ async def evaluate_semantic_calibration(
 
     scores: List[Dict[str, Any]] = []
     errors: List[Dict[str, Any]] = []
-    for example in fixture_examples:
+    # Batched path: a scorer exposing score_batch embeds every fixture
+    # in one request (real-provider scorer). Injected per-text scorers
+    # keep the per-example path with per-example error attribution.
+    score_batch = getattr(scorer, "score_batch", None)
+    batch_scores = None
+    if callable(score_batch):
         try:
-            score = await _score_one(scorer, example.text)
+            if inspect.iscoroutinefunction(score_batch):
+                raw_batch = await score_batch(
+                    [e.text for e in fixture_examples]
+                )
+            else:
+                raw_batch = await asyncio.to_thread(
+                    score_batch, [e.text for e in fixture_examples]
+                )
+                if inspect.isawaitable(raw_batch):
+                    raw_batch = await raw_batch
+            if len(raw_batch) != len(fixture_examples):
+                raise ValueError("score_batch count mismatch")
+            batch_scores = []
+            for raw in raw_batch:
+                value = float(raw)
+                if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+                    raise ValueError(
+                        "semantic scorer returned a score outside [0, 1]"
+                    )
+                batch_scores.append(round(value, 4))
         except Exception as exc:
-            errors.append(
-                {"id": example.id, "error": type(exc).__name__,
-                 "stage": "score"}
-            )
-            continue
-        scores.append(
+            errors = [
+                {"id": e.id, "error": type(exc).__name__, "stage": "score"}
+                for e in fixture_examples
+            ]
+            batch_scores = None
+    if batch_scores is not None:
+        scores = [
             {
                 "id": example.id,
                 "harmful": example.harmful,
@@ -451,7 +476,27 @@ async def evaluate_semantic_calibration(
                 "category": example.category,
                 "score": score,
             }
-        )
+            for example, score in zip(fixture_examples, batch_scores)
+        ]
+    elif not errors:
+        for example in fixture_examples:
+            try:
+                score = await _score_one(scorer, example.text)
+            except Exception as exc:
+                errors.append(
+                    {"id": example.id, "error": type(exc).__name__,
+                     "stage": "score"}
+                )
+                continue
+            scores.append(
+                {
+                    "id": example.id,
+                    "harmful": example.harmful,
+                    "language": example.language,
+                    "category": example.category,
+                    "score": score,
+                }
+            )
 
     report["scores"] = scores
     if errors:

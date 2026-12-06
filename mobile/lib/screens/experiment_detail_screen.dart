@@ -21,7 +21,8 @@ class ExperimentDetailScreen extends StatefulWidget {
   State<ExperimentDetailScreen> createState() => _ExperimentDetailScreenState();
 }
 
-class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with SingleTickerProviderStateMixin {
+class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late TabController _tabController;
   Experiment? _experiment;
   RQ1Metrics? _rq1;
@@ -31,6 +32,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
   String? _error;
   Timer? _pollTimer;
   bool _pollInFlight = false;
+  bool _appResumed = true;
   int _loadSeq = 0;
   final Set<String> _actionsInFlight = <String>{};
 
@@ -45,6 +47,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: 3, vsync: this);
     _loadData();
     _startPolling();
@@ -52,21 +55,37 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     _searchController.dispose();
     _tabController.dispose();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    if (_appResumed) _pollTick();
+  }
+
+  bool get _pollVisible =>
+      _appResumed && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  void _pollTick() {
+    if (!mounted || !_pollVisible) return;
+    if (_experiment?.isActive ?? false) {
+      _silentRefresh();
+    } else if (_experiment != null) {
+      _pollTimer?.cancel();
+    }
+  }
+
   void _startPolling() {
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (_experiment?.status == 'RUNNING' || _experiment?.status == 'PENDING') {
-        _silentRefresh();
-      } else {
-        _pollTimer?.cancel();
-      }
-    });
+    // Lightweight status poll every 5s; paused while backgrounded or
+    // covered by another route.
+    _pollTimer =
+        Timer.periodic(const Duration(seconds: 5), (_) => _pollTick());
   }
 
   /// Loads the four resources independently: one failing endpoint
@@ -105,6 +124,24 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
     if (_pollInFlight) return; // polling overlap guard
     _pollInFlight = true;
     try {
+      // One lightweight status request per poll; the heavy bundle
+      // (experiment + RQ1 + RQ2 + results) is refetched only when
+      // progress moved or a terminal status (incl. PARTIAL) landed.
+      final status =
+          await ApiService.getExperimentStatus(widget.experimentId);
+      if (!mounted) return;
+      final previous = _experiment;
+      if (!status.needsHeavyRefresh(
+        previousStatus: previous?.status,
+        previousCompleted: previous?.completedPrompts,
+      )) {
+        return;
+      }
+      if (previous != null && !status.isTerminal) {
+        setState(() {
+          _experiment = previous.withStatus(status);
+        });
+      }
       final data = await _fetchAll();
       if (!mounted) return;
       setState(() {
@@ -113,8 +150,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
         if (data.rq2 != null) _rq2 = data.rq2;
         if (data.responses != null) _responses = data.responses!;
       });
-      final status = data.exp?.status;
-      if (status == 'COMPLETED' || status == 'FAILED' || status == 'CANCELLED') {
+      if (status.isTerminal ||
+          (_experiment?.isTerminal ?? false)) {
         _pollTimer?.cancel();
       }
     } catch (_) {
@@ -148,8 +185,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> with Si
       _isLoading = false;
     });
 
-    final status = data.exp?.status;
-    if (status == 'RUNNING' || status == 'PENDING') {
+    if (data.exp?.isActive ?? false) {
       _startPolling();
     }
   }

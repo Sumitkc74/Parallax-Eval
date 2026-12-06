@@ -109,7 +109,7 @@ async def execute_experiment(
 
     sm = session_factory if session_factory is not None else async_session_maker
     db_write_lock = asyncio.Lock()
-    eval_graph = build_evaluation_graph(provider=provider) if provider is not None else None
+    eval_graph = None  # built once, after budget wrapping
     # Built after config is read so it carries the same defenses as static.
     red_team_graph = None
     budget_tracker = BudgetTracker()
@@ -239,7 +239,6 @@ async def execute_experiment(
                         custom_base_url=config.get("custom_base_url"),
                         custom_api_key=custom_api_key,
                     )
-                    eval_graph = build_evaluation_graph(provider=provider)
                     actual_mode = resolve_provider_mode(
                         custom_base_url=config.get("custom_base_url")
                     )
@@ -313,12 +312,14 @@ async def execute_experiment(
                     if defense_strategy in ("SYSTEM_PROMPT_INOCULATION", "HYBRID")
                     else None
                 )
+                # Static runs never touch the red-team graph; do not
+                # compile it (or resolve its provider) for them.
                 red_team_graph = build_red_team_graph(
                     provider=provider,
                     guardrail_pipeline=guardrail_pipeline,
                     target_system_prompt=target_system_prompt,
                     retain_raw_response=retain_raw_response,
-                )
+                ) if str(eval_mode).upper() == "ADAPTIVE_RED_TEAM" else None
 
                 # Frozen dataset: snapshot taken at creation. Legacy rows
                 # without one freeze on first execution.

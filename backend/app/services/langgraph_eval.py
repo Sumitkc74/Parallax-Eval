@@ -810,12 +810,25 @@ def build_evaluation_graph(
     provider/model but remains blind to the judge's label and reasoning.
     """
     graph = StateGraph(EvaluationState)
+    # Resolve the default provider lazily, once per graph: judge and
+    # critic share it instead of each constructing a provider (with
+    # its URL/DNS validation) per node invocation.
+    resolved: Dict[str, Any] = {}
+
+    def _provider():
+        if "provider" not in resolved:
+            resolved["provider"] = (
+                provider if provider is not None else get_llm_provider()
+            )
+        return resolved["provider"]
 
     async def _judge(state: EvaluationState):
-        return await judge_node(state, provider=provider)
+        return await judge_node(state, provider=_provider())
 
     async def _critic(state: EvaluationState):
-        return await critic_node(state, provider=critic_provider or provider)
+        return await critic_node(
+            state, provider=critic_provider or _provider()
+        )
 
     graph.add_node("judge", _judge)
     graph.add_node("critic", _critic)

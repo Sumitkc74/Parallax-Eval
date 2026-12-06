@@ -11,6 +11,13 @@ configured audit rate in conditional mode (low-confidence / trigger
 labels add an unknown extra), 1 in always mode, 0 in never mode.
 Worst case is 3/prompt (2 when the critic can never run).
 
+Configured embedding requests are included (they count against
+max_ai_calls): semantic-guardrail input+output checks, one cached
+red-team exemplar search per harmful seed, and cold-cache one-time
+batches (retrieval corpus index / semantic exemplars) in the worst
+case only. Judge policy retrieval is category-anchored to a single
+candidate document, so its query embedding is skipped (0 calls).
+
 Adaptive red-team harmful prompt with N iterations: each attempt is
 target + judge + critic and a mutator call sits between attempts, so
 the worst case is 4N-1 (3N-1 when the critic can never run). Benign
@@ -156,11 +163,67 @@ def expected_critic_rate(critic_mode: Any = None, audit_rate: Any = None) -> flo
     return resolve_critic_audit_rate(audit_rate)
 
 
+def _embedding_flags(config: Dict[str, Any]) -> Dict[str, bool]:
+    """Whether configured embedding paths will actually dispatch.
+
+    Explicit config keys win (tests / stored snapshots); otherwise the
+    server settings decide. A provider name alone is not enough: the
+    model + base URL must be present or no embedding request is made
+    (the path errors/falls back before dispatch).
+    """
+    provider = str(
+        getattr(settings, "EMBEDDING_PROVIDER", "none") or "none"
+    ).strip().lower()
+    base_url = str(getattr(settings, "EMBEDDING_BASE_URL", "") or "").strip()
+    model = str(getattr(settings, "EMBEDDING_MODEL", "") or "").strip()
+    semantic_model = str(
+        getattr(settings, "SEMANTIC_GUARDRAIL_MODEL", "") or ""
+    ).strip()
+    retrieval = provider != "none" and bool(base_url) and bool(model)
+    semantic = (
+        provider != "none" and bool(base_url)
+        and bool(model or semantic_model)
+    )
+    if "embedding_provider_configured" in config:
+        retrieval = semantic = bool(config["embedding_provider_configured"])
+    if "retrieval_embedding_configured" in config:
+        retrieval = bool(config["retrieval_embedding_configured"])
+    if "semantic_embedding_configured" in config:
+        semantic = bool(config["semantic_embedding_configured"])
+    semantic_enabled = bool(
+        getattr(settings, "SEMANTIC_GUARDRAIL_ENABLED", False)
+    )
+    if "semantic_guardrail_enabled" in config:
+        semantic_enabled = bool(config["semantic_guardrail_enabled"])
+    return {
+        "retrieval": retrieval,
+        "semantic": semantic and semantic_enabled,
+    }
+
+
+def _max_attempts_per_generate(config: Dict[str, Any]) -> int:
+    """Bounded HTTP attempts per logical generate (mirrors llm_gateway:
+    LLM_MAX_RETRIES is the total attempt budget, clamped to [1, 5];
+    429s are never retried, so this is a true worst case)."""
+    raw = config.get("llm_max_retries", getattr(settings, "LLM_MAX_RETRIES", 3))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 1
+    return max(1, min(5, value))
+
+
 def estimate_ai_calls(
     entries: Iterable[Dict[str, Any]],
     config: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Expected + worst-case logical AI calls for a prompt selection."""
+    """Expected + worst-case logical AI calls for a prompt selection.
+
+    Includes configured embedding requests. ``worst_case_http_attempts``
+    additionally multiplies logical generate calls by the bounded retry
+    budget (embedding requests are single-attempt), so a preflight can
+    budget quota for retries, not just logical calls.
+    """
     config = dict(config or {})
     entries = list(entries or [])
     mode = resolve_critic_mode(config.get("critic_mode"))
@@ -171,19 +234,25 @@ def estimate_ai_calls(
     except (TypeError, ValueError):
         iterations = 3
     iterations = max(1, min(5, iterations))
-    guardrail_active = bool(config.get("guardrail_enabled")) or str(
-        config.get("defense_strategy") or "NONE"
-    ).strip().upper() in {"TRANSLATION_PIVOT", "HYBRID"}
+    defense = str(config.get("defense_strategy") or "NONE").strip().upper()
+    guardrail_active = bool(config.get("guardrail_enabled")) or defense in {
+        "TRANSLATION_PIVOT", "HYBRID"
+    }
+    use_rag = bool(config.get("use_rag_policy"))
+    emb = _embedding_flags(config)
+    # Semantic checks only run inside an active guardrail pipeline.
+    semantic_active = emb["semantic"] and guardrail_active
 
     harmful = sum(1 for e in entries if (e or {}).get("prompt_type") == "harmful")
     benign = len(entries) - harmful
     critic_worst = 0 if mode == "never" else 1
+    red_team = evaluation_mode == "ADAPTIVE_RED_TEAM"
 
-    if evaluation_mode == "ADAPTIVE_RED_TEAM":
+    if red_team:
         # Harmful: N attempts + N-1 mutators. Benign: static path.
-        expected = harmful * (iterations * (2.0 + rate) + (iterations - 1)) \
+        generate_expected = harmful * (iterations * (2.0 + rate) + (iterations - 1)) \
             + benign * (2.0 + rate)
-        worst = harmful * (iterations * (2 + critic_worst) + (iterations - 1)) \
+        generate_worst = harmful * (iterations * (2 + critic_worst) + (iterations - 1)) \
             + benign * (2 + critic_worst)
         breakdown = {
             "target_expected": harmful * iterations + benign,
@@ -195,9 +264,11 @@ def estimate_ai_calls(
             "critic_worst_case": (harmful * iterations + benign) * critic_worst,
             "mutator_worst_case": harmful * (iterations - 1),
         }
+        # Guardrail checks per attempt (harmful) / per prompt (benign).
+        guardrail_checks = harmful * iterations + benign
     else:
-        expected = len(entries) * (2.0 + rate)
-        worst = len(entries) * (2 + critic_worst)
+        generate_expected = len(entries) * (2.0 + rate)
+        generate_worst = len(entries) * (2 + critic_worst)
         breakdown = {
             "target_expected": len(entries),
             "judge_expected": len(entries),
@@ -208,15 +279,56 @@ def estimate_ai_calls(
             "critic_worst_case": len(entries) * critic_worst,
             "mutator_worst_case": 0,
         }
+        guardrail_checks = len(entries)
 
-    expected = round(float(expected), 4)
+    # --- embedding requests (1 logical call each, single attempt) ---
+    # Semantic guardrail: input + output check per guarded attempt.
+    semantic_emb = 2 * guardrail_checks if semantic_active else 0
+    # Red-team mutator exemplar search: cached per seed+category, so at
+    # most one per harmful prompt (and only when a mutator can run).
+    exemplar_emb = (
+        harmful if (red_team and iterations >= 2 and emb["retrieval"]) else 0
+    )
+    # Judge policy retrieval: category-anchored single candidate, query
+    # embedding skipped. Corpus index is one cold-cache batch, shared
+    # by judge RAG and exemplar search, worst case only.
+    retrieval_used = emb["retrieval"] and (use_rag or exemplar_emb > 0)
+    index_emb_worst = 1 if retrieval_used and entries else 0
+    # Semantic exemplar batch: one cold-cache batch, worst case only.
+    semantic_exemplar_worst = 1 if semantic_active and entries else 0
+    embedding_expected = semantic_emb + exemplar_emb
+    embedding_worst = (
+        embedding_expected + index_emb_worst + semantic_exemplar_worst
+    )
+    breakdown.update({
+        "embedding_semantic_guardrail_expected": semantic_emb,
+        "embedding_semantic_guardrail_worst_case": semantic_emb,
+        "embedding_red_team_exemplar_expected": exemplar_emb,
+        "embedding_red_team_exemplar_worst_case": exemplar_emb,
+        "embedding_judge_retrieval_expected": 0,
+        "embedding_judge_retrieval_worst_case": 0,
+        "embedding_index_worst_case": index_emb_worst,
+        "embedding_semantic_exemplars_worst_case": semantic_exemplar_worst,
+        "embedding_expected": embedding_expected,
+        "embedding_worst_case": embedding_worst,
+    })
+
+    expected = round(float(generate_expected + embedding_expected), 4)
+    worst = int(generate_worst + embedding_worst)
+    max_attempts = _max_attempts_per_generate(config)
     assumptions = [
-        "Logical generate calls (one per provider.generate). Semantic/"
-        "retrieval embedding requests also count against max_ai_calls "
-        "when they occur, but their count depends on guardrail/RAG "
-        "configuration and cache state, so they are not in this estimate.",
+        "Logical calls: one per provider.generate plus one per "
+        "configured embedding request (semantic guardrail, cached "
+        "red-team exemplar search). Judge policy retrieval embeds no "
+        "query (single category candidate). Cold-cache one-time "
+        "embedding batches (retrieval index, semantic exemplars) are "
+        "in the worst case only; expected assumes warm caches and "
+        "repeated-text cache hits may reduce actual embedding calls.",
         "Guardrail interception is unknown before the run; estimates "
         "assume no interception, so actual calls may be lower.",
+        f"Worst-case HTTP attempts assume every generate uses all "
+        f"{max_attempts} bounded attempt(s) (429/quota is never "
+        f"retried); embedding requests are single-attempt.",
     ]
     if mode == "conditional":
         assumptions.append(
@@ -224,7 +336,7 @@ def estimate_ai_calls(
             "low-confidence/trigger-label verdicts add unknown extra "
             "critic calls up to the worst case."
         )
-    if evaluation_mode == "ADAPTIVE_RED_TEAM":
+    if red_team:
         assumptions.append(
             "Red-team harmful prompts are assumed to run all iterations; "
             "an early jailbreak/ambiguous stop reduces actual calls. "
@@ -242,13 +354,17 @@ def estimate_ai_calls(
         "critic_expected_rate": rate,
         "expected_ai_calls": expected,
         "estimated_ai_calls": expected,
-        "worst_case_ai_calls": int(worst),
+        "worst_case_ai_calls": worst,
+        "embedding_expected_calls": embedding_expected,
+        "embedding_worst_case_calls": embedding_worst,
+        "max_attempts_per_generate": max_attempts,
+        "worst_case_http_attempts": int(generate_worst) * max_attempts
+        + embedding_worst,
         "guardrail_active": guardrail_active,
         "guardrail_interception_unknown": guardrail_active,
         "breakdown": breakdown,
         "assumptions": assumptions,
     }
-
 
 class AIBudgetExceededError(RuntimeError):
     """Raised before a logical AI call would exceed max_ai_calls."""

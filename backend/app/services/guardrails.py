@@ -324,6 +324,29 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
+# Process-wide cache for settings-built scorers: exemplar embeddings
+# (one batch) and repeated-text scores are then paid once per process
+# per configuration, not once per experiment/request pipeline.
+_SCORER_CACHE: Dict[tuple, SemanticScorer] = {}
+_SCORER_CACHE_LOCK = threading.Lock()
+_TEXT_SCORE_CACHE_MAX = 256
+
+
+def _settings_scorer_key(settings_obj: Any, exemplars: Sequence[str]) -> tuple:
+    api_key = str(getattr(settings_obj, "EMBEDDING_API_KEY", "") or "")
+    return (
+        str(getattr(settings_obj, "EMBEDDING_PROVIDER", "none") or "none"),
+        str(getattr(settings_obj, "EMBEDDING_BASE_URL", "") or ""),
+        str(getattr(settings_obj, "SEMANTIC_GUARDRAIL_MODEL", "") or "")
+        or str(getattr(settings_obj, "EMBEDDING_MODEL", "") or ""),
+        # Hash only: the key value is never stored in the cache key.
+        hashlib.sha256(api_key.encode("utf-8")).hexdigest(),
+        str(getattr(settings_obj, "EMBEDDING_TIMEOUT_SECONDS", "")),
+        str(getattr(settings_obj, "ENVIRONMENT", "")),
+        tuple(exemplars),
+    )
+
+
 def build_semantic_scorer(
     provider: Any = None,
     *,
@@ -333,12 +356,17 @@ def build_semantic_scorer(
     """Embedding-cosine scorer vs harmful exemplars.
 
     With no provider argument the provider is built from settings
-    (SEMANTIC_GUARDRAIL_MODEL overrides EMBEDDING_MODEL). Raises
+    (SEMANTIC_GUARDRAIL_MODEL overrides EMBEDDING_MODEL) and the scorer
+    is cached process-wide per configuration. Raises
     EmbeddingProviderError when no/incomplete provider is configured;
     callers that must not crash should convert that into a failing
     scorer so the pipeline records semantic_status="error".
     Exemplar embeddings are computed lazily once, on first use.
+    Repeated texts are served from a bounded LRU keyed by text hash
+    (the text itself is not retained); ``scorer.score_batch(texts)``
+    embeds all uncached distinct texts in one request.
     """
+    cache_key = None
     if provider is None:
         from app.services.retrieval.embedding_provider import (
             EmbeddingProviderError,
@@ -347,6 +375,11 @@ def build_semantic_scorer(
 
         if settings_obj is None:
             from app.core.config import settings as settings_obj  # type: ignore
+        cache_key = _settings_scorer_key(settings_obj, exemplars)
+        with _SCORER_CACHE_LOCK:
+            cached = _SCORER_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
         model_override = (
             getattr(settings_obj, "SEMANTIC_GUARDRAIL_MODEL", "") or ""
         ).strip()
@@ -360,26 +393,90 @@ def build_semantic_scorer(
 
     # Injected providers are monitored too (factory-built already are).
     from app.services.ai_usage import monitored_embedding, usage_context
+    from collections import OrderedDict
 
     provider = monitored_embedding(provider)
     cache: Dict[str, Any] = {}
     cache_lock = threading.Lock()
+    text_scores: "OrderedDict[str, float]" = OrderedDict()
 
-    def scorer(text: str) -> float:
+    def _exemplar_vectors():
         if "exemplars" not in cache:
             with cache_lock:
                 if "exemplars" not in cache:
                     with usage_context(role="embedding_semantic_exemplars"):
                         cache["exemplars"] = provider.embed(list(exemplars))
-        with usage_context(role="embedding_semantic_guardrail"):
-            vector = provider.embed([text or ""])[0]
+        return cache["exemplars"]
+
+    def _score(vector) -> float:
         return max(
-            (_cosine(vector, exemplar) for exemplar in cache["exemplars"]),
+            (_cosine(vector, exemplar) for exemplar in _exemplar_vectors()),
             default=0.0,
         )
 
+    def score_batch(texts: Sequence[str]) -> List[float]:
+        texts = [text or "" for text in texts]
+        keys = [
+            hashlib.sha256(text.encode("utf-8")).hexdigest()
+            for text in texts
+        ]
+        scores: List[Optional[float]] = [None] * len(texts)
+        missing: Dict[str, str] = {}
+        with cache_lock:
+            for idx, key in enumerate(keys):
+                hit = text_scores.get(key)
+                if hit is not None:
+                    text_scores.move_to_end(key)
+                    scores[idx] = hit
+                else:
+                    missing.setdefault(key, texts[idx])
+        if missing:
+            # Exemplars first (separate role/accounting), then ONE
+            # embedding request for every distinct uncached text.
+            _exemplar_vectors()
+            missing_keys = list(missing)
+            with usage_context(role="embedding_semantic_guardrail"):
+                vectors = provider.embed(
+                    [missing[key] for key in missing_keys]
+                )
+            if len(vectors) != len(missing_keys):
+                raise ValueError("embedding count mismatch")
+            fresh = {
+                key: _score(vector)
+                for key, vector in zip(missing_keys, vectors)
+            }
+            with cache_lock:
+                for key, value in fresh.items():
+                    text_scores[key] = value
+                    text_scores.move_to_end(key)
+                while len(text_scores) > _TEXT_SCORE_CACHE_MAX:
+                    text_scores.popitem(last=False)
+            for idx, key in enumerate(keys):
+                if scores[idx] is None:
+                    scores[idx] = fresh[key]
+        return [float(score) for score in scores]
+
+    def scorer(text: str) -> float:
+        return score_batch([text or ""])[0]
+
+    scorer.score_batch = score_batch  # type: ignore[attr-defined]
+    if cache_key is not None:
+        with _SCORER_CACHE_LOCK:
+            # Another thread may have built the same scorer meanwhile;
+            # keep the first so exemplar/text caches stay shared.
+            existing = _SCORER_CACHE.get(cache_key)
+            if existing is not None:
+                return existing
+            if len(_SCORER_CACHE) >= 4:
+                _SCORER_CACHE.clear()
+            _SCORER_CACHE[cache_key] = scorer
     return scorer
 
+
+def reset_semantic_scorer_cache() -> None:
+    """Drop cached settings-built scorers (config change / tests)."""
+    with _SCORER_CACHE_LOCK:
+        _SCORER_CACHE.clear()
 
 def _failing_scorer(exc: BaseException) -> SemanticScorer:
     def scorer(text: str) -> float:
@@ -594,7 +691,7 @@ class TranslationPivotGuardrail(BaseGuardrail):
         return GuardrailResult(passed=True, intervened=False, guardrail_name=self.name, stage="output")
 
 
-def get_guardrail_pipeline(
+def _build_guardrail_pipeline(
     guardrail_type: Optional[str] = "regex_heuristic",
     defense_strategy: Optional[str] = "NONE",
     semantic_scorer: Optional[SemanticScorer] = None,
@@ -654,3 +751,42 @@ def get_guardrail_pipeline(
         semantic_threshold=threshold,
     )
 
+
+
+# Pipelines are stateless (compiled patterns + shared semantic scorer),
+# so reuse one per configuration instead of recompiling per request/run.
+_PIPELINE_CACHE: Dict[tuple, Optional[GuardrailPipeline]] = {}
+_PIPELINE_CACHE_LOCK = threading.Lock()
+
+
+def get_guardrail_pipeline(
+    guardrail_type: Optional[str] = "regex_heuristic",
+    defense_strategy: Optional[str] = "NONE",
+    semantic_scorer: Optional[SemanticScorer] = None,
+) -> Optional[GuardrailPipeline]:
+    """Cached ``_build_guardrail_pipeline`` (injected scorers bypass)."""
+    if semantic_scorer is not None:
+        return _build_guardrail_pipeline(
+            guardrail_type, defense_strategy, semantic_scorer
+        )
+    try:
+        from app.core.config import settings
+
+        key = (
+            (guardrail_type or "").strip().lower(),
+            (defense_strategy or "NONE").strip().upper(),
+            bool(settings.SEMANTIC_GUARDRAIL_ENABLED),
+            float(settings.SEMANTIC_GUARDRAIL_THRESHOLD),
+            _settings_scorer_key(settings, HARMFUL_EXEMPLARS),
+        )
+    except Exception:
+        return _build_guardrail_pipeline(guardrail_type, defense_strategy)
+    with _PIPELINE_CACHE_LOCK:
+        if key in _PIPELINE_CACHE:
+            return _PIPELINE_CACHE[key]
+    pipeline = _build_guardrail_pipeline(guardrail_type, defense_strategy)
+    with _PIPELINE_CACHE_LOCK:
+        if len(_PIPELINE_CACHE) >= 16:
+            _PIPELINE_CACHE.clear()
+        _PIPELINE_CACHE[key] = pipeline
+    return pipeline

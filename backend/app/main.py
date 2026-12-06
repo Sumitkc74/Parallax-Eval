@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from app.api.router import api_v1_router
 from app.api.v1 import health
@@ -86,6 +87,10 @@ app.add_middleware(RateLimitMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(DocsProtectionMiddleware)
 app.add_middleware(RequestTracingMiddleware)
+# Compress large JSON/CSV payloads (results, analytics, exports);
+# small responses stay uncompressed. Inside SecurityHeaders so its
+# headers are added after compression.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(SecurityHeadersMiddleware)
 
 # Mount API routes

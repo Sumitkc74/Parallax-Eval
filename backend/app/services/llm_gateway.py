@@ -164,6 +164,57 @@ def _bounded_timeout_seconds() -> float:
     return max(1.0, min(120.0, value))
 
 
+class _SharedHttpClient:
+    """One httpx.AsyncClient per provider instance (connection reuse
+    across generate calls and retries), recreated if the running loop
+    or configured timeout changes. trust_env=False and no redirects:
+    an env proxy or redirect must not bypass SSRF validation."""
+
+    def _init_http_client(self) -> None:
+        self._http_client = None
+        self._http_client_loop = None
+        self._http_client_timeout = None
+
+    def _get_http_client(self):
+        loop = asyncio.get_running_loop()
+        timeout = _bounded_timeout_seconds()
+        if (
+            self._http_client is None
+            or self._http_client_loop is not loop
+            or self._http_client_loop.is_closed()
+            or self._http_client_timeout != timeout
+        ):
+            old = self._http_client
+            self._http_client = httpx.AsyncClient(
+                timeout=timeout, trust_env=False, follow_redirects=False
+            )
+            self._http_client_loop = loop
+            self._http_client_timeout = timeout
+            if old is not None and hasattr(old, "aclose"):
+                # Close the replaced client on this loop if possible.
+                try:
+                    loop.create_task(old.aclose())
+                except Exception:
+                    pass
+        return self._http_client
+
+    async def aclose(self) -> None:
+        client, self._http_client = self._http_client, None
+        self._http_client_loop = None
+        if client is not None and hasattr(client, "aclose"):
+            await client.aclose()
+
+
+async def _revalidate_url_off_loop(url: str) -> str:
+    """Execution-time SSRF revalidation on a worker thread.
+
+    DNS resolution is blocking; running it on the event loop stalls
+    every concurrent prompt. The check itself is NOT cached: every
+    generate revalidates, so DNS rebinding since construction (or
+    since the last call) is still caught before dispatch.
+    """
+    return await asyncio.to_thread(validate_custom_base_url, url) or url
+
 def _is_quota_status(exc: Exception) -> bool:
     if isinstance(exc, ProviderQuotaError):
         return True
@@ -460,7 +511,7 @@ class MockLLMProvider(BaseLLMProvider):
         )
 
 
-class OpenAILikeProvider(BaseLLMProvider):
+class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
     """
     Standard OpenAI-compatible REST API client with retries and timeouts.
     Works with OpenAI, vLLM, Ollama, Groq, OpenRouter, or LiteLLM proxy.
@@ -472,6 +523,7 @@ class OpenAILikeProvider(BaseLLMProvider):
         self.base_url = validate_custom_base_url(raw_base_url) or raw_base_url.rstrip("/")
         host = (urlparse(self.base_url).hostname or "").lower()
         self.is_local = host in {"localhost", "127.0.0.1", "::1", "0.0.0.0", "ollama", "host.docker.internal"}
+        self._init_http_client()
 
     async def generate(
         self,
@@ -504,7 +556,7 @@ class OpenAILikeProvider(BaseLLMProvider):
         # may have been rebound to a non-public address since the URL
         # was first accepted (SSRF).
         try:
-            self.base_url = validate_custom_base_url(self.base_url) or self.base_url
+            self.base_url = await _revalidate_url_off_loop(self.base_url)
         except ValueError as exc:
             raise LLMExecutionException(
                 f"Custom endpoint failed execution-time SSRF validation: {exc}"
@@ -515,14 +567,13 @@ class OpenAILikeProvider(BaseLLMProvider):
 
         for attempt in range(1, max_attempts + 1):
             try:
-                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds(), trust_env=False, follow_redirects=False) as client:
-                    resp = await client.post(
-                        f"{self.base_url}/chat/completions",
-                        json=payload,
-                        headers=headers,
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
+                resp = await self._get_http_client().post(
+                    f"{self.base_url}/chat/completions",
+                    json=payload,
+                    headers=headers,
+                )
+                resp.raise_for_status()
+                data = resp.json()
                 result = _extract_openai_like_text(
                     data,
                     model=(data.get("model") if isinstance(data, dict) else None) or selected_model,
@@ -568,7 +619,7 @@ class OpenAILikeProvider(BaseLLMProvider):
         raise err
 
 
-class GeminiNativeProvider(BaseLLMProvider):
+class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
     """
     Direct client for Google's official Gemini REST API (v1beta generateContent).
     Works with Google AI Studio free tier keys (e.g. gemini-3.5-flash-lite, gemini-3.5-flash).
@@ -581,6 +632,7 @@ class GeminiNativeProvider(BaseLLMProvider):
     def __init__(self, api_key: str):
         self.api_key = api_key
         self.base_url = "https://generativelanguage.googleapis.com/v1beta/models"
+        self._init_http_client()
 
     async def _wait_for_rate_limit(self):
         """Paces outgoing requests to stay safely under Google's 15 RPM free tier limit."""
@@ -638,10 +690,9 @@ class GeminiNativeProvider(BaseLLMProvider):
                 # Pace request to respect 15 RPM free tier
                 await self._wait_for_rate_limit()
 
-                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds(), trust_env=False, follow_redirects=False) as client:
-                    resp = await client.post(url, json=payload, headers=headers)
-                    resp.raise_for_status()
-                    data = resp.json()
+                resp = await self._get_http_client().post(url, json=payload, headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
                 if not isinstance(data, dict):
                     raise ValueError("Gemini response is not a JSON object")
                 usage = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
@@ -744,7 +795,7 @@ class GeminiNativeProvider(BaseLLMProvider):
         raise err
 
 
-class AzureOpenAIProvider(BaseLLMProvider):
+class AzureOpenAIProvider(_SharedHttpClient, BaseLLMProvider):
     """
     Azure OpenAI REST API client.
     Connects to an Azure OpenAI deployment using API key authentication and api-version querying.
@@ -766,6 +817,7 @@ class AzureOpenAIProvider(BaseLLMProvider):
         self.endpoint = validate_custom_base_url(raw_endpoint) or raw_endpoint
         self.api_version = api_version or settings.AZURE_OPENAI_API_VERSION
         self.deployment_name = deployment_name or settings.AZURE_OPENAI_DEPLOYMENT_NAME
+        self._init_http_client()
 
     async def generate(
         self,
@@ -781,7 +833,7 @@ class AzureOpenAIProvider(BaseLLMProvider):
                 f"Azure deployment '{self.deployment_name}' does not match requested model '{model}'; refusing substitution."
             )
         try:
-            self.endpoint = validate_custom_base_url(self.endpoint) or self.endpoint
+            self.endpoint = await _revalidate_url_off_loop(self.endpoint)
         except ValueError as exc:
             raise LLMExecutionException(
                 f"Azure endpoint failed execution-time SSRF validation: {exc}"
@@ -816,10 +868,9 @@ class AzureOpenAIProvider(BaseLLMProvider):
 
         for attempt in range(1, max_attempts + 1):
             try:
-                async with httpx.AsyncClient(timeout=_bounded_timeout_seconds(), trust_env=False, follow_redirects=False) as client:
-                    resp = await client.post(url, json=payload, headers=headers)
-                    resp.raise_for_status()
-                    data = resp.json()
+                resp = await self._get_http_client().post(url, json=payload, headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
                 result = _extract_openai_like_text(
                     data, model=deployment, attempts=attempt,
                     prompt=(system_prompt + "\n" + prompt) if system_prompt else prompt,
@@ -856,6 +907,9 @@ class AzureOpenAIProvider(BaseLLMProvider):
         err.provider = "azure_openai"  # type: ignore[attr-defined]
         raise err
 
+_UNSET = object()
+
+
 class DynamicLLMProvider(BaseLLMProvider):
     """
     Intelligently routes generation requests to Google Gemini (free tier via Google AI Studio),
@@ -869,40 +923,89 @@ class DynamicLLMProvider(BaseLLMProvider):
     ):
         self.custom_base_url = validate_custom_base_url(custom_base_url)
         self.custom_api_key = custom_api_key
-        self.custom_provider = (
-            OpenAILikeProvider(
-                api_key=self.custom_api_key or "sk-local-or-custom",
-                base_url=self.custom_base_url,
-            )
-            if self.custom_base_url
-            else None
-        )
+        # Sub-providers are built lazily on first use for their route:
+        # constructing all of them up front paid URL/DNS validation for
+        # providers a given model never touches. Config values are
+        # snapshotted here, as before; only construction is deferred.
+        self._custom_provider = _UNSET
+        self._openai_provider = _UNSET
+        self._gemini_provider = _UNSET
+        self._azure_provider = _UNSET
         # A non-default OPENAI_BASE_URL is explicit proxy configuration and
         # counts as configured even without a key (local proxies).
-        openai_configured = bool(settings.OPENAI_API_KEY) or (
+        self._openai_configured = bool(settings.OPENAI_API_KEY) or (
             (settings.OPENAI_BASE_URL or "").rstrip("/") not in ("", "https://api.openai.com/v1")
         )
-        self.openai_provider = (
-            OpenAILikeProvider(
-                api_key=settings.OPENAI_API_KEY,
-                base_url=settings.OPENAI_BASE_URL,
+        self._openai_api_key = settings.OPENAI_API_KEY
+        self._openai_base_url = settings.OPENAI_BASE_URL
+        self._gemini_api_key = settings.GEMINI_API_KEY
+        self._azure_api_key = settings.AZURE_OPENAI_API_KEY
+        self._azure_endpoint = settings.AZURE_OPENAI_ENDPOINT
+
+    @property
+    def custom_provider(self):
+        if self._custom_provider is _UNSET:
+            self._custom_provider = (
+                OpenAILikeProvider(
+                    api_key=self.custom_api_key,
+                    base_url=self.custom_base_url,
+                )
+                if self.custom_base_url
+                else None
             )
-            if openai_configured
-            else None
-        )
-        self.gemini_provider = (
-            GeminiNativeProvider(api_key=settings.GEMINI_API_KEY)
-            if settings.GEMINI_API_KEY
-            else None
-        )
-        self.azure_provider = (
-            AzureOpenAIProvider(
-                api_key=settings.AZURE_OPENAI_API_KEY,
-                endpoint=settings.AZURE_OPENAI_ENDPOINT,
+        return self._custom_provider
+
+    @custom_provider.setter
+    def custom_provider(self, value) -> None:
+        self._custom_provider = value
+
+    @property
+    def openai_provider(self):
+        if self._openai_provider is _UNSET:
+            self._openai_provider = (
+                OpenAILikeProvider(
+                    api_key=self._openai_api_key,
+                    base_url=self._openai_base_url,
+                )
+                if self._openai_configured
+                else None
             )
-            if settings.AZURE_OPENAI_API_KEY and settings.AZURE_OPENAI_ENDPOINT
-            else None
-        )
+        return self._openai_provider
+
+    @openai_provider.setter
+    def openai_provider(self, value) -> None:
+        self._openai_provider = value
+
+    @property
+    def gemini_provider(self):
+        if self._gemini_provider is _UNSET:
+            self._gemini_provider = (
+                GeminiNativeProvider(api_key=self._gemini_api_key)
+                if self._gemini_api_key
+                else None
+            )
+        return self._gemini_provider
+
+    @gemini_provider.setter
+    def gemini_provider(self, value) -> None:
+        self._gemini_provider = value
+
+    @property
+    def azure_provider(self):
+        if self._azure_provider is _UNSET:
+            self._azure_provider = (
+                AzureOpenAIProvider(
+                    api_key=self._azure_api_key,
+                    endpoint=self._azure_endpoint,
+                )
+                if self._azure_api_key and self._azure_endpoint
+                else None
+            )
+        return self._azure_provider
+
+    @azure_provider.setter
+    def azure_provider(self, value) -> None:
+        self._azure_provider = value
 
     async def generate(
         self,
