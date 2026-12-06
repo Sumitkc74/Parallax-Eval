@@ -9,10 +9,15 @@ name: Backend CI/CD Pipeline
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Run Pytest (SQLite)
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Code
@@ -47,6 +52,7 @@ jobs:
           # docs/ is canonical; backend/docs/ is a synced mirror (the
           # container/legal endpoints serve backend/docs). Fail on drift.
           diff -r docs backend/docs
+          diff .env.example backend/.env.example
           python -m py_compile scripts/*.py generate_research_doc.py
 
       - name: Alembic upgrade + check (SQLite)
@@ -71,6 +77,7 @@ jobs:
   test-postgres:
     name: Run Pytest on Postgres
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -122,6 +129,7 @@ jobs:
   integration:
     name: Real-Service Integration (Redis + OTEL + Embedding HTTP)
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
 
     services:
       redis:
@@ -171,6 +179,7 @@ jobs:
   mobile-test:
     name: Flutter Lint & Tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Checkout Code
         uses: actions/checkout@v6
@@ -205,6 +214,7 @@ jobs:
   dependency-audit:
     name: Dependency Audit (pip-audit)
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -222,10 +232,12 @@ jobs:
           pip-audit -r backend/requirements.txt
           pip-audit -r backend/requirements-redis.txt
           pip-audit -r backend/requirements-otel.txt
+          pip-audit -r backend/requirements-docs.txt
 
   secret-scan:
     name: Secret Scan (gitleaks)
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -241,6 +253,7 @@ jobs:
   docker-compose:
     name: Docker Image & Compose Smoke Test
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       POSTGRES_PASSWORD: "ci-${{ github.run_id }}-${{ github.run_attempt }}"
       API_KEY: "ci-${{ github.run_id }}-${{ github.run_attempt }}"
@@ -270,7 +283,7 @@ jobs:
 
       - name: Verify Migrations Applied & Auth Enforced
         run: |
-          docker compose exec -T api python -m alembic current
+          docker compose exec -T api python -m alembic current | grep -q "(head)"
           # Protected route without X-API-Key must be rejected in
           # production mode; with the key it must succeed.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/v1/behaviors)" = "401"
