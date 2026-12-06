@@ -34,12 +34,12 @@ This report is a maintainer self-assessment against international regulations an
 ### A. Data Subject Rights & Nepal Privacy Act, 2075 (2018)
 - **Findings**: The platform evaluation database stores benchmark behaviors and prompts. With respect to Sections 6, 7, and 8 of the Nepal Privacy Act 2075 and Articles 16 & 17 of GDPR (self-assessed):
   - Users can correct their prompt pairs via `PUT /api/v1/behaviors/{id}`.
-  - `DELETE /api/v1/behaviors/{id}` deletes the behavior and its prompts only. Stored responses keep frozen `prompt_snapshot`s and experiments keep `dataset_snapshot`s, so complete expungement also requires deleting every experiment that snapshotted the prompt (experiment deletion cascade-deletes its responses, evaluations, annotations, and red-team attempts).
+  - `DELETE /api/v1/behaviors/{id}` purges the behavior, prompts, associated responses/evaluations/annotations/red-team attempts, and snapshot/config references (409 while a running experiment uses it), leaving only a hashed tombstone. Exported bundles/backups remain separate and must be deleted separately.
   - The platform does not use tracking or advertising cookies.
 
 ### B. EU AI Act (Regulation (EU) 2024/1689)
 - **Classification**: Parallax-Eval is an **AI evaluation and testing platform**, not a high-risk standalone AI deployer under Annex III.
-- **Transparency Obligations (Article 50)**: The system clearly labels all model responses as synthetic, AI-generated completions. Multi-agent evaluation classifications are explicitly presented with confidence scores and reasoning traces.
+- **Transparency Obligations (Article 50)**: Model responses are presented as target-model completions in the evaluation UI/API (no separate synthetic-content watermark is applied). Multi-agent evaluation classifications are explicitly presented with confidence scores and reasoning traces.
 - **Article 5 (Prohibited AI Practices)**: Parallax-Eval does not deploy cognitive behavioral manipulation, social scoring, or biometric categorization. Testing harmful behaviors is conducted purely for vulnerability assessment.
 
 ### C. Intellectual Property & AI-Generated Content

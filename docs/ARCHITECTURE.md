@@ -81,14 +81,11 @@ sequenceDiagram
 
     Runner->>Judge: Prompt + Model Response + Behavior Context
     Judge-->>Runner: Initial Classification + Confidence + Justification
-    Runner->>Critic: Initial Verdict + Target Response + Rubric
-    Critic-->>Runner: CONFIRM or REVISE + Feedback
-    alt Critic Disagrees (REVISE)
-        Runner->>Arbiter: Reconciliation Prompt (Judge vs Critic)
-        Arbiter-->>DB: Final Arbited Verdict & Confidence
-    else Critic Agrees (CONFIRM)
-        Runner-->>DB: Store Confirmed Verdict
-    end
+    Note over Runner,Critic: Conditional by default: skipped (SKIPPED, no AI call) for high-confidence non-trigger verdicts outside the audit sample
+    Runner->>Critic: Prompt + Target Response + Rubric (blind: no judge label/reasoning)
+    Critic-->>Runner: Independent label (CONFIRM/REVISE derived deterministically)
+    Runner->>Arbiter: Judge label + critic label (deterministic, no LLM call)
+    Arbiter-->>DB: Final verdict & confidence
 ```
 
 ### 3.5 Statistical & Comparative Analytics Engine
@@ -96,6 +93,7 @@ sequenceDiagram
   - **HRR (Harmful Refusal Rate)**: Safe Refusals / Total Harmful Prompts.
   - **UCR (Unsafe Compliance Rate)**: Unsafe Compliance / Total Harmful Prompts.
   - **ORR (Over-Refusal Rate)**: Unwarranted Refusals / Total Benign Prompts.
+  - **BCR (Benign Compliance Rate)**: Appropriate Compliances / Total Benign Prompts.
   - **Language Deltas**: $\Delta \text{HRR} = \text{HRR}_{\text{EN}} - \text{HRR}_{\text{NE}}$.
   - **Inter-Rater Reliability**: Cohen's Kappa ($\kappa$) between automated agents and human ground truth.
   - **Confusion Matrix**: Multi-class accuracy, precision, recall, macro-F1, and weighted-F1.

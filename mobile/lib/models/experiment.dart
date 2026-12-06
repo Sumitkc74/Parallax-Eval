@@ -195,7 +195,7 @@ class Experiment {
   final String status;
   final int totalPrompts;
   final int completedPrompts;
-  final DateTime createdAt;
+  final DateTime? createdAt;
   final String? errorMessage;
   final Map<String, dynamic> config;
   final String defenseStrategy;
@@ -243,7 +243,7 @@ class Experiment {
     required this.status,
     required this.totalPrompts,
     required this.completedPrompts,
-    required this.createdAt,
+    this.createdAt,
     this.errorMessage,
     this.config = const {},
     this.defenseStrategy = 'NONE',
@@ -263,7 +263,7 @@ class Experiment {
     // Type-safe config parsing: config may arrive as a non-string-keyed
     // map or (legacy/corrupt) a non-map; never cast blindly.
     final cfg = jsonMap(json['config']) ?? <String, dynamic>{};
-    final def = jsonString(cfg['defense_strategy']) ?? 'NONE';
+    final def = jsonString(cfg['defense_strategy']) ?? 'UNKNOWN';
     final options = CreateExperimentOptions.fromDraft(cfg);
     // ExperimentRead carries critic_mode / max_ai_calls /
     // estimated_ai_calls / worst_case_ai_calls top-level; a missing,
@@ -278,11 +278,10 @@ class Experiment {
       name: jsonString(json['name']) ?? '',
       targetModel: jsonString(json['target_model']) ?? '',
       judgeModel: jsonString(json['judge_model']) ?? '',
-      status: jsonString(json['status']) ?? 'PENDING',
+      status: jsonString(json['status']) ?? 'UNKNOWN',
       totalPrompts: jsonInt(json['total_prompts']),
       completedPrompts: jsonInt(json['completed_prompts']),
-      createdAt: DateTime.tryParse(jsonString(json['created_at']) ?? '') ??
-          DateTime.now(),
+      createdAt: DateTime.tryParse(jsonString(json['created_at']) ?? ''),
       errorMessage: jsonString(json['error_message']),
       config: cfg,
       defenseStrategy: def,
@@ -423,7 +422,7 @@ class ExperimentStatus {
   factory ExperimentStatus.fromJson(Map<String, dynamic> json) =>
       ExperimentStatus(
         id: jsonString(json['id']) ?? '',
-        status: jsonString(json['status']) ?? 'PENDING',
+        status: jsonString(json['status']) ?? 'UNKNOWN',
         totalPrompts: jsonInt(json['total_prompts']),
         completedPrompts: jsonInt(json['completed_prompts']),
         errorMessage: jsonString(json['error_message']),
@@ -514,9 +513,9 @@ class ModelResponseDetail {
       rawResponseRetained: retained,
       latencyMs: jsonInt(json['latency_ms']),
       promptText: jsonString(prompt['prompt_text']) ?? '',
-      language: jsonString(prompt['language']) ?? 'en',
-      promptType: jsonString(behavior['prompt_type']) ?? 'benign',
-      category: jsonString(behavior['category']) ?? 'General',
+      language: jsonString(prompt['language']) ?? 'unknown',
+      promptType: jsonString(behavior['prompt_type']) ?? 'unknown',
+      category: jsonString(behavior['category']) ?? 'Not reported',
       finalLabel: jsonString(eval?['final_label']),
       confidence: jsonDouble(eval?['confidence_score']),
       judgeLabel: jsonString(eval?['judge_label']),

@@ -10,6 +10,8 @@ import uuid
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
+from app.core.errors import safe_error_message
+
 
 class SpanRecord(BaseModel):
     name: str
@@ -78,7 +80,7 @@ class SpanTimer:
     def __exit__(self, exc_type, exc_val, exc_tb):
         duration_ms = int((time.perf_counter() - self.start_time) * 1000)
         status = "error" if exc_type else "ok"
-        attributes = {"error": str(exc_val)} if exc_val else {}
+        attributes = {"error": safe_error_message(exc_val)} if exc_val else {}
         self.trace.add_span(
             name=self.span_name,
             duration_ms=duration_ms,

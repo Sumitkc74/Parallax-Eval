@@ -809,7 +809,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         ),
         body: _isLoading
             ? const SkeletonDashboard()
-            : _error != null
+            : _error != null && _experiments.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24.0),

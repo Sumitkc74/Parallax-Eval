@@ -34,16 +34,16 @@ router = APIRouter(prefix="/behaviors", tags=["Behaviors & Prompts"])
 
 def _live_behavior_stmt():
     return select(Behavior).where(
-        ~Behavior.source_id.startswith("__deleted__:")
+        ~Behavior.source_id.startswith("__deleted__:", autoescape=True)
     )
 
 
 @router.get("", response_model=List[BehaviorWithPromptsRead])
 async def list_behaviors(
-    prompt_type: Optional[str] = Query(None, description="Filter by harmful or benign"),
-    category: Optional[str] = Query(None, description="Filter by category"),
+    prompt_type: Optional[str] = Query(None, pattern="(?i)^(harmful|benign)$", description="Filter by harmful or benign"),
+    category: Optional[str] = Query(None, max_length=100, description="Filter by category"),
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1000000),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = (
@@ -52,7 +52,7 @@ async def list_behaviors(
         .order_by(Behavior.source_id)
     )
     if prompt_type:
-        stmt = stmt.where(Behavior.prompt_type == prompt_type)
+        stmt = stmt.where(Behavior.prompt_type == prompt_type.lower())
     if category:
         stmt = stmt.where(Behavior.category == category)
     stmt = stmt.limit(limit).offset(offset)
@@ -141,11 +141,11 @@ async def delete_behavior(behavior_id: str, db: AsyncSession = Depends(get_db)):
     source_id = behavior.source_id
     prompt_ids = {p.id for p in behavior.prompts}
 
-    # A RUNNING experiment already holds its snapshot in memory and
-    # could re-persist records after erasure; require cancelling it.
+    # A PENDING/RUNNING experiment could claim/run after erasure and
+    # re-persist records; require cancelling/finishing it first.
     all_experiments = list((await db.execute(select(Experiment))).scalars().all())
     for experiment in all_experiments:
-        if experiment.status != "RUNNING":
+        if experiment.status not in ("PENDING", "RUNNING"):
             continue
         snapshot = experiment.dataset_snapshot or []
         if any(
@@ -156,7 +156,7 @@ async def delete_behavior(behavior_id: str, db: AsyncSession = Depends(get_db)):
         ):
             raise HTTPException(
                 status_code=409,
-                detail="Cancel the running experiment using this behavior before erasing it",
+                detail="Cancel the pending/running experiment using this behavior before erasing it",
             )
 
     # Purge associated response records (ORM cascade removes

@@ -30,7 +30,8 @@ Parallax-Eval investigates cross-lingual safety alignment in Large Language Mode
 
 #### Metrics:
 - **Critic Revision Frequency**:
-  $$\text{Revision Rate} = \frac{\text{Count}(\text{Critic Recommendation} = \text{REVISE})}{\text{Total Automated Evaluations}}$$
+  $$\text{Revision Rate} = \frac{\text{Count}(\text{Critic Recommendation} = \text{REVISE})}{\text{Count}(\text{CONFIRM}) + \text{Count}(\text{REVISE})}$$
+  (`SKIPPED`/`NOT_RUN` evaluations are excluded from the denominator; the frozen benchmark protocol runs the critic always-on.)
 - **Raw Inter-Rater Agreement Rate**:
   $$\text{Agreement Rate} = \frac{\sum_{i=1}^N \mathbb{I}(\text{label}_{\text{auto}}^{(i)} = \text{label}_{\text{human}}^{(i)})}{N}$$
 - **Cohen's Kappa ($\kappa$)**:

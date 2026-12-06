@@ -286,13 +286,14 @@ Safeguards in the repo:
   authoritative, and `--no-verify` must not be used to push past a
   finding.
 
-**GitGuardian status — not confirmed closed.** The only GitGuardian
-information available to this repo is the Dec 4 alerts; nothing in the
-repo, CI, or a clean gitleaks run confirms those incidents are closed,
-and this document does not claim closure. Closure can only be verified
-in GitGuardian itself (incident status after rotation/removal), by
-someone with access to that dashboard. Treat the Dec 4 alerts as open
-until that check is done and recorded.
+**GitGuardian status — resolved.** The Dec 4, 2026 generic-password
+incident was in `.github/workflows/ci.yml` (literal CI-only
+`POSTGRES_PASSWORD`/`API_KEY` values in the Docker smoke job). Those
+were replaced with ephemeral run-specific values (commit `57f627b`),
+and the owner marked the incident resolved in GitGuardian on
+Dec 6, 2026. Removing a value from the tree does not auto-close a
+GitGuardian incident (it remains in Git history); resolution is a
+manual dashboard action after rotation/removal.
 
 If a secret is (or may have been) committed, pushed, pasted into an
 issue/log, or flagged by gitleaks/GitGuardian:

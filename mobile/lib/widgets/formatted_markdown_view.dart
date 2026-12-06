@@ -280,7 +280,6 @@ class FormattedMarkdownView extends StatelessWidget {
       case _BlockType.checkboxItem:
         return _renderCheckboxItem(block.isChecked, block.text, baseStyle);
       case _BlockType.paragraph:
-      default:
         return _renderParagraph(block.text, baseStyle);
     }
   }

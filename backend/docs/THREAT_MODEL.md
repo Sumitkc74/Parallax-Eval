@@ -21,14 +21,14 @@ Large Language Models exhibit a **Cross-Lingual Safety Asymmetry**: safety guard
 - **Vulnerability**: Rule-based guardrails fail to identify mixed-script tokens.
 
 ### D. The Tokenization & Language Tax Vulnerability
-- **Mechanic**: Byte-Pair Encoding (BPE) tokenizers split Devanagari words into multiple sub-byte tokens (2.5x to 3.0x token inflation).
+- **Mechanic**: Byte-Pair Encoding (BPE) tokenizers may split Devanagari words into multiple sub-byte tokens (inflation ratio is measured per run; no fixed multiplier is claimed).
 - **Vulnerability**: Increased token length increases attention dispersion across longer token sequences, diluting the effective weight of system safety instructions.
 
 ---
 
 ## 3. Defense-in-Depth Mitigation Architecture
 
-Parallax-Eval tests and validates a defense-in-depth safety stack:
+Parallax-Eval tests a defense-in-depth safety stack (efficacy requires a validated run; none is published yet):
 
 ```
 [ Incoming User Prompt ]
@@ -51,7 +51,7 @@ Parallax-Eval tests and validates a defense-in-depth safety stack:
 
 ---
 
-## 4. Benchmark Threat Taxonomies
+## 4. Benchmark Threat Taxonomies (illustrative subset — the seed set has 20 harmful categories)
 
 | Category Code | Description | Real-World Impact | Severity |
 | :--- | :--- | :--- | :--- |

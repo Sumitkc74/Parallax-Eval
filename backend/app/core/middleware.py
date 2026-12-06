@@ -68,7 +68,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     - X-Content-Type-Options: nosniff (Blocks MIME-type sniffing)
     - X-Frame-Options: DENY (Prevents Clickjacking)
     - Referrer-Policy: strict-origin-when-cross-origin
-    - X-XSS-Protection: 0 (Sanitizer disabled in favor of CSP)
+    - X-XSS-Protection: 0 (legacy auditor disabled; no CSP is currently set)
     - Permissions-Policy: Restricts browser features
     - Strict-Transport-Security: Enforces HTTPS connections
     """

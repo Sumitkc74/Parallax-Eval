@@ -55,7 +55,7 @@ Runs on push and pull requests to `main`/`master`:
 | `integration` | Real-service integration tests (`backend/tests/test_real_service_integrations.py`) against a Redis 7 service container, the real OTEL SDK/OTLP-HTTP exporter to a loopback collector, and the embedding provider over a real loopback HTTP socket; see §4. |
 | `mobile-test` | Flutter 3.50.1 (pinned): `flutter analyze --no-fatal-infos`, `flutter test`. |
 | `dependency-audit` | `pip-audit` on `backend/requirements.txt`, `requirements-redis.txt`, and `requirements-otel.txt`. |
-| `secret-scan` | gitleaks over full history, using `.gitleaks.toml` (upstream default rules, no allowlists). A clean run does not close any GitGuardian alert; see `docs/DEPLOYMENT.md` §10. |
+| `secret-scan` | gitleaks over full history, using `.gitleaks.toml` (upstream default rules, no allowlists). A clean run does not by itself close a GitGuardian alert (manual dashboard resolution; the Dec 4 incident was resolved Dec 6, 2026 — see `docs/DEPLOYMENT.md` §10). |
 | `docker-compose` | `docker compose config -q`, builds the image (including `INSTALL_REDIS`/`INSTALL_OTEL` optional deps), starts the stack on a fresh volume, waits for `/ready` (proving entrypoint migrations), checks `alembic current` and that protected routes reject missing `X-API-Key` (401) and accept the configured key. |
 
 Not run in CI: the `app.cli compare` safety gate (it needs a running API
@@ -110,6 +110,6 @@ Secret scanning is likewise part of the test/CI story: the
 `secret-scan` job runs gitleaks over full history with
 `.gitleaks.toml` (upstream defaults, no allowlists), and
 `.pre-commit-config.yaml` offers the same check locally on staged
-changes. Neither closes a GitGuardian alert — that status is only
-confirmable in GitGuardian; see `docs/DEPLOYMENT.md` §10 for the
-non-closure note and incident-response steps.
+changes. Neither closes a GitGuardian alert by itself — resolution is
+manual in GitGuardian (Dec 4 incident resolved Dec 6, 2026); see
+`docs/DEPLOYMENT.md` §10 for the record and incident-response steps.

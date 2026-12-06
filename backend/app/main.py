@@ -73,16 +73,9 @@ app = FastAPI(
 
 # Configure Middleware
 # Note: In FastAPI/Starlette, the last added middleware is the outermost wrapper.
-# Last added = outermost. Security headers outermost so even 413/429/404
-# short-circuit responses carry them.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-API-Key", "X-Idempotency-Key", "X-Request-ID"],
-    expose_headers=["X-Request-ID", "Content-Disposition"],
-)
+# Last added = outermost. Security headers outermost, CORS just
+# inside it so 413/429 short-circuits still carry CORS headers and
+# preflight OPTIONS is answered before the rate limiter.
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(DocsProtectionMiddleware)
@@ -91,6 +84,14 @@ app.add_middleware(RequestTracingMiddleware)
 # small responses stay uncompressed. Inside SecurityHeaders so its
 # headers are added after compression.
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Key", "X-Idempotency-Key", "X-Request-ID"],
+    expose_headers=["X-Request-ID", "Content-Disposition"],
+)
 app.add_middleware(SecurityHeadersMiddleware)
 
 # Mount API routes

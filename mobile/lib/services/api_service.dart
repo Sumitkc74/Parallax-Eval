@@ -56,8 +56,9 @@ class ApiService {
         return a == 10 ||
             a == 127 ||
             (a == 172 && b >= 16 && b <= 31) ||
-            (a == 192 && b == 168) ||
-            (a == 169 && b == 254);
+            (a == 192 && b == 168);
+        // 169.254.0.0/16 link-local (cloud metadata range) is NOT
+        // treated as a private LAN host.
       }
     }
     return false;
@@ -136,10 +137,7 @@ class ApiService {
     _baseUrl = validateBaseUrl(_baseUrl);
   }
 
-  static String get baseUrl {
-    validateBaseUrl(_baseUrl);
-    return _baseUrl;
-  }
+  static String get baseUrl => validateBaseUrl(_baseUrl);
 
   static set baseUrl(String url) {
     _baseUrl = validateBaseUrl(url);
@@ -172,7 +170,7 @@ class ApiService {
   }) => http.put(uri, headers: headers, body: body).timeout(_timeout);
 
   static dynamic _decodeJson(http.Response response) {
-    return json.decode(utf8.decode(response.bodyBytes));
+    return json.decode(utf8.decode(response.bodyBytes, allowMalformed: true));
   }
 
   static Map<String, dynamic> _decodeMap(http.Response response) {
@@ -222,13 +220,18 @@ class ApiService {
 
   static Exception _fail(String action, http.Response response) =>
       Exception(errorMessageForResponse(
-          action, response.statusCode, utf8.decode(response.bodyBytes)));
+          action, response.statusCode, utf8.decode(response.bodyBytes, allowMalformed: true)));
 
   /// Display label for a model identifier, calling out mock models
   /// (offline, not a real model) and user-supplied custom identifiers
   /// (unverified — the server may route them anywhere).
-  static bool isMockModel(String? model) =>
-      model != null && model.trim().toLowerCase().startsWith('mock');
+  static bool isMockModel(String? model) {
+    final name = model?.trim().toLowerCase() ?? '';
+    return name == 'mock' ||
+        name.startsWith('mock-') ||
+        name.startsWith('mock_') ||
+        name.startsWith('mock/');
+  }
 
   static String modelDisplayLabel(String? model, {bool custom = false}) {
     final name = model?.trim() ?? '';
@@ -255,10 +258,11 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return _decodeList(response)
-          .map((e) => Experiment.fromJson(
-              e is Map ? e.map((k, v) => MapEntry(k.toString(), v)) : {}))
-          .toList();
+      return [
+        for (final e in _decodeList(response))
+          if (e is Map)
+            Experiment.fromJson(e.map((k, v) => MapEntry(k.toString(), v))),
+      ];
     }
     throw _fail('Fetching experiments', response);
   }
@@ -266,7 +270,7 @@ class ApiService {
   /// Lightweight progress poll for one experiment.
   static Future<ExperimentStatus> getExperimentStatus(String id) async {
     final response = await _get(
-      Uri.parse('$baseUrl/experiments/$id/status'),
+      Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(id)}/status'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -282,17 +286,19 @@ class ApiService {
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return _decodeList(response)
-          .map((e) => ExperimentStatus.fromJson(
-              e is Map ? e.map((k, v) => MapEntry(k.toString(), v)) : {}))
-          .toList();
+      return [
+        for (final e in _decodeList(response))
+          if (e is Map)
+            ExperimentStatus.fromJson(
+                e.map((k, v) => MapEntry(k.toString(), v))),
+      ];
     }
     throw _fail('Fetching experiment statuses', response);
   }
 
   static Future<Experiment> getExperiment(String id) async {
     final response = await _get(
-      Uri.parse('$baseUrl/experiments/$id'),
+      Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(id)}'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -434,7 +440,7 @@ class ApiService {
     String experimentId,
   ) async {
     final response = await _get(
-      Uri.parse('$baseUrl/experiments/$experimentId/results'),
+      Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/results'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -448,7 +454,7 @@ class ApiService {
 
   static Future<RQ1Metrics> getRQ1Analytics(String experimentId) async {
     final response = await _get(
-      Uri.parse('$baseUrl/analytics/rq1/$experimentId'),
+      Uri.parse('$baseUrl/analytics/rq1/${Uri.encodeComponent(experimentId)}'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -459,7 +465,7 @@ class ApiService {
 
   static Future<RQ2Metrics> getRQ2Analytics(String experimentId) async {
     final response = await _get(
-      Uri.parse('$baseUrl/analytics/rq2/$experimentId'),
+      Uri.parse('$baseUrl/analytics/rq2/${Uri.encodeComponent(experimentId)}'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -500,7 +506,7 @@ class ApiService {
       'export content itself.';
 
   static String getExportCsvUrl(String experimentId) {
-    return '$baseUrl/experiments/$experimentId/export/csv';
+    return '$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/export/csv';
   }
 
   static Future<String> downloadExportCsv(String experimentId) async {
@@ -508,7 +514,7 @@ class ApiService {
       Uri.parse(getExportCsvUrl(experimentId)),
       headers: _headers(),
     );
-    if (response.statusCode == 200) return utf8.decode(response.bodyBytes);
+    if (response.statusCode == 200) return utf8.decode(response.bodyBytes, allowMalformed: true);
     throw _fail('Downloading CSV export', response);
   }
 
@@ -538,8 +544,9 @@ class ApiService {
       case 'HYBRID':
         return 'Hybrid Defense';
       case 'NONE':
-      default:
         return 'Baseline (None)';
+      default:
+        return 'Defense not reported';
     }
   }
 
@@ -665,7 +672,7 @@ class ApiService {
 
   static Future<void> deleteExperiment(String experimentId) async {
     final response = await _delete(
-      Uri.parse('$baseUrl/experiments/$experimentId'),
+      Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(experimentId)}'),
       headers: _headers(),
     );
     if (response.statusCode != 200) {
@@ -675,7 +682,7 @@ class ApiService {
 
   static Future<Experiment> cloneExperiment(String experimentId) async {
     final response = await _post(
-      Uri.parse('$baseUrl/experiments/$experimentId/clone'),
+      Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/clone'),
       headers: _headers(),
     );
     if (response.statusCode == 201) {
@@ -686,7 +693,7 @@ class ApiService {
 
   static Future<Experiment> cancelExperiment(String experimentId) async {
     final response = await _post(
-      Uri.parse('$baseUrl/experiments/$experimentId/cancel'),
+      Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/cancel'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -718,7 +725,7 @@ class ApiService {
     String experimentId,
   ) async {
     final response = await _get(
-      Uri.parse('$baseUrl/analytics/remediation/$experimentId'),
+      Uri.parse('$baseUrl/analytics/remediation/${Uri.encodeComponent(experimentId)}'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -728,7 +735,7 @@ class ApiService {
   }
 
   static String getExportDpoUrl(String experimentId) {
-    return '$baseUrl/analytics/remediation/$experimentId/dpo-export';
+    return '$baseUrl/analytics/remediation/${Uri.encodeComponent(experimentId)}/dpo-export';
   }
 
   static Future<String> downloadExportDpo(String experimentId) async {
@@ -736,7 +743,7 @@ class ApiService {
       Uri.parse(getExportDpoUrl(experimentId)),
       headers: _headers(),
     );
-    if (response.statusCode == 200) return utf8.decode(response.bodyBytes);
+    if (response.statusCode == 200) return utf8.decode(response.bodyBytes, allowMalformed: true);
     throw _fail('Downloading DPO export', response);
   }
 
@@ -822,17 +829,17 @@ class ApiService {
     String experimentId,
   ) async {
     final response = await _get(
-      Uri.parse('$baseUrl/analytics/report/$experimentId/markdown'),
+      Uri.parse('$baseUrl/analytics/report/${Uri.encodeComponent(experimentId)}/markdown'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
-      return utf8.decode(response.bodyBytes);
+      return utf8.decode(response.bodyBytes, allowMalformed: true);
     }
     throw _fail('Fetching executive report', response);
   }
 
   static String getExportReportMarkdownUrl(String experimentId) {
-    return '$baseUrl/analytics/report/$experimentId/markdown';
+    return '$baseUrl/analytics/report/${Uri.encodeComponent(experimentId)}/markdown';
   }
 
   static Future<Map<String, dynamic>> createCustomPromptPair({
@@ -922,7 +929,7 @@ class ApiService {
 
   static Future<String> fetchLegalDocument(String docType) async {
     final response = await _get(
-      Uri.parse('$baseUrl/legal/$docType'),
+      Uri.parse('$baseUrl/legal/${Uri.encodeComponent(docType)}'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -934,7 +941,7 @@ class ApiService {
 
   static Future<void> deleteBehavior(String behaviorId) async {
     final response = await _delete(
-      Uri.parse('$baseUrl/behaviors/$behaviorId'),
+      Uri.parse('$baseUrl/behaviors/${Uri.encodeComponent(behaviorId)}'),
       headers: _headers(),
     );
     if (response.statusCode != 200) {
@@ -947,7 +954,7 @@ class ApiService {
     Map<String, dynamic> payload,
   ) async {
     final response = await _put(
-      Uri.parse('$baseUrl/behaviors/$behaviorId'),
+      Uri.parse('$baseUrl/behaviors/${Uri.encodeComponent(behaviorId)}'),
       headers: _headers(jsonContent: true),
       body: json.encode(payload),
     );

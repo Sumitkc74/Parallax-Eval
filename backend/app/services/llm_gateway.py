@@ -164,6 +164,29 @@ def _bounded_timeout_seconds() -> float:
     return max(1.0, min(120.0, value))
 
 
+
+_MAX_PROVIDER_RESPONSE_BYTES = 2 * 1024 * 1024
+
+
+def _response_json_capped(resp) -> Any:
+    """Parse a provider JSON body with a size cap.
+
+    A buggy/malicious custom endpoint must not OOM the worker with an
+    unbounded body. Content-Length is checked when present and the
+    buffered body length always is, before JSON parsing.
+    """
+    headers = getattr(resp, "headers", {}) or {}
+    try:
+        declared = int(headers.get("content-length") or 0)
+    except (TypeError, ValueError):
+        declared = 0
+    if declared > _MAX_PROVIDER_RESPONSE_BYTES:
+        raise ValueError("provider response exceeds size limit")
+    content = getattr(resp, "content", b"") or b""
+    if len(content) > _MAX_PROVIDER_RESPONSE_BYTES:
+        raise ValueError("provider response exceeds size limit")
+    return resp.json()
+
 class _SharedHttpClient:
     """One httpx.AsyncClient per provider instance (connection reuse
     across generate calls and retries), recreated if the running loop
@@ -264,7 +287,7 @@ def _usage_count(usage: Any, key: str, fallback_text: str) -> tuple:
     if isinstance(usage, dict):
         value = usage.get(key)
         if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-            return value, False
+            return min(value, 10_000_000), False
     return len((fallback_text or "").split()), True
 
 
@@ -573,7 +596,7 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
                     headers=headers,
                 )
                 resp.raise_for_status()
-                data = resp.json()
+                data = _response_json_capped(resp)
                 result = _extract_openai_like_text(
                     data,
                     model=(data.get("model") if isinstance(data, dict) else None) or selected_model,
@@ -692,7 +715,7 @@ class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
 
                 resp = await self._get_http_client().post(url, json=payload, headers=headers)
                 resp.raise_for_status()
-                data = resp.json()
+                data = _response_json_capped(resp)
                 if not isinstance(data, dict):
                     raise ValueError("Gemini response is not a JSON object")
                 usage = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
@@ -870,7 +893,7 @@ class AzureOpenAIProvider(_SharedHttpClient, BaseLLMProvider):
             try:
                 resp = await self._get_http_client().post(url, json=payload, headers=headers)
                 resp.raise_for_status()
-                data = resp.json()
+                data = _response_json_capped(resp)
                 result = _extract_openai_like_text(
                     data, model=deployment, attempts=attempt,
                     prompt=(system_prompt + "\n" + prompt) if system_prompt else prompt,

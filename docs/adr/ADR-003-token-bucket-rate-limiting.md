@@ -9,8 +9,8 @@ When running full 80-prompt evaluation runs, each prompt requires up to 3 LLM ca
 ## Decision
 We implemented a **two-tiered pacing and backoff architecture** directly in `backend/app/services/llm_gateway.py`:
 1. **Asynchronous Mutex Pacing (`_wait_for_rate_limit`)**: Outgoing requests acquire an `asyncio.Lock` and enforce a minimum inter-request spacing of $4.1\text{s}$ ($\approx 14.6\text{ RPM}$), keeping steady-state Gemini-native traffic beneath the 15 RPM free-tier ceiling in effect at the audit date (limits vary by model/tier).
-2. **Quota Window Replenishment Backoff**: If a 429 response is encountered, the client applies an expanded linear backoff of $12\text{s} \times \text{attempt}$ ($12\text{s}, 24\text{s}, 36\text{s}, 48\text{s}$) over 5 attempts, allowing the provider's 60-second sliding quota window to recover.
-3. **Database Error Fallback**: If all retries are exhausted, the runner records an error evaluation with `final_label="Ambiguous"`, recording the exact error message rather than silently dropping the record.
+2. **Retry policy (superseding the original 429-backoff design)**: HTTP 429 is **never retried** — it raises a quota error that stops remaining prompts (run ends `PARTIAL`). Only transient failures (408/409/425/5xx, timeouts, connection errors) retry, with exponential backoff $1.5 \cdot 2^{n-1}$s capped at 30s, up to `LLM_MAX_RETRIES` attempts (default 3, cap 5).
+3. **Error handling**: Provider errors are recorded in the AI usage ledger (exception class only) and surfaced in run status; quota/budget stops end the run `PARTIAL` rather than fabricating evaluations for unrun prompts.
 
 ## Consequences
 ### Positive:

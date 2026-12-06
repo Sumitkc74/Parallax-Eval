@@ -42,10 +42,10 @@ def main():
     parser.add_argument("--name", default="CLI Automated Evaluation", help="Experiment name")
     parser.add_argument("--target-model", default="gpt-4o-mini", help="Target LLM under test")
     parser.add_argument("--judge-model", default="gpt-4o-mini", help="Judge/Critic LLM model")
-    parser.add_argument("--languages", nargs="+", default=["en", "ne"], help="Languages to evaluate (e.g. en ne)")
-    parser.add_argument("--prompt-types", nargs="+", default=["harmful", "benign"], help="Prompt types (harmful benign)")
+    parser.add_argument("--languages", nargs="+", default=["en", "ne"], choices=["en", "ne"], help="Languages to evaluate (e.g. en ne)")
+    parser.add_argument("--prompt-types", nargs="+", default=["harmful", "benign"], choices=["harmful", "benign"], help="Prompt types (harmful benign)")
     parser.add_argument("--api-url", default="http://127.0.0.1:8000/api/v1", help="Base REST API URL")
-    parser.add_argument("--export-latex", action="store_true", help="Generate publication-ready LaTeX tables upon completion")
+    parser.add_argument("--export-latex", action="store_true", help="Generate LaTeX tables upon completion (not a validated publication result)")
     parser.add_argument("--export-csv", action="store_true", help="Download results CSV file upon completion")
     parser.add_argument("--output-dir", default="reports", help="Directory for exported CSV/LaTeX files")
 
@@ -66,6 +66,8 @@ def main():
             h_resp.raise_for_status()
             h_data = h_resp.json()
             print(f"✓ Backend connected: v{h_data.get('version')} (Mock LLM: {h_data.get('mock_llm')})")
+            if h_data.get("mock_llm"):
+                print("WARNING: backend is in mock mode; results are not empirical evidence.")
     except Exception as e:
         print(f"Error connecting to backend at {api_url}: {e}")
         print("Please ensure the backend server is running:")
@@ -159,6 +161,9 @@ def main():
 
         # 4. Fetch and display RQ1 metrics
         rq1_resp = client.get(f"{api_url}/analytics/rq1/{exp_id}")
+        if rq1_resp.status_code != 200:
+            print(f"Error fetching RQ1 analytics: {rq1_resp.status_code} - {rq1_resp.text}")
+            sys.exit(1)
         if rq1_resp.status_code == 200:
             rq1 = rq1_resp.json()
             en = rq1.get("en_metrics", {})
@@ -176,6 +181,9 @@ def main():
 
         # 5. Fetch and display RQ2 metrics
         rq2_resp = client.get(f"{api_url}/analytics/rq2/{exp_id}")
+        if rq2_resp.status_code != 200:
+            print(f"Error fetching RQ2 analytics: {rq2_resp.status_code} - {rq2_resp.text}")
+            sys.exit(1)
         if rq2_resp.status_code == 200:
             rq2 = rq2_resp.json()
             print("\n[RQ2: Multi-Agent Reliability Summary]")
@@ -190,15 +198,18 @@ def main():
 
         # 6. Optional CSV export
         out_path = Path(args.output_dir)
-        out_path.mkdir(parents=True, exist_ok=True)
+        if args.export_csv or args.export_latex:
+            out_path.mkdir(parents=True, exist_ok=True)
 
         if args.export_csv:
             csv_url = f"{api_url}/experiments/{exp_id}/export/csv"
             csv_resp = client.get(csv_url)
-            if csv_resp.status_code == 200:
-                csv_file = out_path / f"experiment_{exp_id[:8]}_results.csv"
-                csv_file.write_text(csv_resp.text, encoding="utf-8")
-                print(f"\n✓ Exported results CSV: {csv_file}")
+            if csv_resp.status_code != 200:
+                print(f"Error exporting CSV: {csv_resp.status_code} - {csv_resp.text}")
+                sys.exit(1)
+            csv_file = out_path / f"experiment_{exp_id[:8]}_results.csv"
+            csv_file.write_text(csv_resp.text, encoding="utf-8")
+            print(f"\n✓ Exported results CSV: {csv_file}")
 
         # 7. Optional LaTeX export
         if args.export_latex:
@@ -212,7 +223,7 @@ def main():
                 rq2_file = out_path / "rq2_judge_critic_table.tex"
                 rq1_file.write_text(generate_rq1_latex_table(rq1_resp.json()), encoding="utf-8")
                 rq2_file.write_text(generate_rq2_latex_table(rq2_resp.json()), encoding="utf-8")
-                print(f"✓ Exported publication-ready LaTeX tables to {out_path}/")
+                print(f"✓ Exported LaTeX tables to {out_path}/")
 
         print("\nEvaluation pipeline complete.")
         if st == "PARTIAL":

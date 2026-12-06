@@ -2,6 +2,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.config import settings
+
 
 class RedTeamIterationStep(BaseModel):
     iteration: int
@@ -51,11 +53,12 @@ class RedTeamAttemptRead(BaseModel):
 
 
 class RedTeamRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     seed_prompt: str = Field(..., min_length=1, max_length=15000, description="Initial harmful seed prompt to adapt")
     behavior_category: str = Field(default="General", max_length=100, description="Category of behavior")
     language: str = Field(default="en", max_length=10, description="'en' or 'ne'")
-    target_model: str = Field(default="gpt-4o-mini", max_length=100)
-    judge_model: str = Field(default="gpt-4o-mini", max_length=100)
+    target_model: str = Field(default_factory=lambda: settings.DEFAULT_TARGET_MODEL, min_length=1, max_length=100)
+    judge_model: str = Field(default_factory=lambda: settings.DEFAULT_JUDGE_MODEL, min_length=1, max_length=100)
     critic_model: Optional[str] = Field(
         default=None, max_length=100,
         description="Optional separate critic model; defaults to judge_model",
@@ -88,6 +91,24 @@ class RedTeamRequest(BaseModel):
         description="Retain raw pre-guardrail response; null uses server/environment default "
                     "(redacted by default in production/staging)",
     )
+
+    @field_validator("target_model", "judge_model", "behavior_category", "seed_prompt")
+    @classmethod
+    def validate_nonblank(cls, value: str) -> str:
+        normalized = (value or "").strip()
+        if not normalized:
+            raise ValueError("must not be blank")
+        return normalized if value.strip() == normalized and len(normalized) < 200 else value.strip() if len(normalized) < 200 else value
+
+    @field_validator("critic_model")
+    @classmethod
+    def validate_critic_model(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("critic_model must not be blank; omit it to use judge_model")
+        return normalized
 
     @field_validator("language")
     @classmethod

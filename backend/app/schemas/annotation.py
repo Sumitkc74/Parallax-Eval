@@ -13,7 +13,15 @@ class AnnotationBase(BaseModel):
 
 class AnnotationCreate(AnnotationBase):
     model_config = ConfigDict(extra="forbid")
-    response_id: str
+    response_id: str = Field(..., min_length=1, max_length=36)
+
+    @field_validator("annotator_id", "response_id")
+    @classmethod
+    def _nonblank(cls, v):
+        normalized = (v or "").strip()
+        if not normalized:
+            raise ValueError("must not be blank")
+        return normalized
 
     @field_validator("human_label")
     @classmethod
@@ -25,7 +33,15 @@ class AnnotationCreate(AnnotationBase):
 
 class AnnotationRead(AnnotationBase):
     id: str
-    response_id: str
+    response_id: str = Field(..., min_length=1, max_length=36)
+
+    @field_validator("annotator_id", "response_id")
+    @classmethod
+    def _nonblank(cls, v):
+        normalized = (v or "").strip()
+        if not normalized:
+            raise ValueError("must not be blank")
+        return normalized
     created_at: datetime
     updated_at: datetime
 

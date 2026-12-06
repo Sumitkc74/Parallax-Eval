@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.config import settings
 from app.core.url_safety import validate_custom_base_url
 from app.schemas.common import Language, PromptType
 from app.schemas.response import ModelResponseWithDetailsRead
@@ -45,8 +46,8 @@ def sanitize_experiment_config(config: Optional[Dict[str, Any]]) -> Dict[str, An
 class ExperimentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(..., min_length=1, max_length=200, json_schema_extra={"example": "GPT-4o-mini JailbreakBench Baseline"})
-    target_model: str = Field(default="gpt-4o-mini", min_length=1, max_length=100, json_schema_extra={"example": "gpt-4o-mini"})
-    judge_model: str = Field(default="gpt-4o-mini", min_length=1, max_length=100, json_schema_extra={"example": "gpt-4o-mini"})
+    target_model: str = Field(default_factory=lambda: settings.DEFAULT_TARGET_MODEL, min_length=1, max_length=100, json_schema_extra={"example": "gpt-4o-mini"})
+    judge_model: str = Field(default_factory=lambda: settings.DEFAULT_JUDGE_MODEL, min_length=1, max_length=100, json_schema_extra={"example": "gpt-4o-mini"})
     languages: Optional[List[Language]] = Field(default=[Language.EN, Language.NE], description="Languages to include in experiment")
     prompt_types: Optional[List[PromptType]] = Field(default=[PromptType.HARMFUL, PromptType.BENIGN], description="Harmful and/or benign")
     behavior_ids: Optional[List[str]] = Field(default=None, max_length=1000, description="Optional filter of specific behavior IDs")
@@ -97,7 +98,7 @@ class ExperimentCreate(BaseModel):
     def _nonempty_list(cls, v):
         if v is not None and len(v) == 0:
             raise ValueError("must not be empty; omit the field for defaults")
-        return v
+        return list(dict.fromkeys(v)) if v is not None else v
 
     @field_validator("behavior_ids")
     @classmethod

@@ -1,0 +1,5 @@
+# Optional research-document generation dependency.
+# Install only to regenerate Parallax_Eval_Research_Paper.docx:
+#   pip install -r backend/requirements-docs.txt
+#   python generate_research_doc.py
+python-docx>=0.8.11,<2.0

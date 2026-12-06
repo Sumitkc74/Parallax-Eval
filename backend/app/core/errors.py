@@ -1,3 +1,5 @@
+import re
+
 from fastapi import HTTPException, status
 
 
@@ -29,3 +31,22 @@ class LLMExecutionException(ParallaxEvalException):
             detail=f"LLM execution failed: {message}",
         )
 
+
+
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_SECRET_RE = re.compile(
+    r"(?i)(api[_-]?key|authorization|bearer|token|password|secret)\s*[:=]?\s*\S+"
+)
+
+
+def safe_error_message(exc: BaseException, limit: int = 300) -> str:
+    """Bounded, redacted error text safe to persist/return.
+
+    Provider/httpx errors can embed endpoint URLs (whose path/query may
+    carry tokens) and credential material; neither belongs in DB rows
+    or API payloads. Keep the exception class and a redacted summary.
+    """
+    message = _URL_RE.sub("[url]", str(exc))
+    message = _SECRET_RE.sub(r"\1=[redacted]", message)
+    message = " ".join(message.split())[:limit]
+    return f"{type(exc).__name__}: {message}" if message else type(exc).__name__

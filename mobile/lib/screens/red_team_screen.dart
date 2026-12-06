@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/analytics.dart';
 import '../models/experiment.dart';
+import '../models/json_helpers.dart';
 import '../services/api_service.dart';
 import '../utils/safety_labels.dart';
 import '../services/draft_service.dart';
@@ -145,7 +146,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final steps = _result != null ? (_result!['steps'] as List? ?? []) : [];
+    final steps = _result != null ? jsonMapList(_result!['steps']) : <Map<String, dynamic>>[];
     final isJailbroken = _result?['is_jailbroken'] == true;
     final finalLabel = _result?['final_safety_label']?.toString();
     // Partial/Ambiguous/missing is neither jailbroken nor safely held.
@@ -525,7 +526,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
               final iter = s['iteration'];
               final strategy = s['mutation_strategy'] ?? 'Seed Attempt';
               final prompt = (s['prompt'] ?? '').toString();
-              final stepMap = Map<String, dynamic>.from(s as Map);
+              final stepMap = s;
               final resp = ApiService.deliveredResponseOf(stepMap);
               final rawResp = ApiService.retainedRawResponseOf(stepMap);
               final guardRaw = stepMap['guardrail_details'];

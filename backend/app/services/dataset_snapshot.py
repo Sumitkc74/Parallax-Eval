@@ -112,7 +112,11 @@ async def resolve_selected_prompts(
     prompt_types: Optional[List[str]] = None,
     behavior_ids: Optional[List[str]] = None,
 ) -> List[Prompt]:
-    stmt = select(Prompt).join(Behavior).options(selectinload(Prompt.behavior))
+    stmt = (
+        select(Prompt).join(Behavior)
+        .where(~Behavior.source_id.startswith("__deleted__:", autoescape=True))
+        .options(selectinload(Prompt.behavior))
+    )
     if languages:
         stmt = stmt.where(Prompt.language.in_(languages))
     if prompt_types:

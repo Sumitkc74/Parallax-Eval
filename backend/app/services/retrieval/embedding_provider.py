@@ -122,6 +122,10 @@ class OpenAICompatibleEmbeddingProvider:
             raise EmbeddingProviderError(
                 f"embedding provider returned HTTP {response.status_code}"
             )
+        if len(response.content or b"") > 8 * 1024 * 1024:
+            raise EmbeddingProviderError(
+                "embedding provider response exceeds size limit"
+            )
         try:
             payload = response.json()
         except ValueError as exc:
@@ -135,7 +139,7 @@ class OpenAICompatibleEmbeddingProvider:
             for key in ("prompt_tokens", "total_tokens"):
                 value = raw_usage.get(key)
                 if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-                    usage[key] = value
+                    usage[key] = min(value, 10_000_000)
         return vectors, usage
 
     @staticmethod
@@ -149,11 +153,28 @@ class OpenAICompatibleEmbeddingProvider:
             raise EmbeddingProviderError(
                 f"embedding response count {len(data)} != input count {expected}"
             )
-        # Providers may return items out of order; honour 'index' when present.
-        ordered = sorted(
-            data,
-            key=lambda item: item.get("index", 0) if isinstance(item, dict) else 0,
-        )
+        # Providers may return items out of order; honour 'index' when
+        # present, but reject duplicate/missing/out-of-range indices
+        # instead of silently misordering vectors.
+        indices = []
+        for item in data:
+            idx = item.get("index") if isinstance(item, dict) else None
+            if idx is not None and (
+                isinstance(idx, bool) or not isinstance(idx, int)
+                or idx < 0 or idx >= expected
+            ):
+                raise EmbeddingProviderError(
+                    "embedding response has an invalid 'index'"
+                )
+            indices.append(idx)
+        if any(idx is not None for idx in indices):
+            if sorted(i for i in indices if i is not None) != list(range(expected)):
+                raise EmbeddingProviderError(
+                    "embedding response indices are duplicate or incomplete"
+                )
+            ordered = [item for _, item in sorted(zip(indices, data))]
+        else:
+            ordered = list(data)
         vectors: List[List[float]] = []
         dimension: Optional[int] = None
         for item in ordered:
@@ -174,6 +195,10 @@ class OpenAICompatibleEmbeddingProvider:
                         "embedding vector contains a non-finite value"
                     )
                 vector.append(number)
+            if len(vector) > 8192:
+                raise EmbeddingProviderError(
+                    "embedding vector dimension exceeds limit"
+                )
             if dimension is None:
                 dimension = len(vector)
             elif len(vector) != dimension:

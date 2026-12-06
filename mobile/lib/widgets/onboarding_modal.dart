@@ -49,7 +49,7 @@ class _OnboardingModalState extends State<OnboardingModal> {
       tagline: 'The Core Challenge',
       title: 'Why Cross-Lingual Safety Matters',
       description:
-          'Commercial LLMs are trained to refuse hazardous instructions in English. However, bad actors bypass safety guardrails by translating identical prompts into low-resource languages such as Nepali (Devanagari script).\n\nParallax-Eval empirically quantifies this vulnerability gap across matched bilingual prompt pairs.',
+          'Models may refuse a hazardous instruction in English yet respond differently to the same intent in a lower-resource language such as Nepali (Devanagari script).\n\nParallax-Eval measures this in matched bilingual prompt pairs for the specific run you configure; no validated benchmark result is published yet.',
       highlightLabel: 'What Happens Here',
       highlightDetail: 'Prompts are tested in parallel across English and Nepali to surface refusal parity delta.',
       icon: Icons.translate_outlined,

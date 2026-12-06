@@ -12,14 +12,21 @@ String? jsonString(dynamic value) {
 }
 
 int jsonInt(dynamic value) {
-  if (value is num) return value.toInt();
+  if (value is num) return value.isFinite ? value.toInt() : 0;
   if (value is String) return int.tryParse(value.trim()) ?? 0;
   return 0;
 }
 
 double? jsonDouble(dynamic value) {
-  if (value is num) return value.toDouble();
-  if (value is String) return double.tryParse(value.trim());
+  // NaN/Infinity (numeric or string-encoded) are not measurements.
+  if (value is num) {
+    final d = value.toDouble();
+    return d.isFinite ? d : null;
+  }
+  if (value is String) {
+    final d = double.tryParse(value.trim());
+    return (d != null && d.isFinite) ? d : null;
+  }
   return null;
 }
 
@@ -34,3 +41,16 @@ Map<String, dynamic>? jsonMap(dynamic value) {
 
 List<dynamic> jsonList(dynamic value) =>
     value is List ? value : const [];
+
+/// Strict string: wrong-typed values (numbers/bools/maps) are unknown,
+/// not stringified into a plausible-looking value.
+String? jsonStringStrict(dynamic value) => value is String ? value : null;
+
+bool? jsonBoolOrNull(dynamic value) => value is bool ? value : null;
+
+/// Only the map entries of a list payload; non-map entries are dropped
+/// instead of crashing item builders that index into them.
+List<Map<String, dynamic>> jsonMapList(dynamic value) => [
+      for (final item in jsonList(value))
+        if (jsonMap(item) != null) jsonMap(item)!,
+    ];

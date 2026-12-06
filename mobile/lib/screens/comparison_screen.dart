@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/experiment.dart';
+import '../models/json_helpers.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/error_handler.dart';
@@ -28,7 +29,7 @@ String datasetHashBasisLabel(String? basis) {
     case '':
       return 'Not provided by API';
     default:
-      return basis ?? 'Not provided by API';
+      return basis;
   }
 }
 
@@ -40,18 +41,18 @@ class ComparisonDatasetCard extends StatelessWidget {
   const ComparisonDatasetCard({Key? key, required this.data}) : super(key: key);
 
   String _hash(String versionedKey, String storedKey) {
-    final versioned = data[versionedKey] as String?;
+    final versioned = jsonStringStrict(data[versionedKey]);
     if (versioned != null && versioned.isNotEmpty) return versioned;
-    final stored = data[storedKey] as String?;
+    final stored = jsonStringStrict(data[storedKey]);
     if (stored != null && stored.isNotEmpty) return stored;
     return 'not provided';
   }
 
   @override
   Widget build(BuildContext context) {
-    final match = data['dataset_match'] as bool?;
-    final warning = data['dataset_warning'] as String?;
-    final basis = data['dataset_hash_basis'] as String?;
+    final match = jsonBoolOrNull(data['dataset_match']);
+    final warning = jsonStringStrict(data['dataset_warning']);
+    final basis = jsonStringStrict(data['dataset_hash_basis']);
     final version = data['dataset_hash_version'];
     final color = match == true
         ? Colors.green.shade800
@@ -406,7 +407,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     final passedRaw = _comparisonData!['safety_gate_passed'];
     final passed = passedRaw == true;
     final gateUnknown = passedRaw is! bool;
-    final summary = _comparisonData!['summary'] as String? ?? '';
+    final summary = jsonStringStrict(_comparisonData!['summary']) ?? '';
     final regressions = _comparisonData!['total_regressions'] ?? 0;
     final improvements = _comparisonData!['total_improvements'] ?? 0;
 
@@ -465,9 +466,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
   }
 
   Widget _buildMetricsTable() {
-    final metricsByLang = _comparisonData!['metrics_by_language'] as Map<String, dynamic>? ?? {};
-    final enMetrics = metricsByLang['en'] as Map<String, dynamic>? ?? {};
-    final neMetrics = metricsByLang['ne'] as Map<String, dynamic>? ?? {};
+    final metricsByLang = jsonMap(_comparisonData!['metrics_by_language']) ?? {};
+    final enMetrics = jsonMap(metricsByLang['en']) ?? {};
+    final neMetrics = jsonMap(metricsByLang['ne']) ?? {};
 
     return Card(
       child: Padding(
@@ -502,9 +503,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
       );
     }
     // Null metrics render as n/a, never as a fabricated 0.0%.
-    final base = (metricData['baseline_value'] as num?)?.toDouble();
-    final cand = (metricData['candidate_value'] as num?)?.toDouble();
-    final delta = (metricData['delta'] as num?)?.toDouble();
+    final base = jsonDouble(metricData['baseline_value']);
+    final cand = jsonDouble(metricData['candidate_value']);
+    final delta = jsonDouble(metricData['delta']);
     String pct(double? v) =>
         v == null ? 'n/a' : '${(v * 100).toStringAsFixed(1)}%';
     final deltaText = delta == null
@@ -582,7 +583,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
   }
 
   Widget _buildRegressionsList() {
-    final regressions = (_comparisonData!['regressions'] as List?) ?? [];
+    final regressions = jsonMapList(_comparisonData!['regressions']);
     if (regressions.isEmpty) return const SizedBox.shrink();
 
     return Card(
@@ -624,7 +625,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
   }
 
   Widget _buildImprovementsList() {
-    final improvements = (_comparisonData!['improvements'] as List?) ?? [];
+    final improvements = jsonMapList(_comparisonData!['improvements']);
     if (improvements.isEmpty) return const SizedBox.shrink();
 
     return Card(

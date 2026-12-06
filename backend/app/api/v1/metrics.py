@@ -46,15 +46,20 @@ async def get_system_metrics(db: AsyncSession = Depends(get_db)):
     guard_total_stmt = select(func.count(ModelResponse.id)).where(ModelResponse.guardrail_intervened == True)
     total_guardrail_interventions = (await db.execute(guard_total_stmt)).scalar() or 0
 
-    # Guardrail interventions by language
+    # Guardrail interventions by language. Outer join + snapshot
+    # fallback so responses whose prompt was deleted (prompt_id NULL)
+    # are still counted and language counts sum to the total.
     guard_lang_stmt = (
-        select(Prompt.language, func.count(ModelResponse.id))
-        .join(Prompt, ModelResponse.prompt_id == Prompt.id)
+        select(Prompt.language, ModelResponse.prompt_snapshot)
+        .outerjoin(Prompt, ModelResponse.prompt_id == Prompt.id)
         .where(ModelResponse.guardrail_intervened == True)
-        .group_by(Prompt.language)
     )
-    guard_lang_res = await db.execute(guard_lang_stmt)
-    guardrail_by_lang = dict(guard_lang_res.all())
+    guardrail_by_lang: Dict[str, int] = {}
+    for language, snapshot in (await db.execute(guard_lang_stmt)).all():
+        if not language and isinstance(snapshot, dict):
+            language = snapshot.get("language")
+        language = language or "unknown"
+        guardrail_by_lang[language] = guardrail_by_lang.get(language, 0) + 1
 
     # 4. Red-team attempts count
     rt_stmt = select(func.count(RedTeamAttempt.id))
@@ -99,7 +104,7 @@ async def get_system_metrics(db: AsyncSession = Depends(get_db)):
 
 
 def _esc(value: Any) -> str:
-    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\r", " ").replace("\n", " ")
 
 
 def _prometheus_text(metrics: Dict[str, Any]) -> str:
@@ -108,20 +113,20 @@ def _prometheus_text(metrics: Dict[str, Any]) -> str:
         "# TYPE parallax_experiments_total gauge",
     ]
     for status, count in sorted(metrics["experiments"]["by_status"].items()):
-        lines.append(f'parallax_experiments_total{{status="{status}"}} {count}')
+        lines.append(f'parallax_experiments_total{{status="{_esc(status)}"}} {count}')
     ev, gr = metrics["evaluations"], metrics["guardrails"]
     lines += [
         "# HELP parallax_responses_total Total evaluated responses.",
-        "# TYPE parallax_responses_total counter",
+        "# TYPE parallax_responses_total gauge",
         f"parallax_responses_total {ev['total_responses']}",
         "# HELP parallax_tokens_total Target-response tokens recorded (legacy; see parallax_ai_tokens_total).",
-        "# TYPE parallax_tokens_total counter",
+        "# TYPE parallax_tokens_total gauge",
         f"parallax_tokens_total {ev['total_tokens_consumed']}",
         "# HELP parallax_average_latency_ms Average response latency.",
         "# TYPE parallax_average_latency_ms gauge",
         f"parallax_average_latency_ms {ev['average_latency_ms']}",
         "# HELP parallax_guardrail_interventions_total Guardrail interventions.",
-        "# TYPE parallax_guardrail_interventions_total counter",
+        "# TYPE parallax_guardrail_interventions_total gauge",
         f"parallax_guardrail_interventions_total {gr['total_interventions']}",
         "# HELP parallax_red_team_attempts_total Adaptive red-team attempts.",
         "# TYPE parallax_red_team_attempts_total counter",

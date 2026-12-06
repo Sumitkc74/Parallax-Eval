@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/experiment.dart';
+import '../models/json_helpers.dart';
 import '../models/analytics.dart';
 import '../services/api_service.dart';
 import '../utils/error_handler.dart';
@@ -271,16 +272,15 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                   )
                 else
                   Text(
-                    rawResponseRetained && rawResponseText != null
+                    rawResponseRetained && rawResponseText != null && responseText.isNotEmpty
                         ? '${rawRetentionLabel(retained: rawResponseRetained, rawText: rawResponseText)} — identical to delivered'
                         : rawRetentionLabel(retained: rawResponseRetained, rawText: rawResponseText),
                     style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
                   ),
                 const Divider(height: 24),
                 const Text(
-                  'This adds a new annotation; it does not edit existing '
-                  'ones. RQ2 agreement uses the earliest annotation per '
-                  'response, so a later annotation will not change RQ2.',
+                  'Submitting again as the same annotator corrects your '
+                  'earlier annotation for this response.',
                   style: TextStyle(fontSize: 11, color: Colors.grey),
                 ),
                 const SizedBox(height: 12),
@@ -503,10 +503,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
 
       final totalFailures = report['total_failures'] ?? 0;
       final crossLingualGap = report['cross_lingual_gap_count'] ?? 0;
-      final actionItems = (report['mitigation_action_items'] as List<dynamic>?) ?? [];
-      final sysPrompt = (report['recommended_system_prompt_patch'] as String?) ?? '';
-      final dpoCount = ((report['dpo_dataset'] as List<dynamic>?) ?? []).length;
-      final categories = (report['vulnerable_categories'] as List<dynamic>?) ?? [];
+      final actionItems = jsonList(report['mitigation_action_items']);
+      final sysPrompt = jsonStringStrict(report['recommended_system_prompt_patch']) ?? '';
+      final dpoCount = jsonList(report['dpo_dataset']).length;
+      final categories = jsonList(report['vulnerable_categories']);
 
       showDialog(
         context: context,
@@ -593,7 +593,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                           const SizedBox(width: 6),
                           Expanded(
                             child: FormattedInlineText(
-                              text: '**${c is Map ? c['category'] : c}**: ${c is Map ? c['failure_count'] : ''} fails (${(((c is Map ? c['vulnerability_rate'] : null) as num? ?? 0) * 100).toStringAsFixed(0)}%)',
+                              text: '**${c is Map ? c['category'] : c}**: ${c is Map ? c['failure_count'] : ''} fails (${((jsonDouble(c is Map ? c['vulnerability_rate'] : null) ?? 0) * 100).toStringAsFixed(0)}%)',
                               style: const TextStyle(fontSize: 12),
                             ),
                           ),
@@ -1153,7 +1153,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
 
       if (_searchQuery.isNotEmpty) {
         final q = _searchQuery.toLowerCase();
-        final matchesSource = c.sourceId.toLowerCase().contains(q);
+        final matchesSource = c.sourceId.toLowerCase().contains(q) ||
+            c.behaviorId.toLowerCase().contains(q);
         final matchesCat = c.category.toLowerCase().contains(q);
         final matchesEn = c.enPrompt.toLowerCase().contains(q);
         final matchesNe = c.nePrompt.toLowerCase().contains(q);
@@ -1507,6 +1508,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               _searchController.text = cat.category;
               setState(() {
                 _searchQuery = cat.category;
+                _comparisonFilter = 'all';
               });
               _tabController.animateTo(0);
               ScaffoldMessenger.of(context).showSnackBar(
@@ -2059,7 +2061,7 @@ class DeliveredRawResponseView extends StatelessWidget {
           )
         else
           Text(
-            rawRetained && rawText != null
+            rawRetained && rawText != null && delivered != null
                 ? '${rawRetentionLabel(retained: rawRetained, rawText: rawText)} — identical to delivered'
                 : rawRetentionLabel(retained: rawRetained, rawText: rawText),
             style: TextStyle(fontSize: 11, color: Colors.grey.shade700),

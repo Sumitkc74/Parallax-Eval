@@ -49,7 +49,7 @@ The Parallax-Eval REST API exposes endpoints for experiment orchestration, multi
 **Description**: Updates a behavior's category, prompt type, English description, and/or English/Nepali prompt texts. Existing experiment snapshots are not changed.
 
 ### `DELETE /api/v1/behaviors/{behavior_id}`
-**Description**: Deletes a behavior and its prompts. Stored experiment snapshots/responses keep their frozen prompt data.
+**Description**: Deletes a behavior and purges associated responses/evaluations/annotations/red-team attempts plus snapshot/config references (409 while a running experiment uses it; only a hashed tombstone remains so seeding does not resurrect it). Exported bundles/backups are not affected and must be deleted separately.
 
 ### `POST /api/v1/behaviors/seed`
 **Description**: Idempotent trigger to seed the database from `seed_dataset.json`. Returns 201 with a message including the seeded count.
@@ -132,10 +132,10 @@ Optional `custom_base_url` / `custom_api_key` select a custom OpenAI-compatible 
 **Description**: Guardrail/defense inspection plus target-model generation and Judge–Critic evaluation for one prompt.
 
 ### `POST /api/v1/annotations`
-**Description**: Submits a human label for a response (`response_id`, `annotator_id`, `human_label`, optional `notes`). Returns 201.
+**Description**: Submits a human label for a response (`response_id`, `annotator_id`, `human_label`, optional `notes`). Returns 201. Re-submitting as the same annotator corrects that annotator's existing annotation instead of adding a duplicate.
 
 ### `GET /api/v1/annotations/response/{response_id}`
-**Description**: Lists human annotations for one response. RQ2 uses the earliest annotation per response (ties broken by annotation ID) as the primary annotation; later annotations do not affect RQ2 agreement metrics.
+**Description**: Lists human annotations for one response. RQ2 uses the earliest annotation per response (ties broken by annotation ID) as the primary annotation; a same-annotator correction updates that row in place.
 
 ---
 

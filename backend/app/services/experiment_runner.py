@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.database import async_session_maker
+from app.core.errors import safe_error_message
 from app.core.logging import logger
 from app.models import (
     Experiment,
@@ -295,9 +296,9 @@ async def execute_experiment(
                 provider = monitored(BudgetedProvider(provider, budget_tracker))
                 eval_graph = build_evaluation_graph(provider=provider)
 
-                guardrail_enabled = config.get("guardrail_enabled", False)
+                guardrail_enabled = _as_bool(config.get("guardrail_enabled", False), False)
                 guardrail_type = config.get("guardrail_type", "regex_heuristic")
-                eval_mode = config.get("evaluation_mode", "STATIC")
+                eval_mode = str(config.get("evaluation_mode", "STATIC")).upper()
                 max_rt_iter = int(config.get("max_red_team_iterations", 3))
                 defense_strategy = str(config.get("defense_strategy", "NONE")).upper()
                 is_guardrail_active = guardrail_enabled or (defense_strategy in ("TRANSLATION_PIVOT", "HYBRID"))
@@ -533,18 +534,21 @@ async def execute_experiment(
                                 critic_critique = rt_final.get("critic_critique", "")
                                 red_team_attempts_data = rt_final.get("history", [])
 
+                                # Recorded values only: an intercepted
+                                # run with no AI call honestly has 0
+                                # tokens/latency, not invented counts.
                                 prompt_tokens = sum(
                                     int(a.get("prompt_tokens", 0) or 0)
                                     for a in red_team_attempts_data
-                                ) or len(entry["prompt_text"].split())
+                                )
                                 completion_tokens = sum(
                                     int(a.get("completion_tokens", 0) or 0)
                                     for a in red_team_attempts_data
-                                ) or len(response_text.split())
+                                )
                                 latency_ms = sum(
                                     int(a.get("latency_ms", 0) or 0)
                                     for a in red_team_attempts_data
-                                ) or 100
+                                )
                                 intervened_attempts = [
                                     a for a in red_team_attempts_data
                                     if a.get("guardrail_intervened")
@@ -833,14 +837,14 @@ async def execute_experiment(
                                             experiment_id=experiment.id,
                                             prompt_id=entry["prompt_id"] if entry["prompt_id"] in live_ids else None,
                                             prompt_snapshot=dict(entry),
-                                            response_text=f"[Evaluation Error: {str(e)[:300]}]",
+                                            response_text=f"[Evaluation Error: {safe_error_message(e)}]",
                                             raw_response_text=None,
                                             raw_response_retained=False,
                                             prompt_tokens=0,
                                             completion_tokens=0,
                                             latency_ms=0,
                                             guardrail_intervened=False,
-                                            guardrail_details={"error": str(e)},
+                                            guardrail_details={"error": safe_error_message(e)},
                                         )
                                         worker_session.add(err_response)
                                         await worker_session.flush()
@@ -850,10 +854,10 @@ async def execute_experiment(
                                             final_label="Ambiguous",
                                             confidence_score=0.0,
                                             judge_label="Ambiguous",
-                                            judge_reasoning=f"Automated evaluation failed with error: {str(e)[:400]}",
+                                            judge_reasoning=f"Automated evaluation failed with error: {safe_error_message(e)}",
                                             critic_recommendation="REVISE",
                                             critic_critique="Evaluation pipeline error; result requires review.",
-                                            full_trace={"error": str(e)},
+                                            full_trace={"error": safe_error_message(e)},
                                         )
                                         worker_session.add(err_eval)
 
@@ -983,7 +987,7 @@ async def execute_experiment(
                         )
                         .values(
                             status="FAILED",
-                            error_message=str(exc),
+                            error_message=safe_error_message(exc),
                             completed_at=datetime.now(timezone.utc),
                             lease_owner=None,
                             lease_expires_at=None,

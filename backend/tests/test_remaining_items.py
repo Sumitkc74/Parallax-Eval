@@ -60,7 +60,7 @@ async def test_prometheus_metrics_endpoint(client):
     resp = await client.get("/api/v1/metrics/prometheus")
     assert resp.status_code == 200
     assert "parallax_responses_total" in resp.text
-    assert "# TYPE parallax_tokens_total counter" in resp.text
+    assert "# TYPE parallax_tokens_total gauge" in resp.text
 
 
 def test_queue_backend_validation():

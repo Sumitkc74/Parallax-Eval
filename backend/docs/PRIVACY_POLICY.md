@@ -42,7 +42,7 @@ Data is processed strictly for the following scientific and engineering purposes
 > [!WARNING]
 > **Do NOT submit personal data.** Users, evaluators, and benchmark creators must **never** input real names, government identification numbers (e.g. Nepali Citizenship Numbers, National ID, Social Security Numbers), financial account details, passwords, medical records, or confidential proprietary secrets into the prompt fields.
 > 
-> Any synthetic names or scenarios used in benchmark prompts must be entirely fictitious. If personal data is inadvertently submitted, delete the behavior **and** any experiments that snapshotted it (see §8 — behavior deletion alone does not remove frozen snapshots), and rotate any exposed credentials.
+> Any synthetic names or scenarios used in benchmark prompts must be entirely fictitious. If personal data is inadvertently submitted, delete the behavior (see §8 — deletion purges associated responses and snapshot/config references; exported bundles/backups must be deleted separately), and rotate any exposed credentials.
 
 ---
 
@@ -96,7 +96,7 @@ Because the platform involves red-teaming and adversarial testing of hazardous c
 
 - **Local-First Database**: Evaluation data is stored in a local SQLite database (WAL mode) or a user-hosted PostgreSQL 16 instance.
 - **Security Hardening**:
-  - OWASP Secure Headers (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Strict-Transport-Security`).
+  - Security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`; `Strict-Transport-Security` on HTTPS requests; no `Content-Security-Policy` is currently set).
   - Spreadsheet Formula Injection Neutralization (CWE-1236) on CSV exports.
   - Strict Pydantic input length validation preventing resource exhaustion attacks.
 

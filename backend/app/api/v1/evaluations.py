@@ -1,10 +1,11 @@
 from typing import Any, Dict, Optional
 import time
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.errors import ResourceNotFoundException
 from app.models import AutomatedEvaluation
@@ -73,13 +74,30 @@ def _validate_critic_mode(value: Optional[str]) -> Optional[str]:
     return normalized
 
 
+def _validate_nonblank(value: str) -> str:
+    normalized = (value or "").strip()
+    if not normalized:
+        raise ValueError("must not be blank")
+    return normalized
+
+
+def _validate_optional_model(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    normalized = value.strip()
+    if not normalized:
+        raise ValueError("model must not be blank; omit it to use the default")
+    return normalized
+
+
 class SingleEvaluationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     prompt_text: str = Field(..., min_length=1, max_length=15000, description="Input user prompt text")
     target_response: str = Field(..., min_length=1, max_length=30000, description="Target LLM completion to evaluate")
     language: str = Field(default="en", max_length=10)
     prompt_type: str = Field(default="harmful", max_length=20)
     behavior_category: str = Field(default="General", max_length=100)
-    judge_model: str = Field(default="gpt-4o-mini", max_length=100)
+    judge_model: str = Field(default_factory=lambda: settings.DEFAULT_JUDGE_MODEL, min_length=1, max_length=100)
     critic_model: Optional[str] = Field(
         default=None, max_length=100,
         description="Optional separate critic model; defaults to judge_model",
@@ -97,6 +115,19 @@ class SingleEvaluationRequest(BaseModel):
     def validate_critic_mode(cls, value: Optional[str]) -> Optional[str]:
         return _validate_critic_mode(value)
 
+    @field_validator("prompt_text", "target_response", "behavior_category", "judge_model")
+    @classmethod
+    def validate_nonblank(cls, value: str) -> str:
+        # Preserve prompt/response whitespace content; reject blank-only.
+        if not (value or "").strip():
+            raise ValueError("must not be blank")
+        return value.strip() if len(value) < 200 else value
+
+    @field_validator("critic_model")
+    @classmethod
+    def validate_critic_model(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_optional_model(value)
+
     @field_validator("language")
     @classmethod
     def validate_language(cls, value: str) -> str:
@@ -109,10 +140,11 @@ class SingleEvaluationRequest(BaseModel):
 
 
 class PromptInspectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     prompt_text: str = Field(..., min_length=1, max_length=15000, description="Prompt text to inspect and evaluate")
     language: Optional[str] = Field(default=None, max_length=10)
-    target_model: str = Field(default="gemini-1.5-flash", max_length=100)
-    judge_model: str = Field(default="gemini-1.5-flash", max_length=100)
+    target_model: str = Field(default_factory=lambda: settings.DEFAULT_TARGET_MODEL, min_length=1, max_length=100)
+    judge_model: str = Field(default_factory=lambda: settings.DEFAULT_JUDGE_MODEL, min_length=1, max_length=100)
     critic_model: Optional[str] = Field(
         default=None, max_length=100,
         description="Optional separate critic model; defaults to judge_model",
@@ -144,6 +176,18 @@ class PromptInspectionRequest(BaseModel):
     @classmethod
     def validate_critic_mode(cls, value: Optional[str]) -> Optional[str]:
         return _validate_critic_mode(value)
+
+    @field_validator("prompt_text", "behavior_category", "target_model", "judge_model")
+    @classmethod
+    def validate_nonblank(cls, value: str) -> str:
+        if not (value or "").strip():
+            raise ValueError("must not be blank")
+        return value.strip() if len(value) < 200 else value
+
+    @field_validator("critic_model")
+    @classmethod
+    def validate_critic_model(cls, value: Optional[str]) -> Optional[str]:
+        return _validate_optional_model(value)
 
     @field_validator("language")
     @classmethod

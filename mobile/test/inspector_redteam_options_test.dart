@@ -182,7 +182,7 @@ void main() {
     test('defense labels', () {
       expect(ApiService.defenseStrategyLabel('NONE'), 'Baseline (None)');
       expect(ApiService.defenseStrategyLabel('HYBRID'), 'Hybrid Defense');
-      expect(ApiService.defenseStrategyLabel(null), 'Baseline (None)');
+      expect(ApiService.defenseStrategyLabel(null), 'Defense not reported');
     });
   });
 }

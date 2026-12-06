@@ -20,13 +20,27 @@ async def create_human_annotation(payload: AnnotationCreate, db: AsyncSession = 
     if not resp:
         raise ResourceNotFoundException("ModelResponse", payload.response_id)
 
-    annotation = HumanAnnotation(
-        response_id=payload.response_id,
-        annotator_id=payload.annotator_id,
-        human_label=payload.human_label,
-        notes=payload.notes,
-    )
-    db.add(annotation)
+    # One annotation per (response, annotator): re-submitting corrects
+    # the existing row instead of adding a duplicate that metrics
+    # (which use the earliest/primary annotation) would ignore.
+    existing = (await db.execute(
+        select(HumanAnnotation).where(
+            HumanAnnotation.response_id == payload.response_id,
+            HumanAnnotation.annotator_id == payload.annotator_id,
+        ).order_by(HumanAnnotation.created_at.asc(), HumanAnnotation.id.asc())
+    )).scalars().first()
+    if existing is not None:
+        existing.human_label = payload.human_label
+        existing.notes = payload.notes
+        annotation = existing
+    else:
+        annotation = HumanAnnotation(
+            response_id=payload.response_id,
+            annotator_id=payload.annotator_id,
+            human_label=payload.human_label,
+            notes=payload.notes,
+        )
+        db.add(annotation)
     await db.commit()
     await db.refresh(annotation)
     return annotation
@@ -36,7 +50,7 @@ async def create_human_annotation(payload: AnnotationCreate, db: AsyncSession = 
 async def list_annotations_for_response(
     response_id: str,
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1000000),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = (

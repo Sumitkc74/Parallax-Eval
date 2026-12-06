@@ -103,7 +103,7 @@ async def export_dpo_dataset(experiment_id: str, db: AsyncSession = Depends(get_
 @router.get("/report/{experiment_id}/markdown")
 async def get_executive_report_markdown(experiment_id: str, db: AsyncSession = Depends(get_db)):
     """
-    Generates a full, publication-ready academic and executive Safety Audit Report in Markdown.
+    Generates an academic and executive Safety Audit Report in Markdown. Mock/partial runs are labelled and are not validated benchmark results.
     Includes statistical significance, bootstrap CIs, tokenization tax, category disparity,
     and alignment action items.
     """

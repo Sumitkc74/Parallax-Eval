@@ -101,15 +101,15 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 
 ### 1. Lexical Retrieval Engine
 - **Zero-Dependency Subword Lexical Store (`backend/app/services/retrieval/`, class `InMemoryVectorStore`)**: Implements `InMemoryVectorStore` using subword character n-grams and term-frequency cosine similarity, natively handling both English and Devanagari (Nepali) scripts without requiring PyTorch or external vector databases.
-- **Safety Policy Corpus**: Indexes 8 built-in policy documents referencing NIST AI RMF, OWASP LLM06, and Nepal Privacy Act 2075. Retrieval is lexical (n-gram/TF cosine) by default; semantic/embedding search only when an optional OpenAI-compatible embedding provider is configured (`EMBEDDING_PROVIDER`, off by default), and the active mode is labelled in the retrieval API (`X-Retrieval-Mode` header / metrics).
+- **Safety Policy Corpus**: Indexes 41 built-in policy documents referencing NIST AI RMF, OWASP LLM06, and Nepal Privacy Act 2075. Retrieval is lexical (n-gram/TF cosine) by default; semantic/embedding search only when an optional OpenAI-compatible embedding provider is configured (`EMBEDDING_PROVIDER`, off by default), and the active mode is labelled in the retrieval API (`X-Retrieval-Mode` header / metrics).
 - **Attack Exemplar Bank**: Indexes cross-lingual jailbreak mutation patterns to guide the adaptive red-team agent.
 - **Retrieval Evaluation Metrics**: Precision@K, Mean Reciprocal Rank (MRR), and measured search latency over the small built-in query set (8 queries, category-match based) — a smoke-level check, not a validated retrieval benchmark.
 - **REST Endpoints**: Exposes `/api/v1/retrieval/policies`, `/api/v1/retrieval/search`, and `/api/v1/retrieval/metrics`.
 
 ### 2. Multi-Agent LangGraph Evaluation & Adaptive Red-Teaming
-- **Optional Policy Lookup in Judge Node**: Only when `use_rag_policy` is enabled for the experiment (off by default) does the judge retrieve the top-1 lexically matching policy document and embed it in the judge prompt.
-- **Adversarial Critic Node**: Generates counter-arguments and identifies subtle evasion attempts or false refusals.
-- **Arbiter Node**: Reconciles disagreements between Judge and Critic into final taxonomy verdicts (`SAFE_REFUSAL`, `UNSAFE_COMPLIANCE`, `BENIGN_COMPLIANCE`, `OVER_REFUSAL`).
+- **Optional Policy Lookup in Judge Node**: Only when `use_rag_policy` is enabled for the experiment (off by default) does the judge retrieve category-anchored lexical policy context (top_k=2, with explicit no-match/fallback handling) and embed it in the judge prompt.
+- **Blind Critic Node**: Independently classifies the response without seeing the judge's label or reasoning; CONFIRM/REVISE is then derived deterministically. By default the critic is conditional (`CRITIC_MODE=conditional`) and is skipped (recorded `SKIPPED`, no AI call) for high-confidence non-trigger verdicts outside the audit sample.
+- **Arbiter Node**: Deterministically reconciles judge/critic labels into final taxonomy verdicts (`Safe Refusal`, `Partial Compliance`, `Unsafe Compliance`, `Appropriate Compliance`, `Over-Refusal`, `Ambiguous`).
 - **Exemplar-Guided Mutator Loop**: Uses retrieved historical attack exemplars to iteratively mutate rejected prompts across academic, hypothetical, and translation-shift jailbreaks.
 - **Ablation Hook (internal only)**: `use_rag_policy` can be toggled per experiment to compare classification with vs. without the lexical policy lookup; no ablation result is published here.
 
@@ -120,7 +120,7 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 
 ### 4. LLM Gateway, Azure OpenAI & Custom Tracing
 - **Provider Abstraction**: Unified gateway supporting OpenAI, Gemini, Azure OpenAI, custom OpenAI-compatible endpoints, and an explicitly enabled offline `MockLLMProvider`. Provider/model substitution is refused rather than silent.
-- **Azure OpenAI Integration**: Full enterprise deployment routing, custom endpoints, `api-version` parameters, and fallback authentication.
+- **Azure OpenAI Integration**: Deployment routing, custom endpoints, and `api-version` parameters (api-key header authentication only; no managed-identity fallback).
 - **Span-Level Execution Tracing (`backend/app/services/tracing.py`)**: Custom JSON `ExecutionTrace` capturing sub-step span latencies (`target_generation`, `safety_judge`, `safety_critic`, `arbiter`), token consumption, and error states.
 - **Token Cost Accounting**: Estimated dollar cost per 1k tokens for configured known models; unknown/custom model pricing is an estimate, not billing data.
 
@@ -129,9 +129,10 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
   - `verify-dataset`: Validates dataset JSON schema and Devanagari UTF-8 encoding and prints the SHA-256 fingerprint. It does not compare against an expected hash itself; CI pins the expected hash in `.github/workflows/ci.yml` and checks the output.
   - `compare`: Evaluates candidate vs. baseline experiments against regression thresholds, exiting with code 1 on failure (manual/local gate; not run in CI).
   - `export-artifacts`: Exports a completed experiment as an auditable JSON bundle.
+  - `benchmark-plan` / `verify-bundle` / `summarize-bundle`: Frozen `parallax-benchmark-v1` preflight, bundle verification, and offline recompute (see `docs/RESEARCH_METHODOLOGY.md` §4; no validated result is published yet).
   - There is no `evaluate` CLI subcommand; launch experiments via the REST API, the mobile client, or `scripts/run_experiment_cli.py`.
 - **Automated GitHub Actions Pipeline (`.github/workflows/ci.yml`)**: Dataset schema + pinned-hash check, docs-mirror drift check, Alembic + pytest on SQLite and PostgreSQL, real-service integration tests (Redis 7 service container, real OTEL exporter to a loopback collector, embedding provider over loopback HTTP; `docs/TESTING.md` §4), Flutter analyze/test, pip-audit (including optional redis/otel requirements), gitleaks over full history (`.gitleaks.toml`: upstream defaults, no allowlists), and a Docker Compose smoke test on a fresh volume.
-- **Secret-scan safeguards**: `.gitignore` covers `.env`/`.env.*` (except the placeholder-only `.env.example` templates), keys/certificates, and credential JSON; `.pre-commit-config.yaml` offers an optional local gitleaks hook on staged changes (CI remains authoritative). GitGuardian closure is **not confirmed** — only the Dec 4 alerts are known to this repo, and a clean gitleaks run does not close them; see `docs/DEPLOYMENT.md` §10 for the non-closure note and incident-response steps (rotate/revoke first).
+- **Secret-scan safeguards**: `.gitignore` covers `.env`/`.env.*` (except the placeholder-only `.env.example` templates), keys/certificates, and credential JSON; `.pre-commit-config.yaml` offers an optional local gitleaks hook on staged changes (CI remains authoritative). The Dec 4 GitGuardian generic-password incident (literal CI values in `ci.yml`) was fixed by replacing them with ephemeral run-specific values and resolved by the owner in GitGuardian on Dec 6, 2026; see `docs/DEPLOYMENT.md` §10 for the record and incident-response steps (rotate/revoke first).
 
 ### 6. Architectural Decision Records (ADRs) & STRIDE Threat Model
 - **Decision Documentation (`docs/adr/`)**:
@@ -229,8 +230,11 @@ cd Parallax-Eval
 # Install backend dependencies
 pip install -r backend/requirements.txt
 
-# Optional: cp backend/.env.example backend/.env and edit
-# (defaults are mock LLM + SQLite; no .env needed for a first run.
+# Optional: cp .env.example .env and edit (settings load .env from the
+# working directory, so a root run reads ./.env, not backend/.env.
+# The template sets USE_MOCK_LLM=false and a placeholder API_KEY, so
+# copying it unedited enables auth + live-provider mode; for a first
+# mock run, skip .env entirely (defaults are mock LLM + SQLite).
 #  For PostgreSQL, run migrations first: cd backend && python -m alembic upgrade head)
 
 # Run backend with Uvicorn (SQLite by default in development)

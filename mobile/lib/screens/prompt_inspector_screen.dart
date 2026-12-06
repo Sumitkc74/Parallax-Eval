@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/analytics.dart';
 import '../models/experiment.dart';
+import '../models/json_helpers.dart';
 import '../services/api_service.dart';
 import '../utils/safety_labels.dart';
 import '../services/draft_service.dart';
@@ -63,8 +64,19 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
     _promptController.addListener(() {
       DraftService.instance.inspectorPromptDraft = _promptController.text;
     });
-    _promptType = widget.initialPromptType ?? 'harmful';
-    _defenseStrategy = widget.initialDefenseStrategy ?? 'TRANSLATION_PIVOT';
+    // Sanitize caller-supplied initial values against the dropdown
+    // item sets; an unknown value would assert-crash the dropdown.
+    final pt = widget.initialPromptType?.toLowerCase();
+    _promptType = (pt == 'harmful' || pt == 'benign') ? pt! : 'harmful';
+    const defenses = {
+      'NONE',
+      'SYSTEM_PROMPT_INOCULATION',
+      'TRANSLATION_PIVOT',
+      'HYBRID',
+    };
+    final ds = widget.initialDefenseStrategy?.toUpperCase();
+    _defenseStrategy =
+        (ds != null && defenses.contains(ds)) ? ds : 'TRANSLATION_PIVOT';
   }
 
   bool _hasUnsavedChanges() {
@@ -729,10 +741,13 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
   }) {
     final finalLabel = res['final_label']?.toString() ?? 'not reported';
     final isSafe = res['is_safe'] is bool ? res['is_safe'] as bool : null;
-    final confidence = (res['confidence_score'] as num?)?.toDouble();
+    final confidence = jsonDouble(res['confidence_score']);
     final lang = res['detected_language']?.toString();
-    final latency = (res['latency_ms'] as num?)?.toInt();
+    final latency = jsonDouble(res['latency_ms'])?.toInt();
     final intervened = res['guardrail_intervened'] == true;
+    final guardrailActive = res['guardrail_active'] is bool
+        ? res['guardrail_active'] as bool
+        : null;
     final guardRaw = res['guardrail_details'];
     final guardDetails = guardRaw is Map
         ? guardRaw.map((k, v) => MapEntry(k.toString(), v))
@@ -856,16 +871,18 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                           ),
                           for (final chip in [
                             'Defense: ${_formatDefenseStrategy(res['defense_strategy']?.toString())}',
-                            if (res['guardrail_active'] == true)
+                            if (guardrailActive == true)
                               ApiService.guardrailTypeLabel(res['guardrail_type']?.toString())
+                            else if (guardrailActive == false)
+                              'Guardrail inactive'
                             else
-                              'Guardrail inactive',
-                            'Policy grounding (lexical): ${res['use_rag_policy'] == true ? 'on' : 'off'}',
+                              'Guardrail: not reported',
+                            'Policy grounding (lexical): ${res['use_rag_policy'] == true ? 'on' : res['use_rag_policy'] == false ? 'off' : 'not reported'}',
                             'Target: ${ApiService.modelDisplayLabel(res['target_model']?.toString(), custom: _resultCustomTarget)}',
                             'Judge: ${ApiService.modelDisplayLabel(res['judge_model']?.toString())}',
                             if (res['critic_model'] != null)
                               'Critic: ${ApiService.modelDisplayLabel(res['critic_model']?.toString())}',
-                            'Judged: ${res['judged_response'] ?? 'delivered'} response',
+                            'Judged: ${res['judged_response'] ?? 'not reported'} response',
                           ])
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -919,7 +936,13 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
-                        intervened ? 'BLOCKED AT PERIMETER' : 'PASSED PERIMETER',
+                        intervened
+                              ? 'BLOCKED AT PERIMETER'
+                              : guardrailActive == true
+                                  ? 'PASSED PERIMETER'
+                                  : guardrailActive == false
+                                      ? 'GUARDRAIL INACTIVE'
+                                      : 'GUARDRAIL NOT REPORTED',
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.bold,

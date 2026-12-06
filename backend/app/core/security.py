@@ -34,7 +34,7 @@ _EXPENSIVE_PATH_SUFFIXES = (
     "/export/csv",
     "/dpo-export",
 )
-_EXPENSIVE_GET_MARKERS = ("/analytics/report/", "/analytics/compare", "/export/csv", "/dpo-export")
+_EXPENSIVE_GET_MARKERS = ("/analytics/report/", "/analytics/compare", "/analytics/rq1/", "/analytics/rq2/", "/analytics/remediation/", "/export/csv", "/dpo-export", "/results", "/metrics")
 
 
 def _is_expensive(request: Request) -> bool:
@@ -92,6 +92,29 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._last_purge = now
 
     async def dispatch(self, request: Request, call_next):
+        # Dev-mode CSRF guard: with no API key, a website the developer
+        # visits could fire simple cross-origin POSTs at localhost and
+        # spend provider quota. Browsers send Origin on such requests;
+        # native clients do not. Reject mutating requests whose Origin
+        # is neither allowlisted nor loopback (dev only; keyed/prod
+        # deployments require the custom header, which is not simple).
+        if (
+            not settings.API_KEY.strip()
+            and not _is_production()
+            and request.method in {"POST", "PUT", "DELETE", "PATCH"}
+        ):
+            origin = request.headers.get("origin")
+            if origin:
+                from urllib.parse import urlparse
+                host = (urlparse(origin).hostname or "").lower()
+                allowed = origin.rstrip("/") in {
+                    o.rstrip("/") for o in settings.CORS_ORIGINS
+                } or host in {"localhost", "127.0.0.1", "::1"}
+                if not allowed:
+                    return JSONResponse(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        content={"detail": "Cross-origin request rejected in development mode."},
+                    )
         if not settings.API_KEY.strip() and not _is_production():
             return await call_next(request)
         if request.url.path in {"/health", "/ready", "/api/v1/health", "/api/v1/ready"}:

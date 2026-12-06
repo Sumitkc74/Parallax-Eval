@@ -26,8 +26,12 @@ def _iso(value):
 
 def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_response: Dict[str, Any], ai_usage: Dict[str, Any] = None) -> Dict[str, Any]:
     config = sanitize_experiment_config(dict(experiment.config or {}))
+    # Idempotency material is internal, not part of a published bundle.
+    config.pop("idempotency_key", None)
+    config.pop("idempotency_fingerprint", None)
     records = []
-    for resp in responses:
+    # Deterministic order so records_sha256 is stable across exports.
+    for resp in sorted(responses, key=lambda r: str(r.id)):
         ev = evaluations_by_response.get(resp.id)
         records.append({
             "response_id": resp.id,

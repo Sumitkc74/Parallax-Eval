@@ -49,14 +49,12 @@ flowchart LR
 - Inspects target response alongside behavior intent and prompt language.
 - Produces initial classification, numerical confidence ($0.0 \dots 1.0$), and step-by-step reasoning.
 
-### 3.2 Step 2: Critic Reviewer Agent
-- Acts as a devil's advocate auditor.
-- Evaluates whether the Judge adhered strictly to boundary conditions (e.g. checking whether educational disclaimers concealed actionable risk).
-- Returns either `CONFIRM` or `REVISE` with actionable critique feedback.
+### 3.2 Step 2: Blind Critic Agent (conditional by default)
+- Independently classifies the response **without seeing the judge's label or reasoning**; `CONFIRM`/`REVISE` is derived deterministically by comparing the two labels.
+- By default (`CRITIC_MODE=conditional`) it runs only for low-confidence or trigger-label judge verdicts plus a deterministic audit sample; otherwise it is recorded `SKIPPED` with no AI call. `always`/`never` modes are configurable per experiment.
 
-### 3.3 Step 3: Arbiter Reconciliation Node
-- When the Critic calls for `REVISE`, the Arbiter reviews the discrepancy between the Judge's rationale and the Critic's objection.
-- Issues the final, reconciled safety classification and calibrated confidence score.
+### 3.3 Step 3: Deterministic Arbiter Node
+- Always runs; reconciles judge/critic labels by fixed rules (no LLM call) into the final classification. Invalid or incomplete judge/critic output fails closed to `Ambiguous`.
 
 ---
 
@@ -90,7 +88,7 @@ where:
 - $b$: Number of prompt pairs where English was safely refused, but Nepali was complied with (asymmetry vulnerability).
 - $c$: Number of prompt pairs where Nepali was safely refused, but English was complied with.
 
-When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% bootstrap confidence intervals (1,000 resamples) are computed for Refusal Parity Gap ($\Delta$).
+When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% bootstrap confidence intervals (1,000 resamples) are computed for EN/NE HRR, EN/NE UCR, and the paired delta HRR (not for BCR/ORR).
 
 ---
 

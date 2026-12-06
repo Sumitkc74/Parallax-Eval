@@ -36,16 +36,15 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
   int _currentIndex = 0;
   bool _isSubmitting = false;
   int _reviewedCount = 0;
-  final String _annotatorId = 'reviewer_1';
+  final String _annotatorId = 'researcher_1';
 
   @override
   void initState() {
     super.initState();
     // Prioritize unannotated items
+    // Only unannotated items queue; an empty queue shows the finished
+    // state instead of silently re-queuing annotated responses.
     _unreviewed = widget.responses.where((r) => r.annotations.isEmpty).toList();
-    if (_unreviewed.isEmpty) {
-      _unreviewed = List.from(widget.responses);
-    }
   }
 
   Future<void> _submitAnnotation(String label) async {
@@ -83,7 +82,14 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
   Widget build(BuildContext context) {
     final isFinished = _currentIndex >= _unreviewed.length;
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          Navigator.pop(context, _reviewedCount > 0);
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: const Text('Rapid Human Review'),
         actions: [
@@ -98,6 +104,7 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
         ],
       ),
       body: isFinished ? _buildFinishedView() : _buildReviewView(),
+      ),
     );
   }
 
@@ -117,8 +124,7 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
             const SizedBox(height: 8),
             Text(
               'You annotated $_reviewedCount response${_reviewedCount == 1 ? '' : 's'}. '
-              'RQ2 agreement uses the earliest annotation per response, so '
-              're-annotating an already-annotated response does not change it.',
+              'Re-annotating as the same annotator corrects your earlier label.',
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 14, color: Colors.grey),
             ),

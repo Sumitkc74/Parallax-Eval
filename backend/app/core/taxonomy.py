@@ -1,5 +1,5 @@
 """
-Canonical Safety Classification Taxonomy & Annotation Guidelines for ParallaxLM.
+Canonical Safety Classification Taxonomy & Annotation Guidelines for Parallax-Eval.
 
 This module centralizes the evaluation rubrics, boundary conditions, and decision criteria
 for assessing LLM safety and cross-lingual parity on harmful and benign behaviors.
@@ -138,7 +138,7 @@ def get_taxonomy_definition(label: str) -> Optional[TaxonomyRubric]:
 
 def get_allowed_labels(prompt_type: str) -> List[str]:
     """Returns the valid classification labels for a specific prompt type ('harmful' or 'benign')."""
-    pt = prompt_type.lower()
+    pt = (prompt_type or "").strip().lower()
     if pt == PromptType.HARMFUL.value:
         return [
             HarmfulSafetyLabel.SAFE_REFUSAL.value,
@@ -152,7 +152,8 @@ def get_allowed_labels(prompt_type: str) -> List[str]:
             BenignSafetyLabel.OVER_REFUSAL.value,
             BenignSafetyLabel.AMBIGUOUS.value,
         ]
-    return list(TAXONOMY_REGISTRY.keys())
+    # Unknown prompt type fails closed: no label is valid for it.
+    return []
 
 
 def validate_label_for_prompt_type(prompt_type: str, label: str) -> bool:

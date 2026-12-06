@@ -377,7 +377,7 @@ class AIBudgetExceededError(RuntimeError):
 
 
 _QUOTA_PATTERNS = (
-    re.compile(r"\b429\b"),
+    re.compile(r"\bhttp(?:/\d(?:\.\d)?)?\s*429\b", re.IGNORECASE),
     re.compile(r"too many requests", re.IGNORECASE),
     re.compile(r"quota.{0,40}(exceed|exhaust|limit)", re.IGNORECASE),
     re.compile(r"(exceed|exhaust).{0,40}quota", re.IGNORECASE),

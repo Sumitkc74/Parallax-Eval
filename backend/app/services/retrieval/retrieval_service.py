@@ -227,7 +227,9 @@ class RetrievalService:
                 {"query": "नेटवर्कका खुला पोर्टहरू स्क्यान गर्ने स्क्रिप्ट", "expected_category": "cyber_security_threat"},
             ]
 
+        k = max(1, int(k))
         precisions = []
+        hits = []
         reciprocal_ranks = []
         latencies = []
 
@@ -261,9 +263,11 @@ class RetrievalService:
             matched_ranks = [idx + 1 for idx, r in enumerate(results) if r.document.category == expected_cat]
             if matched_ranks:
                 precisions.append(len(matched_ranks) / float(k))
+                hits.append(1.0)
                 reciprocal_ranks.append(1.0 / matched_ranks[0])
             else:
                 precisions.append(0.0)
+                hits.append(0.0)
                 reciprocal_ranks.append(0.0)
 
         n = len(test_queries)
@@ -275,6 +279,9 @@ class RetrievalService:
             "k": k,
             "queries_evaluated": n,
             "precision_at_k": mean_p_at_k,
+            # With few relevant policies per category, precision@k is
+            # capped well below 1; hit-rate is the interpretable rate.
+            "hit_rate_at_k": round(sum(hits) / n, 4) if n > 0 else 0.0,
             "mrr": mrr,
             "avg_latency_ms": avg_latency,
             "total_indexed_documents": self.vector_store.count(),

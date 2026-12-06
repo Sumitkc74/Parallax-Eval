@@ -129,7 +129,10 @@ def _config_from_payload(payload, provider_mode=None, idempotency_key=None) -> d
 async def _validate_behavior_ids(db: AsyncSession, behavior_ids) -> None:
     if behavior_ids:
         found = set((await db.execute(
-            select(Behavior.id).where(Behavior.id.in_(behavior_ids))
+            select(Behavior.id).where(
+                Behavior.id.in_(behavior_ids),
+                ~Behavior.source_id.startswith("__deleted__:", autoescape=True),
+            )
         )).scalars().all())
         unknown = [b for b in behavior_ids if b not in found]
         if unknown:
@@ -289,9 +292,9 @@ async def create_experiment(
 
 @router.get("", response_model=List[ExperimentRead])
 async def list_experiments(
-    status_filter: Optional[str] = Query(None, alias="status"),
+    status_filter: Optional[str] = Query(None, alias="status", pattern="(?i)^(PENDING|RUNNING|COMPLETED|PARTIAL|FAILED|CANCELLED)$"),
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1000000),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = select(Experiment).options(
@@ -323,9 +326,9 @@ _STATUS_COLUMNS = (
 
 @router.get("/status", response_model=List[ExperimentStatusRead])
 async def list_experiment_statuses(
-    status_filter: Optional[str] = Query(None, alias="status"),
+    status_filter: Optional[str] = Query(None, alias="status", pattern="(?i)^(PENDING|RUNNING|COMPLETED|PARTIAL|FAILED|CANCELLED)$"),
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1000000),
     db: AsyncSession = Depends(get_db),
 ):
     """Lightweight progress list for dashboard polling (no config,
@@ -463,7 +466,7 @@ async def clone_experiment(
 async def get_experiment_results(
     experiment_id: str,
     limit: int = Query(1000, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1000000),
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieves all model responses, prompts, and evaluations for an experiment."""
@@ -568,7 +571,11 @@ async def export_experiment_csv(experiment_id: str, db: AsyncSession = Depends(g
         raw_retained = bool(getattr(r, "raw_response_retained", False))
 
         def _sanitize_csv_cell(val):
-            if isinstance(val, str) and val.startswith(("=", "+", "-", "@", "\t", "\r")):
+            # Spreadsheet apps may trim leading space/tab/newline and
+            # then evaluate a formula trigger; check the stripped head.
+            if isinstance(val, str) and val.lstrip(" \t\r\n").startswith(
+                ("=", "+", "-", "@")
+            ):
                 return f"'{val}"
             return val
 

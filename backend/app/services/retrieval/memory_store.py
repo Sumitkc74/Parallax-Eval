@@ -1,5 +1,5 @@
 """
-In-Memory Semantic Vector Store with Subword N-Gram and Term Frequency Embeddings.
+In-Memory Lexical Vector Store with Subword N-Gram and Term Frequency Vectors.
 Provides zero-external-dependency, deterministic cosine similarity search across English and Devanagari scripts.
 """
 
@@ -13,7 +13,7 @@ from app.services.retrieval.base import BaseVectorStore, Document, EmbeddingProv
 def _tokenize_and_ngram(text: str) -> Counter:
     """
     Extracts unified word and character 3-gram/4-gram frequency features.
-    Provides robust cross-lingual semantic matching for English and Devanagari.
+    Provides lexical (not semantic) matching for English and Devanagari unless an embedding provider is configured.
     """
     cleaned = re.sub(r"[^\w\s]", " ", text.lower())
     words = cleaned.split()

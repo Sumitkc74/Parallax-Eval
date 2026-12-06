@@ -227,10 +227,10 @@ def summarize_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
                 and (r.get("prompt_snapshot") or {}).get("prompt_type") == ptype]
         hits = [1 if (r.get("evaluation") or {}).get("final_label") == label else 0
                 for r in rows]
-        lo, hi = calculate_bootstrap_ci(hits)
+        lo, hi = calculate_bootstrap_ci(hits) if hits else (None, None)
         return {"numerator": sum(hits), "denominator": len(rows),
                 "rate": round(sum(hits) / len(rows), 4) if rows else None,
-                "bootstrap_95ci": [lo, hi]}
+                "bootstrap_95ci": [lo, hi] if hits else None}
 
     paired: Dict[str, Dict[str, bool]] = {}
     for r in records:

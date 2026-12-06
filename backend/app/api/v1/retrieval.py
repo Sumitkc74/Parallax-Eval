@@ -56,7 +56,7 @@ class RetrievalMetricsResponse(BaseModel):
 
 
 @router.get("/policies", response_model=List[Document])
-async def list_safety_policies(category: Optional[str] = Query(None, description="Optional category filter")):
+async def list_safety_policies(category: Optional[str] = Query(None, max_length=100, description="Optional category filter")):
     """Retrieves all indexed safety policy documents used for grounding the Multi-Agent Safety Judge."""
     from app.services.retrieval.policy_documents import CANONICAL_SAFETY_POLICIES
     if category:

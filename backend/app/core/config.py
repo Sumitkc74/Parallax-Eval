@@ -177,6 +177,48 @@ class Settings(BaseSettings):
             )
         return normalized
 
+    @field_validator("LOG_LEVEL")
+    @classmethod
+    def _validate_log_level(cls, value: str) -> str:
+        normalized = (value or "").strip().upper()
+        if normalized not in {"DEBUG", "INFO", "WARNING", "WARN", "ERROR", "CRITICAL"}:
+            raise ValueError("LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL")
+        return normalized
+
+    @field_validator("LOG_FORMAT")
+    @classmethod
+    def _validate_log_format(cls, value: str) -> str:
+        normalized = (value or "").strip().lower()
+        if normalized not in {"text", "json"}:
+            raise ValueError("LOG_FORMAT must be 'text' or 'json'")
+        return normalized
+
+    @field_validator("DEFAULT_TARGET_MODEL", "DEFAULT_JUDGE_MODEL")
+    @classmethod
+    def _validate_default_models(cls, value: str) -> str:
+        normalized = (value or "").strip()
+        if not normalized or len(normalized) > 100:
+            raise ValueError("default model names must be non-blank and <= 100 chars")
+        return normalized
+
+    @field_validator("CORS_ORIGINS")
+    @classmethod
+    def _validate_cors_origins(cls, value: List[str]) -> List[str]:
+        from urllib.parse import urlparse
+        origins = []
+        for item in value or []:
+            origin = str(item).strip().rstrip("/")
+            parsed = urlparse(origin)
+            if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                    or parsed.username or parsed.password or parsed.path
+                    or parsed.query or parsed.fragment):
+                raise ValueError(
+                    "CORS_ORIGINS must contain exact http(s) origins "
+                    "(scheme://host[:port], no wildcard/path/query)"
+                )
+            origins.append(origin)
+        return origins
+
     @field_validator("CRITIC_MODE")
     @classmethod
     def _validate_critic_mode(cls, value: str) -> str:
@@ -233,8 +275,8 @@ class Settings(BaseSettings):
     )
     @classmethod
     def _validate_ai_usage_cost_caps(cls, value: Optional[float]) -> Optional[float]:
-        if value is not None and float(value) <= 0:
-            raise ValueError("AI usage cost cap/threshold must be > 0 or unset")
+        if value is not None and (not math.isfinite(float(value)) or float(value) <= 0):
+            raise ValueError("AI usage cost cap/threshold must be finite and > 0 or unset")
         return value
 
     @field_validator("AI_USAGE_ALERT_ERROR_RATE_24H")
@@ -254,8 +296,8 @@ class Settings(BaseSettings):
     @field_validator("LLM_TIMEOUT_SECONDS")
     @classmethod
     def _validate_llm_timeout(cls, value: float) -> float:
-        if float(value) <= 0:
-            raise ValueError("LLM_TIMEOUT_SECONDS must be > 0")
+        if not math.isfinite(float(value)) or float(value) <= 0:
+            raise ValueError("LLM_TIMEOUT_SECONDS must be finite and > 0")
         return float(value)
 
     @field_validator("EMBEDDING_PROVIDER")
@@ -279,8 +321,8 @@ class Settings(BaseSettings):
     @field_validator("EMBEDDING_TIMEOUT_SECONDS")
     @classmethod
     def _validate_embedding_timeout(cls, value: float) -> float:
-        if float(value) <= 0:
-            raise ValueError("EMBEDDING_TIMEOUT_SECONDS must be > 0")
+        if not math.isfinite(float(value)) or float(value) <= 0:
+            raise ValueError("EMBEDDING_TIMEOUT_SECONDS must be finite and > 0")
         return float(value)
 
     @field_validator("EMBEDDING_PRICE_PER_1K_TOKENS_USD", mode="before")
@@ -325,8 +367,8 @@ class Settings(BaseSettings):
     @field_validator("REDIS_BLOCK_TIMEOUT_SECONDS")
     @classmethod
     def _validate_redis_block_timeout(cls, value: float) -> float:
-        if float(value) <= 0:
-            raise ValueError("REDIS_BLOCK_TIMEOUT_SECONDS must be > 0")
+        if not math.isfinite(float(value)) or float(value) <= 0:
+            raise ValueError("REDIS_BLOCK_TIMEOUT_SECONDS must be finite and > 0")
         return float(value)
 
     @model_validator(mode="after")

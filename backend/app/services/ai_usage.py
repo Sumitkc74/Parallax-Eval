@@ -1197,8 +1197,6 @@ class MonitoredEmbeddingProvider:
                 vectors = self._provider.embed(inputs)
         except Exception as exc:
             status = _status_for_error(exc)
-            if status == "error" and "429" in str(exc):
-                status = "quota"
             prompt_tokens = int(getattr(exc, "prompt_tokens", 0) or 0)
             cost_usd = float(getattr(exc, "cost_usd", 0.0) or 0.0)
             _record_event(

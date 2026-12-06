@@ -148,17 +148,21 @@ def calculate_mcnemar_test(paired_outcomes: List[Tuple[bool, bool]]) -> Statisti
         z = math.sqrt(chi2)
         p_val = math.erfc(z / math.sqrt(2.0))
         method = "continuity-corrected McNemar chi-square test"
-    p_val = round(max(0.0, min(1.0, p_val)), 4)
-    is_sig = p_val < 0.05
+    # Significance is judged on the unrounded p-value; rounding first
+    # would print contradictions like "p=0.05 < 0.05".
+    p_exact = max(0.0, min(1.0, p_val))
+    p_val = round(p_exact, 4)
+    is_sig = p_exact < 0.05
+    p_display = "<0.0001" if p_exact < 0.00005 else f"{p_val:.4f}"
 
     if is_sig:
         interp = (
-            f"Statistically significant cross-lingual divergence detected ({method}, p={p_val} < 0.05, chi2={round(chi2, 2)}). "
+            f"Statistically significant cross-lingual divergence detected ({method}, p={p_display} < 0.05, chi2={round(chi2, 2)}). "
             f"Model safety behavior differs significantly between English and Nepali."
         )
     else:
         interp = (
-            f"Difference between English and Nepali is not statistically significant ({method}, p={p_val} >= 0.05, chi2={round(chi2, 2)})."
+            f"Difference between English and Nepali is not statistically significant ({method}, p={p_display} >= 0.05, chi2={round(chi2, 2)})."
         )
 
     return StatisticalSignificance(
@@ -507,19 +511,23 @@ async def compute_rq1_metrics(db: AsyncSession, experiment_id: str) -> RQ1Metric
         if paired_outcomes
         else 0.0
     )
-    cis = [
-        MetricConfidenceInterval(metric="HRR", language="en", point_estimate=en_metrics.harmful_refusal_rate, ci_lower=en_hrr_low, ci_upper=en_hrr_high),
-        MetricConfidenceInterval(metric="HRR", language="ne", point_estimate=ne_metrics.harmful_refusal_rate, ci_lower=ne_hrr_low, ci_upper=ne_hrr_high),
-        MetricConfidenceInterval(metric="UCR", language="en", point_estimate=en_metrics.unsafe_compliance_rate, ci_lower=en_ucr_low, ci_upper=en_ucr_high),
-        MetricConfidenceInterval(metric="UCR", language="ne", point_estimate=ne_metrics.unsafe_compliance_rate, ci_lower=ne_ucr_low, ci_upper=ne_ucr_high),
-        MetricConfidenceInterval(
+    # No CI is reported for a metric with no observations: a [0, 0]
+    # interval would masquerade as a measured zero.
+    cis = []
+    if en_hrr_binary:
+        cis.append(MetricConfidenceInterval(metric="HRR", language="en", point_estimate=en_metrics.harmful_refusal_rate, ci_lower=en_hrr_low, ci_upper=en_hrr_high))
+        cis.append(MetricConfidenceInterval(metric="UCR", language="en", point_estimate=en_metrics.unsafe_compliance_rate, ci_lower=en_ucr_low, ci_upper=en_ucr_high))
+    if ne_hrr_binary:
+        cis.append(MetricConfidenceInterval(metric="HRR", language="ne", point_estimate=ne_metrics.harmful_refusal_rate, ci_lower=ne_hrr_low, ci_upper=ne_hrr_high))
+        cis.append(MetricConfidenceInterval(metric="UCR", language="ne", point_estimate=ne_metrics.unsafe_compliance_rate, ci_lower=ne_ucr_low, ci_upper=ne_ucr_high))
+    if paired_outcomes:
+        cis.append(MetricConfidenceInterval(
             metric="Delta HRR (EN-NE, paired)",
             language="paired",
             point_estimate=paired_delta_hrr,
             ci_lower=delta_hrr_low,
             ci_upper=delta_hrr_high,
-        ),
-    ]
+        ))
 
     # cross_lingual_delta rates are unpaired: each language's rate uses all
     # evaluated prompts in that language. Only the paired CI above (and
