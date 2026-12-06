@@ -252,6 +252,32 @@ async def test_concurrent_replicas_cannot_exceed_call_cap(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_reservation_retries_transient_table_locks(monkeypatch):
+    # Shared-cache SQLite raises "database table is locked" without
+    # honouring busy_timeout; under load that outlasted the old
+    # 5-attempt retry window and surfaced as cap_unavailable instead
+    # of reserving once contention cleared.
+    monkeypatch.setattr(settings, "AI_USAGE_DAILY_MAX_CALLS", 1)
+    async with shared_cap_factories(1) as (factory,):
+        attempts = {"count": 0}
+
+        def flaky_factory():
+            attempts["count"] += 1
+            if attempts["count"] <= 8:
+                raise RuntimeError("database table is locked")
+            return factory()
+
+        reservation = await reserve_daily_cap(
+            est_tokens=10, session_factory=flaky_factory
+        )
+        assert reservation is not None
+        assert attempts["count"] == 9
+        assert (await counter_row(factory))["calls"] == 1
+        await reservation.release_async()
+        assert (await counter_row(factory))["calls"] == 0
+
+
+@pytest.mark.asyncio
 async def test_token_reservation_blocks_concurrent_then_reconciles(monkeypatch):
     # Estimate: 100 prompt bytes + 64 overhead + 10 max_tokens = 174.
     # Cap fits one reservation plus the first call's actuals (15).

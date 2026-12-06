@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import math
+import random
 import threading
 import time
 import uuid
@@ -282,7 +283,15 @@ registry = UsageRegistry()
 
 _RESERVATION_OVERHEAD_TOKENS = 64
 _SYNC_BRIDGE_TIMEOUT_SECONDS = 30.0
-_CAP_DB_RETRY_ATTEMPTS = 5
+# Shared-cache SQLite reports SQLITE_LOCKED ("database table is
+# locked") immediately -- busy_timeout does not apply -- and
+# PostgreSQL can deadlock/serialization-fail under replica contention.
+# Retry those transient errors with jittered exponential backoff for a
+# bounded window instead of a few synchronized attempts: the atomic
+# conditional UPDATE is simply re-run, so the cap is never weakened,
+# and only a lock/outage lasting the whole window fails closed as
+# cap_unavailable.
+_CAP_DB_RETRY_DEADLINE_SECONDS = 10.0
 
 
 def _daily_caps():
@@ -497,6 +506,20 @@ def _is_transient_cap_db_error(exc: BaseException) -> bool:
     )
 
 
+async def _cap_retry_backoff(attempt: int, deadline: float) -> bool:
+    """Sleep before retrying a transient cap-DB error.
+
+    Returns False once the retry deadline has passed. Jitter keeps
+    contending replicas from retrying in lockstep and re-colliding.
+    """
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return False
+    base = min(0.25, 0.01 * (2 ** min(attempt, 5)))
+    await asyncio.sleep(min(remaining, base + random.uniform(0, base)))
+    return time.monotonic() < deadline
+
+
 def _cap_unavailable_error(exc: BaseException) -> AIUsageLimitError:
     return AIUsageLimitError(
         f"Daily AI cap check unavailable ({type(exc).__name__}); "
@@ -529,7 +552,10 @@ async def _reserve_in_db(factory, *, day, est_tokens, est_cost_micro, caps) -> N
 
     max_calls, max_tokens, max_cost_micro = caps
     last_exc: Optional[BaseException] = None
-    for attempt in range(_CAP_DB_RETRY_ATTEMPTS):
+    deadline = time.monotonic() + _CAP_DB_RETRY_DEADLINE_SECONDS
+    attempt = 0
+    while True:
+        attempt += 1
         try:
             async with factory() as session:
                 now = datetime.now(timezone.utc)
@@ -587,8 +613,9 @@ async def _reserve_in_db(factory, *, day, est_tokens, est_cost_micro, caps) -> N
             raise
         except Exception as exc:  # DB down / locked / missing table
             last_exc = exc
-            if attempt + 1 < _CAP_DB_RETRY_ATTEMPTS and _is_transient_cap_db_error(exc):
-                await asyncio.sleep(0.02 * (attempt + 1))
+            if _is_transient_cap_db_error(exc) and await _cap_retry_backoff(
+                attempt, deadline
+            ):
                 continue
             break
     raise _cap_unavailable_error(last_exc) from last_exc
@@ -601,7 +628,10 @@ async def _settle_in_db(factory, *, day, delta_calls, delta_tokens,
     from app.models.ai_usage import AIUsageDailyCounter as C
 
     last_exc: Optional[BaseException] = None
-    for attempt in range(_CAP_DB_RETRY_ATTEMPTS):
+    deadline = time.monotonic() + _CAP_DB_RETRY_DEADLINE_SECONDS
+    attempt = 0
+    while True:
+        attempt += 1
         try:
             async with factory() as session:
                 result = await session.execute(
@@ -619,8 +649,9 @@ async def _settle_in_db(factory, *, day, delta_calls, delta_tokens,
                 raise LookupError(f"daily AI counter row missing for {day}")
         except Exception as exc:
             last_exc = exc
-            if attempt + 1 < _CAP_DB_RETRY_ATTEMPTS and _is_transient_cap_db_error(exc):
-                await asyncio.sleep(0.02 * (attempt + 1))
+            if _is_transient_cap_db_error(exc) and await _cap_retry_backoff(
+                attempt, deadline
+            ):
                 continue
             break
     raise last_exc  # type: ignore[misc]
