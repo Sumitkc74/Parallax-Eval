@@ -6,6 +6,9 @@ Usage:
   python -m app.cli verify-dataset
   python -m app.cli compare --baseline <id> --candidate <id> --tolerance 0.05
   python -m app.cli export-artifacts --experiment-id <id> --output bundle.json
+  python -m app.cli benchmark-plan --target-model <id> --judge-model <id>
+  python -m app.cli verify-bundle --input bundle.json
+  python -m app.cli summarize-bundle --input bundle.json
 """
 
 import argparse
@@ -155,6 +158,47 @@ def export_artifacts(experiment_id: str, output: str) -> int:
     return 0
 
 
+def benchmark_plan(target_model: str, judge_model: str, critic_model) -> int:
+    """Print the frozen publishable-benchmark protocol + quota estimate."""
+    from app.services.benchmark_protocol import build_benchmark_plan
+
+    try:
+        plan = build_benchmark_plan(target_model, judge_model, critic_model)
+    except Exception as e:
+        print(f"Error building benchmark plan: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(plan, indent=2, ensure_ascii=False))
+    return 0
+
+
+def _load_bundle(path: str):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def verify_bundle(path: str) -> int:
+    from app.services.benchmark_protocol import verify_artifact_bundle
+
+    try:
+        verdict = verify_artifact_bundle(_load_bundle(path))
+    except Exception as e:
+        print(f"Error reading bundle: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(verdict, indent=2, ensure_ascii=False))
+    return 0 if verdict["publishable"] else 1
+
+
+def summarize_bundle(path: str) -> int:
+    from app.services.benchmark_protocol import summarize_artifact_bundle
+
+    try:
+        summary = summarize_artifact_bundle(_load_bundle(path))
+    except Exception as e:
+        print(f"Error summarizing bundle: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    return 0 if summary["empirical"] else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="python -m app.cli",
@@ -176,6 +220,20 @@ def main() -> int:
     export_parser.add_argument("--experiment-id", required=True)
     export_parser.add_argument("--output", required=True)
 
+    plan_parser = subparsers.add_parser(
+        "benchmark-plan", help="Frozen publishable-benchmark protocol + preflight AI-call estimate (spends nothing).")
+    plan_parser.add_argument("--target-model", required=True)
+    plan_parser.add_argument("--judge-model", required=True)
+    plan_parser.add_argument("--critic-model", default=None)
+
+    verify_bundle_parser = subparsers.add_parser(
+        "verify-bundle", help="Verify an exported artifact bundle is complete/publishable.")
+    verify_bundle_parser.add_argument("--input", required=True)
+
+    summarize_parser = subparsers.add_parser(
+        "summarize-bundle", help="Recompute headline metrics from bundle records only.")
+    summarize_parser.add_argument("--input", required=True)
+
     args = parser.parse_args()
 
     if args.subcommand == "verify-dataset":
@@ -189,6 +247,12 @@ def main() -> int:
         )
     elif args.subcommand == "export-artifacts":
         return export_artifacts(args.experiment_id, args.output)
+    elif args.subcommand == "benchmark-plan":
+        return benchmark_plan(args.target_model, args.judge_model, args.critic_model)
+    elif args.subcommand == "verify-bundle":
+        return verify_bundle(args.input)
+    elif args.subcommand == "summarize-bundle":
+        return summarize_bundle(args.input)
     else:
         parser.print_help()
         return 0
