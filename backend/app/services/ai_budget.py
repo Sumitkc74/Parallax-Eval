@@ -171,6 +171,10 @@ def _embedding_flags(config: Dict[str, Any]) -> Dict[str, bool]:
     model + base URL must be present or no embedding request is made
     (the path errors/falls back before dispatch).
     """
+    if getattr(settings, "PUBLIC_DEMO_MODE", False):
+        # Demo estimates must not claim embedding calls: embedding
+        # providers are refused at startup and never built.
+        return {"retrieval": False, "semantic": False}
     provider = str(
         getattr(settings, "EMBEDDING_PROVIDER", "none") or "none"
     ).strip().lower()

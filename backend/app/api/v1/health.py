@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.demo import demo_info, is_public_demo
 from app.core.logging import logger
 
 router = APIRouter(tags=["Health"])
@@ -13,13 +14,17 @@ router = APIRouter(tags=["Health"])
 @router.get("/health")
 async def health_check():
     """Liveness probe: verifies the API process is alive and responsive."""
-    return {
+    payload = {
         "status": "ok",
         "project": settings.PROJECT_NAME,
         "version": settings.VERSION,
         "environment": settings.ENVIRONMENT,
         "mock_llm": settings.effective_use_mock_llm(),
+        "public_demo": is_public_demo(),
     }
+    if is_public_demo():
+        payload.update(demo_info())
+    return payload
 
 
 @router.get("/ready")
@@ -27,13 +32,18 @@ async def readiness_check(db: AsyncSession = Depends(get_db)):
     """Readiness probe: verifies essential dependencies (PostgreSQL / SQLite) are connected."""
     try:
         await db.execute(text("SELECT 1"))
-        return {
+        payload = {
             "status": "ready",
             "database": "connected",
             "project": settings.PROJECT_NAME,
             "version": settings.VERSION,
             "environment": settings.ENVIRONMENT,
+            "mock_llm": settings.effective_use_mock_llm(),
+            "public_demo": is_public_demo(),
         }
+        if is_public_demo():
+            payload.update(demo_info())
+        return payload
     except Exception as exc:
         # Generic client-facing error: exception text can embed the
         # database URL/credentials. Log only the exception type.

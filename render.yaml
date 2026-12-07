@@ -1,0 +1,27 @@
+# Render Blueprint: one free Docker web service serving the Flutter
+# web demo and the mock-only API same-origin. No secrets are needed:
+# PUBLIC_DEMO_MODE refuses to start if API/provider keys are set.
+services:
+  - type: web
+    name: parallax-eval-demo
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile.demo
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: PUBLIC_DEMO_MODE
+        value: "true"
+      - key: USE_MOCK_LLM
+        value: "true"
+      - key: DEMO_STATIC_DIR
+        value: /app/demo-web
+      - key: DATABASE_URL
+        value: sqlite+aiosqlite:////tmp/parallax-demo.db
+      # Same-origin UI needs no CORS. Only add an exact https origin
+      # here if the Flutter UI is hosted separately (e.g. Vercel).
+      - key: CORS_ORIGINS
+        value: "[]"

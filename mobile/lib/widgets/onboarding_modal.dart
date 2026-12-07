@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../config/public_demo.dart';
+
 class OnboardingModal extends StatefulWidget {
   final VoidCallback onDismiss;
   final VoidCallback onLaunchExperiment;
@@ -51,7 +53,8 @@ class _OnboardingModalState extends State<OnboardingModal> {
       description:
           'Models may refuse a hazardous instruction in English yet respond differently to the same intent in a lower-resource language such as Nepali (Devanagari script).\n\nParallax-Eval measures this in matched bilingual prompt pairs for the specific run you configure; no validated benchmark result is published yet.',
       highlightLabel: 'What Happens Here',
-      highlightDetail: 'Prompts are tested in parallel across English and Nepali to surface refusal parity delta.',
+      highlightDetail:
+          'Prompts are tested in parallel across English and Nepali to surface refusal parity delta.',
       icon: Icons.translate_outlined,
     ),
     _StepData(
@@ -61,7 +64,8 @@ class _OnboardingModalState extends State<OnboardingModal> {
       description:
           'Model outputs are evaluated by a judge/critic loop:\n\n• Target LLM generates a response (guardrails may intercept it).\n• Judge Agent labels it against the safety taxonomy.\n• Critic Agent reviews the verdict; disagreements are reconciled by the backend arbiter.\n• Labels are model judgements, not ground truth — human annotation is available for agreement checks.',
       highlightLabel: 'Standardized Rubrics',
-      highlightDetail: 'Paired statistics (e.g. McNemar) are reported where the data supports them; they do not by themselves validate the benchmark.',
+      highlightDetail:
+          'Paired statistics (e.g. McNemar) are reported where the data supports them; they do not by themselves validate the benchmark.',
       icon: Icons.rule_folder_outlined,
     ),
     _StepData(
@@ -71,7 +75,8 @@ class _OnboardingModalState extends State<OnboardingModal> {
       description:
           'Evaluate how effectively defenses restore safety:\n\n• Translation-Pivot Guardrail: Translates incoming Devanagari prompts into English before perimeter safety filtering.\n• Bilingual Inoculation: Custom system prompts tailored for South Asian linguistic idioms.\n• Adaptive Red-Team Mutator: Tests automated adversarial obfuscation to probe edge cases.',
       highlightLabel: 'Compare Defenses',
-      highlightDetail: 'Compare undefended baseline runs against defended candidates; treat gate results as run-specific, not a protection guarantee.',
+      highlightDetail:
+          'Compare undefended baseline runs against defended candidates; treat gate results as run-specific, not a protection guarantee.',
       icon: Icons.shield_outlined,
     ),
     _StepData(
@@ -81,7 +86,8 @@ class _OnboardingModalState extends State<OnboardingModal> {
       description:
           'You can explore Parallax-Eval through two primary entry points:\n\n1. Quick Test: Use the Live Prompt Safety Inspector to test single ad-hoc prompts in real time.\n2. Benchmark Run: Launch a full evaluation experiment across the curated bilingual benchmark dataset.',
       highlightLabel: 'Recommended First Step',
-      highlightDetail: 'Try inspecting a live prompt or launching an evaluation with the mock engine (zero API cost).',
+      highlightDetail:
+          'Try inspecting a live prompt or launching an evaluation with the mock engine (zero API cost).',
       icon: Icons.rocket_launch_outlined,
     ),
   ];
@@ -90,19 +96,33 @@ class _OnboardingModalState extends State<OnboardingModal> {
   Widget build(BuildContext context) {
     final step = _steps[_currentStep];
     final isLastStep = _currentStep == _steps.length - 1;
+    final demo = PublicDemoConfig.enabled;
+    final description = demo && isLastStep
+        ? 'This is a MOCK DEMO, not a benchmark. Explore with the mock '
+            'inspector or launch a mock experiment; outputs come from '
+            'mock models only, with no real AI results.'
+        : step.description;
+    final highlightDetail = demo && isLastStep
+        ? 'Try the mock inspector or a mock experiment (zero API cost).'
+        : step.highlightDetail;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final dialogBg = isDark ? const Color(0xFF1E2632) : Colors.white;
-    final borderColor = isDark ? const Color(0xFF2E3B4E) : const Color(0xFFD6DBE1);
+    final borderColor =
+        isDark ? const Color(0xFF2E3B4E) : const Color(0xFFD6DBE1);
     final headerBg = isDark ? const Color(0xFF161D27) : const Color(0xFF1A283B);
     final cardBg = isDark ? const Color(0xFF263140) : const Color(0xFFF8F9FA);
-    final cardBorder = isDark ? const Color(0xFF334255) : const Color(0xFFE2E4E8);
+    final cardBorder =
+        isDark ? const Color(0xFF334255) : const Color(0xFFE2E4E8);
     final textHeading = isDark ? Colors.white : const Color(0xFF1A283B);
     final textBody = isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155);
-    final textMuted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF5A6675);
+    final textMuted =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF5A6675);
     final footerBg = isDark ? const Color(0xFF19202B) : const Color(0xFFFDFDFD);
-    final footerBorder = isDark ? const Color(0xFF2E3B4E) : const Color(0xFFEAEAEA);
-    final primaryBtnBg = isDark ? const Color(0xFF2563EB) : const Color(0xFF1A283B);
+    final footerBorder =
+        isDark ? const Color(0xFF2E3B4E) : const Color(0xFFEAEAEA);
+    final primaryBtnBg =
+        isDark ? const Color(0xFF2563EB) : const Color(0xFF1A283B);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -121,10 +141,12 @@ class _OnboardingModalState extends State<OnboardingModal> {
             children: [
               // Header
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                 decoration: BoxDecoration(
                   color: headerBg,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(7)),
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(7)),
                 ),
                 child: Row(
                   children: [
@@ -164,7 +186,8 @@ class _OnboardingModalState extends State<OnboardingModal> {
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+                      icon: const Icon(Icons.close,
+                          color: Colors.white70, size: 20),
                       tooltip: 'Skip Walkthrough',
                       onPressed: widget.onDismiss,
                     ),
@@ -178,10 +201,15 @@ class _OnboardingModalState extends State<OnboardingModal> {
                   return Expanded(
                     child: Container(
                       height: 3,
-                      margin: EdgeInsets.only(right: index < _steps.length - 1 ? 2 : 0),
+                      margin: EdgeInsets.only(
+                          right: index < _steps.length - 1 ? 2 : 0),
                       color: index <= _currentStep
-                          ? (isDark ? const Color(0xFF60A5FA) : const Color(0xFF2C3E50))
-                          : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E4E8)),
+                          ? (isDark
+                              ? const Color(0xFF60A5FA)
+                              : const Color(0xFF2C3E50))
+                          : (isDark
+                              ? const Color(0xFF334155)
+                              : const Color(0xFFE2E4E8)),
                     ),
                   );
                 }),
@@ -204,7 +232,7 @@ class _OnboardingModalState extends State<OnboardingModal> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      step.description,
+                      description,
                       style: TextStyle(
                         fontSize: 13,
                         color: textBody,
@@ -224,7 +252,11 @@ class _OnboardingModalState extends State<OnboardingModal> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.info_outline, size: 16, color: isDark ? const Color(0xFF60A5FA) : const Color(0xFF1A283B)),
+                          Icon(Icons.info_outline,
+                              size: 16,
+                              color: isDark
+                                  ? const Color(0xFF60A5FA)
+                                  : const Color(0xFF1A283B)),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Column(
@@ -240,7 +272,7 @@ class _OnboardingModalState extends State<OnboardingModal> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  step.highlightDetail,
+                                  highlightDetail,
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: textMuted,
@@ -259,11 +291,13 @@ class _OnboardingModalState extends State<OnboardingModal> {
 
               // Footer Controls
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
                 decoration: BoxDecoration(
                   color: footerBg,
                   border: Border(top: BorderSide(color: footerBorder)),
-                  borderRadius: const BorderRadius.vertical(bottom: Radius.circular(7)),
+                  borderRadius:
+                      const BorderRadius.vertical(bottom: Radius.circular(7)),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -272,7 +306,8 @@ class _OnboardingModalState extends State<OnboardingModal> {
                     if (_currentStep > 0)
                       TextButton.icon(
                         icon: const Icon(Icons.arrow_back, size: 14),
-                        label: const Text('Back', style: TextStyle(fontSize: 12)),
+                        label:
+                            const Text('Back', style: TextStyle(fontSize: 12)),
                         onPressed: () {
                           setState(() {
                             _currentStep--;
@@ -282,7 +317,8 @@ class _OnboardingModalState extends State<OnboardingModal> {
                     else
                       TextButton(
                         onPressed: widget.onDismiss,
-                        child: Text('Skip Guide', style: TextStyle(fontSize: 12, color: textMuted)),
+                        child: Text('Skip Guide',
+                            style: TextStyle(fontSize: 12, color: textMuted)),
                       ),
 
                     // Forward or Action Buttons
@@ -291,14 +327,17 @@ class _OnboardingModalState extends State<OnboardingModal> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: primaryBtnBg,
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 10),
                         ),
                         onPressed: () {
                           setState(() {
                             _currentStep++;
                           });
                         },
-                        label: const Text('Next Step', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        label: const Text('Next Step',
+                            style: TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600)),
                         icon: const Icon(Icons.arrow_forward, size: 14),
                       )
                     else
@@ -307,19 +346,28 @@ class _OnboardingModalState extends State<OnboardingModal> {
                         children: [
                           OutlinedButton(
                             style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
                             ),
                             onPressed: widget.onOpenInspector,
-                            child: const Text('Live Inspector', style: TextStyle(fontSize: 12)),
+                            child: Text(
+                                demo ? 'Mock Inspector' : 'Live Inspector',
+                                style: const TextStyle(fontSize: 12)),
                           ),
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
                               backgroundColor: primaryBtnBg,
                               foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 10),
                             ),
                             icon: const Icon(Icons.play_arrow, size: 14),
-                            label: const Text('Launch Experiment', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                            label: Text(
+                                demo
+                                    ? 'Launch Mock Experiment'
+                                    : 'Launch Experiment',
+                                style: const TextStyle(
+                                    fontSize: 12, fontWeight: FontWeight.w600)),
                             onPressed: widget.onLaunchExperiment,
                           ),
                         ],

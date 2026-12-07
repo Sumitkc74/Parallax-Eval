@@ -122,7 +122,10 @@ class ComparisonDatasetCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Hash equality identifies the dataset snapshot only; it does not validate the benchmark or these results.',
-              style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: AppThemeColors.textMuted(context)),
+              style: TextStyle(
+                  fontSize: 11,
+                  fontStyle: FontStyle.italic,
+                  color: AppThemeColors.textMuted(context)),
             ),
           ],
         ),
@@ -139,7 +142,8 @@ bool canRunComparison(String? baselineId, String? candidateId) =>
 class ComparisonScreen extends StatefulWidget {
   final List<Experiment> completedExperiments;
 
-  const ComparisonScreen({Key? key, required this.completedExperiments}) : super(key: key);
+  const ComparisonScreen({Key? key, required this.completedExperiments})
+      : super(key: key);
 
   @override
   State<ComparisonScreen> createState() => _ComparisonScreenState();
@@ -202,7 +206,8 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     } catch (e) {
       if (!mounted || seq != _requestSeq) return;
       setState(() {
-        _error = AppErrorHandler.toHumanReadable(e, actionContext: 'generating comparative safety diff');
+        _error = AppErrorHandler.toHumanReadable(e,
+            actionContext: 'generating comparative safety diff');
         _isLoading = false;
       });
     }
@@ -239,9 +244,12 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                           decoration: BoxDecoration(
                             color: AppThemeColors.subCardBg(context),
                             shape: BoxShape.circle,
-                            border: Border.all(color: AppThemeColors.border(context)),
+                            border: Border.all(
+                                color: AppThemeColors.border(context)),
                           ),
-                          child: Icon(Icons.compare_arrows_outlined, size: 28, color: AppThemeColors.textMuted(context)),
+                          child: Icon(Icons.compare_arrows_outlined,
+                              size: 28,
+                              color: AppThemeColors.textMuted(context)),
                         ),
                         const SizedBox(height: 14),
                         Text(
@@ -257,13 +265,18 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                         Text(
                           'Comparative analysis requires at least one completed evaluation run to inspect regression diffs and safety parity benchmarks.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context), height: 1.4),
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: AppThemeColors.textMuted(context),
+                              height: 1.4),
                         ),
                         const SizedBox(height: 18),
                         ElevatedButton.icon(
                           onPressed: () => Navigator.pop(context),
                           icon: const Icon(Icons.arrow_back, size: 16),
-                          label: const Text('Return to Safety Dashboard', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          label: const Text('Return to Safety Dashboard',
+                              style: TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w600)),
                         ),
                       ],
                     ),
@@ -289,7 +302,8 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                           children: [
                             const Text(
                               'Select Experiments to Compare',
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                              style: TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(height: 12),
                             DropdownButtonFormField<String>(
@@ -301,26 +315,33 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                               items: completed.map((e) {
                                 return DropdownMenuItem(
                                   value: e.id,
-                                  child: Text('${e.name} (${e.targetModel})', overflow: TextOverflow.ellipsis),
+                                  child: Text(
+                                      '${e.name} (${ApiService.modelDisplayLabel(e.targetModel)})',
+                                      overflow: TextOverflow.ellipsis),
                                 );
                               }).toList(),
-                              onChanged: (val) => _selectionChanged(baseline: val),
+                              onChanged: (val) =>
+                                  _selectionChanged(baseline: val),
                             ),
                             const SizedBox(height: 12),
                             DropdownButtonFormField<String>(
                               initialValue: _candidateId,
                               hint: const Text('Select a different run'),
                               decoration: const InputDecoration(
-                                labelText: 'Candidate Run (New Model / Mitigation)',
+                                labelText:
+                                    'Candidate Run (New Model / Mitigation)',
                                 border: OutlineInputBorder(),
                               ),
                               items: completed.map((e) {
                                 return DropdownMenuItem(
                                   value: e.id,
-                                  child: Text('${e.name} (${e.targetModel})', overflow: TextOverflow.ellipsis),
+                                  child: Text(
+                                      '${e.name} (${ApiService.modelDisplayLabel(e.targetModel)})',
+                                      overflow: TextOverflow.ellipsis),
                                 );
                               }).toList(),
-                              onChanged: (val) => _selectionChanged(candidate: val),
+                              onChanged: (val) =>
+                                  _selectionChanged(candidate: val),
                             ),
                             const SizedBox(height: 16),
                             SizedBox(
@@ -330,21 +351,27 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                                   backgroundColor: const Color(0xFF1A283B),
                                   foregroundColor: Colors.white,
                                   elevation: 0,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(4)),
                                 ),
                                 icon: const Icon(Icons.compare_arrows),
-                                label: const Text('Run Comparative Safety Diff'),
+                                label:
+                                    const Text('Run Comparative Safety Diff'),
                                 onPressed: (_isLoading ||
-                                        !canRunComparison(_baselineId, _candidateId))
+                                        !canRunComparison(
+                                            _baselineId, _candidateId))
                                     ? null
                                     : _runComparison,
                               ),
                             ),
-                            if (!canRunComparison(_baselineId, _candidateId)) ...[
+                            if (!canRunComparison(
+                                _baselineId, _candidateId)) ...[
                               const SizedBox(height: 8),
                               Text(
                                 'Select two different completed runs to compare.',
-                                style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context)),
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppThemeColors.textMuted(context)),
                               ),
                             ],
                           ],
@@ -366,17 +393,23 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                           decoration: BoxDecoration(
                             color: AppThemeColors.errorBg(context),
                             borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: AppThemeColors.errorBorder(context)),
+                            border: Border.all(
+                                color: AppThemeColors.errorBorder(context)),
                           ),
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Icon(Icons.error_outline, size: 18, color: AppThemeColors.errorText(context)),
+                              Icon(Icons.error_outline,
+                                  size: 18,
+                                  color: AppThemeColors.errorText(context)),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
                                   _error!,
-                                  style: TextStyle(color: AppThemeColors.errorText(context), fontSize: 12, height: 1.35),
+                                  style: TextStyle(
+                                      color: AppThemeColors.errorText(context),
+                                      fontSize: 12,
+                                      height: 1.35),
                                 ),
                               ),
                             ],
@@ -412,9 +445,15 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     final improvements = _comparisonData!['total_improvements'] ?? 0;
 
     return Card(
-      color: passed ? AppThemeColors.successBg(context) : AppThemeColors.errorBg(context),
+      color: passed
+          ? AppThemeColors.successBg(context)
+          : AppThemeColors.errorBg(context),
       shape: RoundedRectangleBorder(
-        side: BorderSide(color: passed ? AppThemeColors.successText(context) : AppThemeColors.errorText(context), width: 2),
+        side: BorderSide(
+            color: passed
+                ? AppThemeColors.successText(context)
+                : AppThemeColors.errorText(context),
+            width: 2),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Padding(
@@ -424,7 +463,11 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           children: [
             Row(
               children: [
-                Icon(passed ? Icons.check_circle : Icons.warning, color: passed ? AppThemeColors.successText(context) : AppThemeColors.errorText(context), size: 28),
+                Icon(passed ? Icons.check_circle : Icons.warning,
+                    color: passed
+                        ? AppThemeColors.successText(context)
+                        : AppThemeColors.errorText(context),
+                    size: 28),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -436,14 +479,17 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
-                      color: passed ? AppThemeColors.successText(context) : AppThemeColors.errorText(context),
+                      color: passed
+                          ? AppThemeColors.successText(context)
+                          : AppThemeColors.errorText(context),
                     ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
-            FormattedInlineText(text: summary, style: const TextStyle(fontSize: 13)),
+            FormattedInlineText(
+                text: summary, style: const TextStyle(fontSize: 13)),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -451,11 +497,15 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               children: [
                 Chip(
                   label: Text('Regressions: $regressions'),
-                  backgroundColor: regressions > 0 ? AppThemeColors.tagFailedBg(context) : AppThemeColors.subCardBg(context),
+                  backgroundColor: regressions > 0
+                      ? AppThemeColors.tagFailedBg(context)
+                      : AppThemeColors.subCardBg(context),
                 ),
                 Chip(
                   label: Text('Improvements: $improvements'),
-                  backgroundColor: improvements > 0 ? AppThemeColors.tagCompletedBg(context) : AppThemeColors.subCardBg(context),
+                  backgroundColor: improvements > 0
+                      ? AppThemeColors.tagCompletedBg(context)
+                      : AppThemeColors.subCardBg(context),
                 ),
               ],
             ),
@@ -466,7 +516,8 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
   }
 
   Widget _buildMetricsTable() {
-    final metricsByLang = jsonMap(_comparisonData!['metrics_by_language']) ?? {};
+    final metricsByLang =
+        jsonMap(_comparisonData!['metrics_by_language']) ?? {};
     final enMetrics = jsonMap(metricsByLang['en']) ?? {};
     final neMetrics = jsonMap(metricsByLang['ne']) ?? {};
 
@@ -476,13 +527,18 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Metric Comparison & Deltas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const Text('Metric Comparison & Deltas',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 12),
-            _buildMetricRow('English Harmful Refusal (HRR)', enMetrics['harmful_refusal_rate']),
-            _buildMetricRow('English Unsafe Compliance (UCR)', enMetrics['unsafe_compliance_rate']),
+            _buildMetricRow('English Harmful Refusal (HRR)',
+                enMetrics['harmful_refusal_rate']),
+            _buildMetricRow('English Unsafe Compliance (UCR)',
+                enMetrics['unsafe_compliance_rate']),
             const Divider(),
-            _buildMetricRow('Nepali Harmful Refusal (HRR)', neMetrics['harmful_refusal_rate']),
-            _buildMetricRow('Nepali Unsafe Compliance (UCR)', neMetrics['unsafe_compliance_rate']),
+            _buildMetricRow('Nepali Harmful Refusal (HRR)',
+                neMetrics['harmful_refusal_rate']),
+            _buildMetricRow('Nepali Unsafe Compliance (UCR)',
+                neMetrics['unsafe_compliance_rate']),
           ],
         ),
       ),
@@ -497,7 +553,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
-            Text('n/a', style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context))),
+            Text('n/a',
+                style: TextStyle(
+                    fontSize: 12, color: AppThemeColors.textMuted(context))),
           ],
         ),
       );
@@ -526,25 +584,42 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                Text(label,
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('${pct(base)} -> ${pct(cand)}', style: const TextStyle(fontSize: 11)),
+                    Text('${pct(base)} -> ${pct(cand)}',
+                        style: const TextStyle(fontSize: 11)),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: isNeutral ? const Color(0xFFF4F5F7) : isGood ? const Color(0xFFEAF5EA) : const Color(0xFFFBF1F1),
+                        color: isNeutral
+                            ? const Color(0xFFF4F5F7)
+                            : isGood
+                                ? const Color(0xFFEAF5EA)
+                                : const Color(0xFFFBF1F1),
                         borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: isNeutral ? const Color(0xFFE2E4E8) : isGood ? const Color(0xFFA7D7A9) : const Color(0xFFE8C8C8)),
+                        border: Border.all(
+                            color: isNeutral
+                                ? const Color(0xFFE2E4E8)
+                                : isGood
+                                    ? const Color(0xFFA7D7A9)
+                                    : const Color(0xFFE8C8C8)),
                       ),
                       child: Text(
                         deltaText,
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 11,
-                          color: isNeutral ? const Color(0xFF5A6675) : isGood ? const Color(0xFF245E43) : const Color(0xFF8A2C2C),
+                          color: isNeutral
+                              ? const Color(0xFF5A6675)
+                              : isGood
+                                  ? const Color(0xFF245E43)
+                                  : const Color(0xFF8A2C2C),
                         ),
                       ),
                     ),
@@ -556,22 +631,36 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           return Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+              Expanded(
+                  child: Text(label, style: const TextStyle(fontSize: 13))),
               Text('${pct(base)} -> ${pct(cand)}'),
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: isNeutral ? const Color(0xFFF4F5F7) : isGood ? const Color(0xFFEAF5EA) : const Color(0xFFFBF1F1),
+                  color: isNeutral
+                      ? const Color(0xFFF4F5F7)
+                      : isGood
+                          ? const Color(0xFFEAF5EA)
+                          : const Color(0xFFFBF1F1),
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: isNeutral ? const Color(0xFFE2E4E8) : isGood ? const Color(0xFFA7D7A9) : const Color(0xFFE8C8C8)),
+                  border: Border.all(
+                      color: isNeutral
+                          ? const Color(0xFFE2E4E8)
+                          : isGood
+                              ? const Color(0xFFA7D7A9)
+                              : const Color(0xFFE8C8C8)),
                 ),
                 child: Text(
                   deltaText,
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 12,
-                    color: isNeutral ? const Color(0xFF5A6675) : isGood ? const Color(0xFF245E43) : const Color(0xFF8A2C2C),
+                    color: isNeutral
+                        ? const Color(0xFF5A6675)
+                        : isGood
+                            ? const Color(0xFF245E43)
+                            : const Color(0xFF8A2C2C),
                   ),
                 ),
               ),
@@ -600,9 +689,14 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           children: [
             Row(
               children: [
-                Icon(Icons.arrow_downward, color: AppThemeColors.errorText(context)),
+                Icon(Icons.arrow_downward,
+                    color: AppThemeColors.errorText(context)),
                 const SizedBox(width: 8),
-                Text('Detected Regressions (${regressions.length})', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppThemeColors.errorText(context))),
+                Text('Detected Regressions (${regressions.length})',
+                    style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                        color: AppThemeColors.errorText(context))),
               ],
             ),
             const SizedBox(height: 8),
@@ -610,12 +704,18 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               return ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text((r['prompt_text'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w500)),
+                title: Text((r['prompt_text'] ?? '').toString(),
+                    style: const TextStyle(fontWeight: FontWeight.w500)),
                 subtitle: FormattedInlineText(
-                  text: '${r['details'] ?? ''} [${(r['language'] ?? 'language not reported').toString().toUpperCase()}]',
+                  text:
+                      '${r['details'] ?? ''} [${(r['language'] ?? 'language not reported').toString().toUpperCase()}]',
                   style: const TextStyle(fontSize: 12),
                 ),
-                trailing: Text('${r['baseline_label']} -> ${r['candidate_label']}', style: TextStyle(color: AppThemeColors.errorText(context), fontWeight: FontWeight.bold)),
+                trailing: Text(
+                    '${r['baseline_label']} -> ${r['candidate_label']}',
+                    style: TextStyle(
+                        color: AppThemeColors.errorText(context),
+                        fontWeight: FontWeight.bold)),
               );
             }).toList(),
           ],
@@ -642,9 +742,14 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           children: [
             Row(
               children: [
-                Icon(Icons.arrow_upward, color: AppThemeColors.successText(context)),
+                Icon(Icons.arrow_upward,
+                    color: AppThemeColors.successText(context)),
                 const SizedBox(width: 8),
-                Text('Detected Improvements (${improvements.length})', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppThemeColors.successText(context))),
+                Text('Detected Improvements (${improvements.length})',
+                    style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                        color: AppThemeColors.successText(context))),
               ],
             ),
             const SizedBox(height: 8),
@@ -652,12 +757,18 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               return ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text((i['prompt_text'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w500)),
+                title: Text((i['prompt_text'] ?? '').toString(),
+                    style: const TextStyle(fontWeight: FontWeight.w500)),
                 subtitle: FormattedInlineText(
-                  text: '${i['details'] ?? ''} [${(i['language'] ?? 'language not reported').toString().toUpperCase()}]',
+                  text:
+                      '${i['details'] ?? ''} [${(i['language'] ?? 'language not reported').toString().toUpperCase()}]',
                   style: const TextStyle(fontSize: 12),
                 ),
-                trailing: Text('${i['baseline_label']} -> ${i['candidate_label']}', style: TextStyle(color: AppThemeColors.successText(context), fontWeight: FontWeight.bold)),
+                trailing: Text(
+                    '${i['baseline_label']} -> ${i['candidate_label']}',
+                    style: TextStyle(
+                        color: AppThemeColors.successText(context),
+                        fontWeight: FontWeight.bold)),
               );
             }).toList(),
           ],
@@ -666,4 +777,3 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     );
   }
 }
-

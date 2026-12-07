@@ -137,7 +137,11 @@ class DocsProtectionMiddleware(BaseHTTPMiddleware):
             from app.core.config import settings
             import secrets as _secrets
 
-            if settings.is_production_like:
+            if settings.is_production_like or getattr(
+                settings, "PUBLIC_DEMO_MODE", False
+            ):
+                # Public demo has no API key by design, so docs are
+                # simply not served there (404 below).
                 configured = settings.API_KEY.strip()
                 supplied = request.headers.get("x-api-key", "")
                 if not configured or not _secrets.compare_digest(supplied, configured):

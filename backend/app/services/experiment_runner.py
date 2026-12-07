@@ -7,7 +7,13 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
-from app.core.config import settings
+from app.core.config import (
+    DEMO_MAX_AI_CALLS_PER_EXPERIMENT,
+    DEMO_MAX_PROMPTS_PER_EXPERIMENT,
+    DEMO_MAX_TOKENS,
+    DEMO_MODEL,
+    settings,
+)
 from app.core.database import async_session_maker
 from app.core.errors import safe_error_message
 from app.core.logging import logger
@@ -67,7 +73,10 @@ def _retain_raw_response(config) -> bool:
     Delegates to resolve_retain_raw: explicit config wins, then
     settings.RETAIN_RAW_GUARDRAIL_RESPONSES when set, then
     production/staging redact by default (explicit opt-in retains).
+    Public demo never retains raw text.
     """
+    if getattr(settings, "PUBLIC_DEMO_MODE", False):
+        return False
     return resolve_retain_raw((config or {}).get("retain_raw_guardrail_responses"))
 
 
@@ -81,6 +90,8 @@ _global_semaphore_state = {"loop": None, "limit": None, "semaphore": None}
 def _global_semaphore() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
     limit = max(1, int(settings.MAX_CONCURRENT_EVALS))
+    if getattr(settings, "PUBLIC_DEMO_MODE", False):
+        limit = min(limit, 2)
     state = _global_semaphore_state
     if state["loop"] is not loop or state["limit"] != limit or state["semaphore"] is None:
         state["loop"] = loop
@@ -160,6 +171,58 @@ async def execute_experiment(
             if experiment.status in ("CANCELLED", "COMPLETED", "FAILED", "PARTIAL"):
                 logger.info(f"Experiment {experiment_id} already {experiment.status}; not running.")
                 return
+
+            if getattr(settings, "PUBLIC_DEMO_MODE", False):
+                # A demo deployment must never execute a pre-existing
+                # non-demo/oversized/custom run that happens to be
+                # PENDING in a reused database. Fail it explicitly
+                # instead of mock-running or hot-looping on it.
+                cfg = sanitized_config or {}
+                snapshot_len = len(experiment.dataset_snapshot or [])
+                total = int(experiment.total_prompts or snapshot_len or 0)
+                max_ai_calls = cfg.get("max_ai_calls")
+                demo_ok = (
+                    cfg.get("public_demo") is True
+                    and not cfg.get("custom_base_url")
+                    and not cfg.get("custom_api_key_configured")
+                    and experiment.target_model == DEMO_MODEL
+                    and experiment.judge_model == DEMO_MODEL
+                    and total <= DEMO_MAX_PROMPTS_PER_EXPERIMENT
+                    and snapshot_len <= DEMO_MAX_PROMPTS_PER_EXPERIMENT
+                    and isinstance(max_ai_calls, int)
+                    and max_ai_calls <= DEMO_MAX_AI_CALLS_PER_EXPERIMENT
+                    and int(cfg.get("max_tokens") or 0) <= DEMO_MAX_TOKENS
+                )
+                if not demo_ok:
+                    await session.execute(
+                        update(Experiment)
+                        .where(
+                            Experiment.id == experiment_id,
+                            Experiment.status.in_(["PENDING", "RUNNING"]),
+                        )
+                        .values(
+                            status="FAILED",
+                            lease_owner=None,
+                            lease_expires_at=None,
+                            completed_at=datetime.now(timezone.utc),
+                            error_message=(
+                                "Refused in public demo mode: only capped "
+                                "mock demo experiments may run."
+                            ),
+                            updated_at=datetime.now(timezone.utc),
+                        ),
+                        execution_options={"synchronize_session": False},
+                    )
+                    await session.commit()
+                    logger.warning(
+                        f"Experiment {experiment_id} refused in public "
+                        "demo mode (non-demo or over demo caps)."
+                    )
+                    return
+                # Injected providers / transient keys are never used
+                # in demo mode; the gateway forces the mock provider.
+                provider = None
+                custom_api_key = None
 
             # Atomic claim: PENDING, or RUNNING with an expired/absent lease.
             now = datetime.now(timezone.utc)

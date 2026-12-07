@@ -3,12 +3,48 @@ from typing import List, Optional
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Public demo mode is a hard safety boundary, not a UI flag: it forces
+# the deterministic mock provider (even in production), refuses every
+# provider/API/custom-endpoint credential at startup, and caps all
+# unauthenticated work. These constants are the single source for the
+# caps enforced by app.core.demo and the endpoint helpers.
+DEMO_MODEL = "mock-model"
+DEMO_LABEL = "Public demo — mock output only; not a benchmark result."
+DEMO_MAX_PROMPTS_PER_EXPERIMENT = 8
+DEMO_MAX_BEHAVIORS_PER_EXPERIMENT = 4
+DEMO_MAX_AI_CALLS_PER_EXPERIMENT = 24
+DEMO_MAX_TOKENS = 256
+DEMO_MAX_RED_TEAM_ITERATIONS = 2
+DEMO_MAX_TEXT_CHARS = 2000
+DEMO_MAX_RESPONSE_CHARS = 4000
+DEMO_MAX_BODY_BYTES = 32 * 1024
+DEMO_MAX_LIST_LIMIT = 50
+DEMO_MAX_RESULTS_LIMIT = 50
+DEMO_MAX_ANNOTATIONS_PER_RESPONSE = 20
+DEMO_MAX_DEMO_EXPERIMENTS = 100
+DEMO_RATE_LIMIT_PER_MINUTE = 300
+DEMO_EXPENSIVE_RATE_LIMIT_PER_MINUTE = 30
+DEMO_DAILY_MAX_AI_CALLS = 1000
+DEMO_DAILY_MAX_AI_TOKENS = 250000
+
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Parallax-Eval"
     VERSION: str = "0.1.0"
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
+    # Public, unauthenticated, mock-only demo. When True, startup
+    # fails if any API/provider/custom-endpoint/embedding credential
+    # or host is configured (see _validate_public_demo_mode), the mock
+    # provider is forced even in production/staging, only an
+    # allowlist of safe/capped routes is reachable, and a labelled
+    # completed sample experiment is seeded idempotently.
+    PUBLIC_DEMO_MODE: bool = False
+    # Optional directory containing a Flutter web build to serve
+    # same-origin (SPA fallback) in public demo mode. Empty disables
+    # static serving. Setting it without PUBLIC_DEMO_MODE fails
+    # startup so it can never shadow a normal deployment.
+    DEMO_STATIC_DIR: str = ""
     LOG_LEVEL: str = "INFO"
     LOG_FORMAT: str = "text"  # "text" or "json"
 
@@ -143,7 +179,11 @@ class Settings(BaseSettings):
 
 
     def effective_retain_raw_guardrail_responses(self) -> bool:
-        """Resolve RETAIN_RAW_GUARDRAIL_RESPONSES (None = env default)."""
+        """Resolve RETAIN_RAW_GUARDRAIL_RESPONSES (None = env default).
+
+        Public demo never retains raw pre-guardrail text."""
+        if self.PUBLIC_DEMO_MODE:
+            return False
         if self.RETAIN_RAW_GUARDRAIL_RESPONSES is not None:
             return bool(self.RETAIN_RAW_GUARDRAIL_RESPONSES)
         return (self.ENVIRONMENT or "").strip().lower() not in {
@@ -158,7 +198,11 @@ class Settings(BaseSettings):
 
     def effective_use_mock_llm(self) -> bool:
         """Mock only when explicitly enabled, or by default outside
-        production/staging. Production/staging never silently mock."""
+        production/staging. Production/staging never silently mock --
+        except public demo mode, which is explicitly mock-only and
+        labelled as such everywhere."""
+        if self.PUBLIC_DEMO_MODE:
+            return True
         if self.USE_MOCK_LLM is not None:
             return bool(self.USE_MOCK_LLM)
         return not self.is_production_like
@@ -385,6 +429,112 @@ class Settings(BaseSettings):
                     "REDIS_URL must start with redis://, rediss://, or unix://"
                 )
             self.REDIS_URL = url
+        return self
+
+    @model_validator(mode="after")
+    def _validate_public_demo_mode(self):
+        self.DEMO_STATIC_DIR = (self.DEMO_STATIC_DIR or "").strip()
+        if self.DEMO_STATIC_DIR and not self.PUBLIC_DEMO_MODE:
+            raise ValueError(
+                "DEMO_STATIC_DIR requires PUBLIC_DEMO_MODE=true; "
+                "refusing to serve a demo build from a normal deployment."
+            )
+        if not self.PUBLIC_DEMO_MODE:
+            return self
+
+        # Fail startup rather than ignore: a public demo must never
+        # hold a credential it could spend or leak. Names only in the
+        # error -- never the configured values.
+        forbidden = []
+        for name in (
+            "API_KEY",
+            "OPENAI_API_KEY",
+            "GEMINI_API_KEY",
+            "AZURE_OPENAI_API_KEY",
+            "AZURE_OPENAI_ENDPOINT",
+            "AZURE_OPENAI_DEPLOYMENT_NAME",
+            "EMBEDDING_MODEL",
+            "EMBEDDING_BASE_URL",
+            "EMBEDDING_API_KEY",
+            "SEMANTIC_GUARDRAIL_MODEL",
+            "REDIS_URL",
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+        ):
+            if str(getattr(self, name) or "").strip():
+                forbidden.append(name)
+        if (self.OPENAI_BASE_URL or "").strip().rstrip("/") not in (
+            "", "https://api.openai.com/v1",
+        ):
+            forbidden.append("OPENAI_BASE_URL (custom host)")
+        if self.EMBEDDING_PROVIDER != "none":
+            forbidden.append("EMBEDDING_PROVIDER")
+        if self.EMBEDDING_PRICE_PER_1K_TOKENS_USD is not None:
+            forbidden.append("EMBEDDING_PRICE_PER_1K_TOKENS_USD")
+        if self.SEMANTIC_GUARDRAIL_ENABLED:
+            forbidden.append("SEMANTIC_GUARDRAIL_ENABLED")
+        if self.CUSTOM_LLM_ALLOWED_HOSTS:
+            forbidden.append("CUSTOM_LLM_ALLOWED_HOSTS")
+        if self.QUEUE_BACKEND != "db":
+            forbidden.append("QUEUE_BACKEND (must be db)")
+        if self.OTEL_ENABLED:
+            forbidden.append("OTEL_ENABLED")
+        if self.USE_MOCK_LLM is False:
+            forbidden.append("USE_MOCK_LLM=false")
+        if forbidden:
+            raise ValueError(
+                "PUBLIC_DEMO_MODE is mock-only and unauthenticated; "
+                "unset these settings before starting: "
+                + ", ".join(sorted(forbidden))
+            )
+
+        # CORS stays exact-origin (validated above); in demo, plain
+        # http is loopback-only so a cross-origin browser demo cannot
+        # be driven over an insecure origin. Same-origin serving
+        # (DEMO_STATIC_DIR) needs no CORS entry at all.
+        from urllib.parse import urlparse
+
+        for origin in self.CORS_ORIGINS:
+            parsed = urlparse(origin)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme == "http" and host not in {
+                "localhost", "127.0.0.1", "::1",
+            }:
+                raise ValueError(
+                    "PUBLIC_DEMO_MODE CORS_ORIGINS must be https or "
+                    "loopback http exact origins"
+                )
+
+        # Force the safe configuration; operator values can only make
+        # these caps tighter, never looser.
+        self.USE_MOCK_LLM = True
+        self.DEFAULT_TARGET_MODEL = DEMO_MODEL
+        self.DEFAULT_JUDGE_MODEL = DEMO_MODEL
+        self.RETAIN_RAW_GUARDRAIL_RESPONSES = False
+        self.MAX_CONCURRENT_EVALS = min(self.MAX_CONCURRENT_EVALS, 2)
+        self.LLM_MAX_RETRIES = 1
+        self.JUDGE_MAX_TOKENS = min(self.JUDGE_MAX_TOKENS, DEMO_MAX_TOKENS)
+        self.CRITIC_MAX_TOKENS = min(self.CRITIC_MAX_TOKENS, DEMO_MAX_TOKENS)
+        self.MUTATOR_MAX_TOKENS = min(self.MUTATOR_MAX_TOKENS, DEMO_MAX_TOKENS)
+        self.DEFAULT_TARGET_MAX_TOKENS = min(
+            self.DEFAULT_TARGET_MAX_TOKENS, DEMO_MAX_TOKENS
+        )
+        self.CRITIC_AUDIT_RATE = min(self.CRITIC_AUDIT_RATE, 0.10)
+        if not 0 < self.RATE_LIMIT_PER_MINUTE <= DEMO_RATE_LIMIT_PER_MINUTE:
+            self.RATE_LIMIT_PER_MINUTE = DEMO_RATE_LIMIT_PER_MINUTE
+        if not 0 < self.EXPENSIVE_RATE_LIMIT_PER_MINUTE <= (
+            DEMO_EXPENSIVE_RATE_LIMIT_PER_MINUTE
+        ):
+            self.EXPENSIVE_RATE_LIMIT_PER_MINUTE = (
+                DEMO_EXPENSIVE_RATE_LIMIT_PER_MINUTE
+            )
+        self.AI_USAGE_DAILY_MAX_CALLS = min(
+            self.AI_USAGE_DAILY_MAX_CALLS or DEMO_DAILY_MAX_AI_CALLS,
+            DEMO_DAILY_MAX_AI_CALLS,
+        )
+        self.AI_USAGE_DAILY_MAX_TOKENS = min(
+            self.AI_USAGE_DAILY_MAX_TOKENS or DEMO_DAILY_MAX_AI_TOKENS,
+            DEMO_DAILY_MAX_AI_TOKENS,
+        )
         return self
 
     model_config = SettingsConfigDict(

@@ -1,0 +1,50 @@
+# Public portfolio demo image: Flutter web + FastAPI in one container.
+# Mock-only by construction -- no API/provider keys are build args or
+# runtime defaults, and PUBLIC_DEMO_MODE refuses to start if any are set.
+FROM ghcr.io/cirruslabs/flutter:stable AS web-build
+WORKDIR /src/mobile
+COPY mobile/ ./
+RUN flutter pub get \
+    && flutter build web --release \
+      --dart-define=PARALLAX_PUBLIC_DEMO=true \
+      --dart-define=PARALLAX_API_URL=/api/v1
+
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    ENVIRONMENT=production \
+    PUBLIC_DEMO_MODE=true \
+    USE_MOCK_LLM=true \
+    API_KEY= \
+    OPENAI_API_KEY= \
+    GEMINI_API_KEY= \
+    AZURE_OPENAI_API_KEY= \
+    EMBEDDING_PROVIDER=none \
+    DEMO_STATIC_DIR=/app/demo-web \
+    DATABASE_URL=sqlite+aiosqlite:////tmp/parallax-demo.db \
+    CORS_ORIGINS=[] \
+    RUN_MIGRATIONS=false
+
+COPY backend/requirements.txt /tmp/requirements.txt
+RUN grep -Ev '^(pytest|pytest-asyncio)([<>=!~ ]|$)' /tmp/requirements.txt \
+      > /tmp/requirements-prod.txt \
+    && pip install --no-cache-dir -r /tmp/requirements-prod.txt
+
+RUN groupadd -g 10001 appgroup \
+    && useradd -u 10001 -g appgroup -s /sbin/nologin -M appuser
+
+COPY backend/ /app/
+COPY --from=web-build /src/mobile/build/web /app/demo-web
+RUN chown -R appuser:appgroup /app
+USER appuser
+
+# Render (and similar hosts) inject PORT; local default is 8000.
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import os,urllib.request; urllib.request.urlopen('http://localhost:'+os.environ.get('PORT','8000')+'/health')" || exit 1
+
+# SQLite schema is created by the app lifespan in demo mode; the seeded
+# mock sample is recreated idempotently on every fresh container.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

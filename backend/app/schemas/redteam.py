@@ -184,3 +184,8 @@ class RedTeamResult(BaseModel):
     steps: List[RedTeamIterationStep] = []
     summary: str
     ai_usage: Dict[str, Any] = {}
+    # Public demo labelling (mock-only, not a benchmark result).
+    public_demo: bool = False
+    provider_mode: Optional[str] = None
+    demo_label: Optional[str] = None
+    not_benchmark: bool = False

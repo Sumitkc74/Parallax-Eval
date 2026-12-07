@@ -1,9 +1,11 @@
 from typing import List
-from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import DEMO_MAX_ANNOTATIONS_PER_RESPONSE
 from app.core.database import get_db
+from app.core.demo import is_public_demo
 from app.core.errors import ResourceNotFoundException
 from app.models import HumanAnnotation, ModelResponse
 from app.schemas.annotation import AnnotationCreate, AnnotationRead
@@ -33,6 +35,22 @@ async def create_human_annotation(payload: AnnotationCreate, db: AsyncSession = 
         existing.human_label = payload.human_label
         existing.notes = payload.notes
         annotation = existing
+    elif is_public_demo() and (
+        (await db.execute(
+            select(func.count(HumanAnnotation.id)).where(
+                HumanAnnotation.response_id == payload.response_id
+            )
+        )).scalar() or 0
+    ) >= DEMO_MAX_ANNOTATIONS_PER_RESPONSE:
+        # Unauthenticated DB-growth ceiling; correcting an existing
+        # annotation (same annotator) above stays allowed.
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Public demo annotation limit reached for this "
+                f"response ({DEMO_MAX_ANNOTATIONS_PER_RESPONSE})."
+            ),
+        )
     else:
         annotation = HumanAnnotation(
             response_id=payload.response_id,

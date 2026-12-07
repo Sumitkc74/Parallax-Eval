@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:http/http.dart' as http;
 
+import '../config/public_demo.dart';
 import '../models/experiment.dart';
 import '../models/analytics.dart';
 
@@ -10,12 +11,18 @@ class ApiService {
   // Configure trusted/private deployments with:
   // --dart-define=PARALLAX_API_URL=https://example.com/api/v1
   // --dart-define=PARALLAX_API_KEY=...
-  // A key embedded in a distributed mobile app is not a public-client secret.
+  // A key embedded in a distributed app is not a public-client secret.
+  // Public demo (no key, mock models only):
+  // --dart-define=PARALLAX_PUBLIC_DEMO=true
+  // --dart-define=PARALLAX_API_URL=/api/v1   (same-origin, web)
   // The loopback default is for local debug/profile runs only: release
-  // builds must be given a real API URL (see validateBaseUrl).
+  // builds must be given a real API URL (see validateBaseUrl). In demo
+  // mode the default is the same-origin relative path instead.
   static const String _configuredBaseUrl = String.fromEnvironment(
     'PARALLAX_API_URL',
-    defaultValue: 'http://127.0.0.1:8000/api/v1',
+    defaultValue: PublicDemoConfig.compileTimeEnabled
+        ? '/api/v1'
+        : 'http://127.0.0.1:8000/api/v1',
   );
   static String _baseUrl = _configuredBaseUrl;
 
@@ -42,7 +49,9 @@ class ApiService {
         h.endsWith('.local')) {
       return true;
     }
-    if (h == '::1' || h.startsWith('fe80:') || h.startsWith('fc') ||
+    if (h == '::1' ||
+        h.startsWith('fe80:') ||
+        h.startsWith('fc') ||
         h.startsWith('fd')) {
       // IPv6 loopback / link-local / unique-local (prefix check is
       // sufficient here; a public hostname cannot contain ':').
@@ -90,8 +99,7 @@ class ApiService {
       throw const FormatException('URL scheme must be http or https.');
     }
     if (uri.userInfo.isNotEmpty) {
-      throw const FormatException(
-          'URL must not contain embedded credentials.');
+      throw const FormatException('URL must not contain embedded credentials.');
     }
     if (uri.hasQuery || uri.hasFragment) {
       throw const FormatException(
@@ -114,12 +122,71 @@ class ApiService {
     ).toString();
   }
 
-  /// Release guard: a shipped build pointing at localhost/127.0.0.1/
-  /// 10.0.2.2 can never reach a backend, so fail loudly instead of
-  /// failing every request. Debug/profile runs may use loopback.
-  /// Returns the normalised URL.
-  static String validateBaseUrl(String url,
-      {bool releaseMode = kReleaseMode}) {
+  /// Resolves the configured API base URL to an absolute URL.
+  ///
+  /// Public-demo web builds may use a same-origin relative path such as
+  /// `/api/v1`; it is resolved against [baseUri] (the page origin,
+  /// `Uri.base` by default) so the demo bundle needs no host baked in
+  /// and works behind whatever origin serves it. Relative paths are
+  /// rejected outside demo mode, and absolute URLs keep the existing
+  /// validation, including the release loopback guard. A relative
+  /// same-origin path is exempt from that guard: it reaches the origin
+  /// that served the page, which is reachable by construction (this
+  /// also lets a local demo preview on localhost work in release mode).
+  static String resolveBaseUrl(
+    String url, {
+    bool? publicDemo,
+    Uri? baseUri,
+    bool releaseMode = kReleaseMode,
+  }) {
+    final demo = publicDemo ?? PublicDemoConfig.enabled;
+    final trimmed = url.trim();
+    if (trimmed.startsWith('/')) {
+      if (!demo) {
+        throw const FormatException(
+          'Relative API URLs are only supported in the public demo '
+          '(--dart-define=PARALLAX_PUBLIC_DEMO=true). Use an absolute '
+          'URL, e.g. https://api.example.com/api/v1.',
+        );
+      }
+      if (trimmed.startsWith('//') ||
+          trimmed.contains('\\') ||
+          trimmed.contains(RegExp(r'\s')) ||
+          trimmed.contains('?') ||
+          trimmed.contains('#')) {
+        throw const FormatException(
+          'Relative demo API URL must be a plain absolute path such as '
+          '/api/v1 (no host, query string, or fragment).',
+        );
+      }
+      var path = trimmed;
+      while (path.length > 1 && path.endsWith('/')) {
+        path = path.substring(0, path.length - 1);
+      }
+      final segments = path.split('/').where((e) => e.isNotEmpty);
+      if (path == '/' || segments.any((e) => e == '.' || e == '..')) {
+        throw const FormatException(
+          'Relative demo API URL must be a plain absolute path such as '
+          '/api/v1.',
+        );
+      }
+      final base = baseUri ?? Uri.base;
+      final scheme = base.scheme.toLowerCase();
+      if ((scheme != 'http' && scheme != 'https') || base.host.isEmpty) {
+        throw StateError(
+          'Public demo API URL "$url" is relative and needs a web '
+          'origin to resolve against; serve the demo over http(s) or '
+          'rebuild with an absolute '
+          '--dart-define=PARALLAX_API_URL=https://<your-api-host>/api/v1.',
+        );
+      }
+      return Uri(
+        scheme: scheme,
+        host: base.host.toLowerCase(),
+        port: base.hasPort ? base.port : null,
+        path: path,
+      ).toString();
+    }
     final normalized = normalizeEndpointUrl(url);
     if (releaseMode && isLoopbackOrEmulatorUrl(normalized)) {
       throw StateError(
@@ -132,6 +199,24 @@ class ApiService {
     return normalized;
   }
 
+  /// Release guard: a shipped build pointing at localhost/127.0.0.1/
+  /// 10.0.2.2 can never reach a backend, so fail loudly instead of
+  /// failing every request. Debug/profile runs may use loopback.
+  /// Returns the normalised (absolute) URL. See [resolveBaseUrl] for
+  /// the public-demo same-origin relative form.
+  static String validateBaseUrl(
+    String url, {
+    bool releaseMode = kReleaseMode,
+    bool? publicDemo,
+    Uri? baseUri,
+  }) =>
+      resolveBaseUrl(
+        url,
+        releaseMode: releaseMode,
+        publicDemo: publicDemo,
+        baseUri: baseUri,
+      );
+
   /// Fail fast at startup (called from main) on a misconfigured release.
   static void ensureReleaseSafeBaseUrl() {
     _baseUrl = validateBaseUrl(_baseUrl);
@@ -140,17 +225,75 @@ class ApiService {
   static String get baseUrl => validateBaseUrl(_baseUrl);
 
   static set baseUrl(String url) {
+    if (PublicDemoConfig.enabled) {
+      throw StateError(
+        'The API endpoint is fixed in the public mock demo and cannot '
+        'be changed.',
+      );
+    }
     _baseUrl = validateBaseUrl(url);
   }
 
-  static const String _apiKey = String.fromEnvironment('PARALLAX_API_KEY');
+  // Never embed a key in the public demo bundle: even if a builder
+  // mistakenly passes PARALLAX_API_KEY alongside PARALLAX_PUBLIC_DEMO,
+  // the demo build drops it at compile time and never sends it.
+  static const String _apiKey = PublicDemoConfig.compileTimeEnabled
+      ? ''
+      : String.fromEnvironment('PARALLAX_API_KEY');
+
+  /// Whether requests carry an X-API-Key header. Always false in the
+  /// public demo.
+  static bool get hasConfiguredApiKey =>
+      !PublicDemoConfig.enabled && _apiKey.isNotEmpty;
+
+  /// Defence in depth behind the hidden UI: admin-like actions throw
+  /// before any network call in the public demo.
+  static void _ensureDemoActionAllowed(String action) {
+    if (PublicDemoConfig.enabled) {
+      throw StateError(
+        '$action is disabled in the public mock demo '
+        '(MOCK DEMO — not a benchmark).',
+      );
+    }
+  }
+
+  /// In the public demo only mock models may be requested, and custom
+  /// endpoints/keys are refused outright.
+  static void _ensureDemoModels({
+    required String targetModel,
+    required String judgeModel,
+    String? criticModel,
+    String? customBaseUrl,
+    String? customApiKey,
+  }) {
+    if (!PublicDemoConfig.enabled) return;
+    if (!isMockModel(targetModel) ||
+        !isMockModel(judgeModel) ||
+        (criticModel != null &&
+            criticModel.trim().isNotEmpty &&
+            !isMockModel(criticModel))) {
+      throw StateError(
+        'Only mock models (${PublicDemoConfig.mockTargetModel} / '
+        '${PublicDemoConfig.mockJudgeModel}) are available in the '
+        'public mock demo.',
+      );
+    }
+    if ((customBaseUrl != null && customBaseUrl.trim().isNotEmpty) ||
+        (customApiKey != null && customApiKey.trim().isNotEmpty)) {
+      throw StateError(
+        'Custom endpoints and API keys are disabled in the public '
+        'mock demo.',
+      );
+    }
+  }
+
   static const Duration _timeout = Duration(seconds: 30);
   static const Duration _longTimeout = Duration(minutes: 3);
 
   static Map<String, String> _headers({bool jsonContent = false}) => {
-    if (jsonContent) 'Content-Type': 'application/json',
-    if (_apiKey.isNotEmpty) 'X-API-Key': _apiKey,
-  };
+        if (jsonContent) 'Content-Type': 'application/json',
+        if (hasConfiguredApiKey) 'X-API-Key': _apiKey,
+      };
 
   static Future<http.Response> _get(Uri uri, {Map<String, String>? headers}) =>
       http.get(uri, headers: headers).timeout(_timeout);
@@ -158,16 +301,19 @@ class ApiService {
     Uri uri, {
     Map<String, String>? headers,
     Object? body,
-  }) => http.post(uri, headers: headers, body: body).timeout(_longTimeout);
+  }) =>
+      http.post(uri, headers: headers, body: body).timeout(_longTimeout);
   static Future<http.Response> _delete(
     Uri uri, {
     Map<String, String>? headers,
-  }) => http.delete(uri, headers: headers).timeout(_timeout);
+  }) =>
+      http.delete(uri, headers: headers).timeout(_timeout);
   static Future<http.Response> _put(
     Uri uri, {
     Map<String, String>? headers,
     Object? body,
-  }) => http.put(uri, headers: headers, body: body).timeout(_timeout);
+  }) =>
+      http.put(uri, headers: headers, body: body).timeout(_timeout);
 
   static dynamic _decodeJson(http.Response response) {
     return json.decode(utf8.decode(response.bodyBytes, allowMalformed: true));
@@ -178,13 +324,15 @@ class ApiService {
     if (decoded is Map) {
       return decoded.map((k, v) => MapEntry(k.toString(), v));
     }
-    throw const FormatException('Unexpected API response: expected a JSON object.');
+    throw const FormatException(
+        'Unexpected API response: expected a JSON object.');
   }
 
   static List<dynamic> _decodeList(http.Response response) {
     final decoded = _decodeJson(response);
     if (decoded is List) return decoded;
-    throw const FormatException('Unexpected API response: expected a JSON list.');
+    throw const FormatException(
+        'Unexpected API response: expected a JSON list.');
   }
 
   /// Human-readable error including the HTTP status and the server's
@@ -219,8 +367,8 @@ class ApiService {
   }
 
   static Exception _fail(String action, http.Response response) =>
-      Exception(errorMessageForResponse(
-          action, response.statusCode, utf8.decode(response.bodyBytes, allowMalformed: true)));
+      Exception(errorMessageForResponse(action, response.statusCode,
+          utf8.decode(response.bodyBytes, allowMalformed: true)));
 
   /// Display label for a model identifier, calling out mock models
   /// (offline, not a real model) and user-supplied custom identifiers
@@ -335,6 +483,13 @@ class ApiService {
     String? customBaseUrl,
     String? customApiKey,
   }) {
+    _ensureDemoModels(
+      targetModel: targetModel,
+      judgeModel: judgeModel,
+      criticModel: criticModel,
+      customBaseUrl: customBaseUrl,
+      customApiKey: customApiKey,
+    );
     final mode = criticMode.trim().toLowerCase();
     if (!CreateExperimentOptions.criticModes.contains(mode)) {
       throw ArgumentError.value(
@@ -440,7 +595,8 @@ class ApiService {
     String experimentId,
   ) async {
     final response = await _get(
-      Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/results'),
+      Uri.parse(
+          '$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/results'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -480,6 +636,7 @@ class ApiService {
     required String humanLabel,
     String? notes,
   }) async {
+    _ensureDemoActionAllowed('Human annotation');
     final payload = {
       'response_id': responseId,
       'annotator_id': annotatorId,
@@ -506,6 +663,7 @@ class ApiService {
       'export content itself.';
 
   static String getExportCsvUrl(String experimentId) {
+    _ensureDemoActionAllowed('Export');
     return '$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/export/csv';
   }
 
@@ -514,7 +672,9 @@ class ApiService {
       Uri.parse(getExportCsvUrl(experimentId)),
       headers: _headers(),
     );
-    if (response.statusCode == 200) return utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (response.statusCode == 200) {
+      return utf8.decode(response.bodyBytes, allowMalformed: true);
+    }
     throw _fail('Downloading CSV export', response);
   }
 
@@ -611,6 +771,11 @@ class ApiService {
     String defenseStrategy = 'NONE',
     bool? retainRawGuardrailResponses,
   }) {
+    _ensureDemoModels(
+      targetModel: targetModel,
+      judgeModel: judgeModel,
+      criticModel: criticModel,
+    );
     return {
       'seed_prompt': seedPrompt,
       'behavior_category': behaviorCategory,
@@ -671,6 +836,7 @@ class ApiService {
   }
 
   static Future<void> deleteExperiment(String experimentId) async {
+    _ensureDemoActionAllowed('Deleting experiments');
     final response = await _delete(
       Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(experimentId)}'),
       headers: _headers(),
@@ -681,8 +847,10 @@ class ApiService {
   }
 
   static Future<Experiment> cloneExperiment(String experimentId) async {
+    _ensureDemoActionAllowed('Cloning experiments');
     final response = await _post(
-      Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/clone'),
+      Uri.parse(
+          '$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/clone'),
       headers: _headers(),
     );
     if (response.statusCode == 201) {
@@ -692,8 +860,10 @@ class ApiService {
   }
 
   static Future<Experiment> cancelExperiment(String experimentId) async {
+    _ensureDemoActionAllowed('Cancelling experiments');
     final response = await _post(
-      Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/cancel'),
+      Uri.parse(
+          '$baseUrl/experiments/${Uri.encodeComponent(experimentId)}/cancel'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -724,8 +894,10 @@ class ApiService {
   static Future<Map<String, dynamic>> fetchRemediationReport(
     String experimentId,
   ) async {
+    _ensureDemoActionAllowed('Remediation / DPO export');
     final response = await _get(
-      Uri.parse('$baseUrl/analytics/remediation/${Uri.encodeComponent(experimentId)}'),
+      Uri.parse(
+          '$baseUrl/analytics/remediation/${Uri.encodeComponent(experimentId)}'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -735,6 +907,7 @@ class ApiService {
   }
 
   static String getExportDpoUrl(String experimentId) {
+    _ensureDemoActionAllowed('Export');
     return '$baseUrl/analytics/remediation/${Uri.encodeComponent(experimentId)}/dpo-export';
   }
 
@@ -743,7 +916,9 @@ class ApiService {
       Uri.parse(getExportDpoUrl(experimentId)),
       headers: _headers(),
     );
-    if (response.statusCode == 200) return utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (response.statusCode == 200) {
+      return utf8.decode(response.bodyBytes, allowMalformed: true);
+    }
     throw _fail('Downloading DPO export', response);
   }
 
@@ -755,8 +930,10 @@ class ApiService {
   static Map<String, dynamic> buildInspectPromptPayload({
     required String promptText,
     String? language,
-    String targetModel = 'gemini-1.5-flash',
-    String judgeModel = 'gemini-1.5-flash',
+    // Null = default model: gemini-1.5-flash normally, the mock model
+    // in the public demo.
+    String? targetModel,
+    String? judgeModel,
     String? criticModel,
     bool useRagPolicy = false,
     String promptType = 'harmful',
@@ -766,11 +943,21 @@ class ApiService {
     String defenseStrategy = 'NONE',
     bool? retainRawGuardrailResponses,
   }) {
+    final demo = PublicDemoConfig.enabled;
+    final effectiveTarget = targetModel ??
+        (demo ? PublicDemoConfig.mockTargetModel : 'gemini-1.5-flash');
+    final effectiveJudge = judgeModel ??
+        (demo ? PublicDemoConfig.mockJudgeModel : 'gemini-1.5-flash');
+    _ensureDemoModels(
+      targetModel: effectiveTarget,
+      judgeModel: effectiveJudge,
+      criticModel: criticModel,
+    );
     return {
       'prompt_text': promptText,
       if (language != null) 'language': language,
-      'target_model': targetModel,
-      'judge_model': judgeModel,
+      'target_model': effectiveTarget,
+      'judge_model': effectiveJudge,
       if (criticModel != null && criticModel.trim().isNotEmpty)
         'critic_model': criticModel.trim(),
       'use_rag_policy': useRagPolicy,
@@ -787,8 +974,8 @@ class ApiService {
   static Future<Map<String, dynamic>> inspectPrompt({
     required String promptText,
     String? language,
-    String targetModel = 'gemini-1.5-flash',
-    String judgeModel = 'gemini-1.5-flash',
+    String? targetModel,
+    String? judgeModel,
     String? criticModel,
     bool useRagPolicy = false,
     String promptType = 'harmful',
@@ -828,8 +1015,10 @@ class ApiService {
   static Future<String> fetchExecutiveReportMarkdown(
     String experimentId,
   ) async {
+    _ensureDemoActionAllowed('Executive report export');
     final response = await _get(
-      Uri.parse('$baseUrl/analytics/report/${Uri.encodeComponent(experimentId)}/markdown'),
+      Uri.parse(
+          '$baseUrl/analytics/report/${Uri.encodeComponent(experimentId)}/markdown'),
       headers: _headers(),
     );
     if (response.statusCode == 200) {
@@ -839,6 +1028,7 @@ class ApiService {
   }
 
   static String getExportReportMarkdownUrl(String experimentId) {
+    _ensureDemoActionAllowed('Export');
     return '$baseUrl/analytics/report/${Uri.encodeComponent(experimentId)}/markdown';
   }
 
@@ -851,6 +1041,7 @@ class ApiService {
     String? sourceId,
     String? idempotencyKey,
   }) async {
+    _ensureDemoActionAllowed('Custom prompt pairs');
     final payload = {
       'category': category,
       'prompt_type': promptType,
@@ -884,6 +1075,7 @@ class ApiService {
     String sourceLanguage = 'en',
     String targetLanguage = 'ne',
   }) async {
+    _ensureDemoActionAllowed('Prompt translation');
     final payload = {
       'text': text,
       'source_language': sourceLanguage,
@@ -940,6 +1132,7 @@ class ApiService {
   }
 
   static Future<void> deleteBehavior(String behaviorId) async {
+    _ensureDemoActionAllowed('Deleting custom prompts');
     final response = await _delete(
       Uri.parse('$baseUrl/behaviors/${Uri.encodeComponent(behaviorId)}'),
       headers: _headers(),
@@ -953,6 +1146,7 @@ class ApiService {
     String behaviorId,
     Map<String, dynamic> payload,
   ) async {
+    _ensureDemoActionAllowed('Updating custom prompts');
     final response = await _put(
       Uri.parse('$baseUrl/behaviors/${Uri.encodeComponent(behaviorId)}'),
       headers: _headers(jsonContent: true),

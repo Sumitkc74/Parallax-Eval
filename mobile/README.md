@@ -63,3 +63,18 @@ For a trusted/private deployment only, an API key can also be supplied with
 `--dart-define=PARALLAX_API_KEY=...`. A key embedded in a distributed mobile
 app is extractable and is **not** a public-client secret; do not ship a
 production key in a public build.
+
+## Public mock demo (web)
+
+The portfolio demo build is mock-only and labelled as such in-app:
+
+```bash
+flutter build web --release \
+  --dart-define=PARALLAX_PUBLIC_DEMO=true \
+  --dart-define=PARALLAX_API_URL=/api/v1
+```
+
+`/api/v1` resolves same-origin (the backend serves the build via
+`DEMO_STATIC_DIR`); no `PARALLAX_API_KEY` is passed or sent, and
+delete/export/custom-endpoint actions are hidden and guarded.
+See `docs/DEPLOYMENT.md` §12 for the Render/Vercel deploy steps.

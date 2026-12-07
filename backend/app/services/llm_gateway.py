@@ -7,11 +7,21 @@ from typing import Any, Dict, Optional
 import httpx
 from pydantic import BaseModel
 
-from app.core.config import settings
+from app.core.config import DEMO_MODEL, settings
 from app.core.logging import logger
 from app.core.errors import LLMExecutionException
 from app.core.url_safety import validate_custom_base_url
 from urllib.parse import quote, urlparse
+
+
+def _refuse_live_provider_in_demo() -> None:
+    """Defense in depth: live providers cannot even be constructed
+    in public demo mode, whatever path built them."""
+    if getattr(settings, "PUBLIC_DEMO_MODE", False):
+        raise LLMExecutionException(
+            "Live LLM providers are disabled in public demo mode "
+            "(mock-only)."
+        )
 
 
 MODEL_PRICING_PER_1K_TOKENS: Dict[str, Dict[str, float]] = {
@@ -517,7 +527,13 @@ class MockLLMProvider(BaseLLMProvider):
         latency = int((time.perf_counter() - start) * 1000)
         p_tokens = len(prompt.split())
         c_tokens = len(output.split())
-        selected_m = model or "mock-model"
+        # In public demo the reported model is always the fixed mock
+        # name, whatever a caller asked for.
+        selected_m = (
+            DEMO_MODEL
+            if getattr(settings, "PUBLIC_DEMO_MODE", False)
+            else (model or "mock-model")
+        )
         return LLMResponse(
             provider="mock",
             text=output,
@@ -541,6 +557,7 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
     """
 
     def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None):
+        _refuse_live_provider_in_demo()
         self.api_key = api_key or "local-no-key"
         raw_base_url = base_url or settings.OPENAI_BASE_URL or "https://api.openai.com/v1"
         self.base_url = validate_custom_base_url(raw_base_url) or raw_base_url.rstrip("/")
@@ -653,6 +670,7 @@ class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
     _last_request_time = 0.0
 
     def __init__(self, api_key: str):
+        _refuse_live_provider_in_demo()
         self.api_key = api_key
         self.base_url = "https://generativelanguage.googleapis.com/v1beta/models"
         self._init_http_client()
@@ -832,6 +850,7 @@ class AzureOpenAIProvider(_SharedHttpClient, BaseLLMProvider):
         api_version: Optional[str] = None,
         deployment_name: Optional[str] = None,
     ):
+        _refuse_live_provider_in_demo()
         self.api_key = api_key or settings.AZURE_OPENAI_API_KEY
         raw_endpoint = (endpoint or settings.AZURE_OPENAI_ENDPOINT).rstrip("/")
         # Operator-configured, but still SSRF-validate (metadata hosts
@@ -944,6 +963,7 @@ class DynamicLLMProvider(BaseLLMProvider):
         custom_base_url: Optional[str] = None,
         custom_api_key: Optional[str] = None,
     ):
+        _refuse_live_provider_in_demo()
         self.custom_base_url = validate_custom_base_url(custom_base_url)
         self.custom_api_key = custom_api_key
         # Sub-providers are built lazily on first use for their route:
@@ -1136,7 +1156,23 @@ def resolve_provider_mode(
     mock in production/staging. A custom endpoint is never silently
     mocked: supplying one means live custom execution unless mock was
     explicitly forced programmatically.
+
+    Public demo mode is the one explicit exception: it is mock-only
+    even in production, custom endpoints are refused outright, and
+    force_mock=False cannot talk it into live execution.
     """
+    if getattr(settings, "PUBLIC_DEMO_MODE", False):
+        if custom_base_url:
+            raise LLMExecutionException(
+                "Custom endpoints are disabled in public demo mode "
+                "(mock-only)."
+            )
+        if force_mock is False:
+            raise LLMExecutionException(
+                "Live execution is disabled in public demo mode "
+                "(mock-only)."
+            )
+        return "mock"
     if force_mock is True:
         return "mock"
     if custom_base_url:
@@ -1158,6 +1194,13 @@ def get_llm_provider(
     custom_api_key: Optional[str] = None,
 ) -> BaseLLMProvider:
     """Factory returning mock or live provider based on configuration."""
+    if getattr(settings, "PUBLIC_DEMO_MODE", False) and (
+        custom_base_url or custom_api_key
+    ):
+        raise LLMExecutionException(
+            "Custom endpoints and API keys are disabled in public "
+            "demo mode (mock-only)."
+        )
     if custom_api_key and not custom_base_url:
         raise LLMExecutionException(
             "custom_api_key requires custom_base_url; refusing to ignore it."

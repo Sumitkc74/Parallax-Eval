@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'config/public_demo.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/not_found_screen.dart';
 import 'services/api_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
 import 'widgets/app_error_boundary.dart';
+import 'widgets/public_demo_banner.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,7 +37,17 @@ class ParallaxEvalApp extends StatelessWidget {
       listenable: ThemeController.instance,
       builder: (context, _) {
         return MaterialApp(
-          title: 'Parallax-Eval | Cross-Lingual AI Safety Benchmark & Red-Teaming',
+          title: PublicDemoConfig.enabled
+              ? 'Parallax-Eval | MOCK DEMO — Not a Benchmark'
+              : 'Parallax-Eval | Cross-Lingual AI Safety Benchmark & Red-Teaming',
+          // Persistent MOCK DEMO banner above the Navigator, so it is
+          // visible on every route and over dialogs in demo mode.
+          builder: (context, child) => Column(
+            children: [
+              const PublicDemoBanner(),
+              Expanded(child: child ?? const SizedBox.shrink()),
+            ],
+          ),
           debugShowCheckedModeBanner: false,
           initialRoute: '/',
           routes: {

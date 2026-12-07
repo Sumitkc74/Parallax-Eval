@@ -12,6 +12,8 @@ for _proxy_var in (
     os.environ.pop(_proxy_var, None)
 os.environ.update({
     "ENVIRONMENT": "development",
+    "PUBLIC_DEMO_MODE": "false",
+    "DEMO_STATIC_DIR": "",
     "USE_MOCK_LLM": "true",
     "DATABASE_URL": "sqlite+aiosqlite:///:memory:",
     "API_KEY": "",

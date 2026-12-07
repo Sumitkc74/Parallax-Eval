@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.demo import is_public_demo
 from app.services.ai_usage import UsageRecorder, summarize_events, usage_context
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -72,6 +73,11 @@ async def search_documents(request: SearchRequest, response: Response, db: Async
     embedding provider is configured (see X-Retrieval-Mode header).
     Returns ranked documents with cosine similarity scores.
     """
+    if is_public_demo():
+        # Lexical-only in demo (embedding providers are refused);
+        # cap result size for unauthenticated callers.
+        request.top_k = max(1, min(request.top_k, 5))
+
     def _search():
         service = get_retrieval_service()
         if request.doc_type == "attack_exemplar":

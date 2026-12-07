@@ -1,0 +1,28 @@
+# Demo image build context (Dockerfile.demo): keep secrets, local
+# state, caches, and generated output out. mobile/build is rebuilt
+# inside the image; backend/tests are not shipped.
+.git
+.venv
+.venv*/
+__pycache__
+**/__pycache__
+.pytest_cache
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+*.db
+*.sqlite
+*.sqlite3
+mobile/build
+mobile/.dart_tool
+mobile/.flutter-plugins-dependencies
+backend/tests
+*.pem
+*.key
+*.keystore
+*.jks
+key.properties
+local.properties

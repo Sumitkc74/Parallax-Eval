@@ -342,3 +342,71 @@ profile, release) by
 HTTP only to `10.0.2.2`, `127.0.0.1` and `localhost`; every other
 host must use HTTPS. See `mobile/README.md` for the local-only
 debug override for a LAN backend.
+
+## 12. Public portfolio demo (mock-only)
+
+The public demo is a separate, unauthenticated, **mock-only** mode for
+portfolio visitors. It is not a benchmark and never calls a real
+provider: the UI carries a persistent "MOCK DEMO — Not a benchmark"
+banner, models are forced to `mock-model`, and a seeded completed
+sample ("Public demo sample (mock — not a benchmark)", 8 prompts) is
+created idempotently on startup.
+
+Safeguards (`PUBLIC_DEMO_MODE=true`):
+
+- Startup **fails** if `API_KEY`, any OpenAI/Gemini/Azure/embedding
+  key or endpoint, custom-endpoint allowlist, Redis, OTEL export, or
+  `USE_MOCK_LLM=false` is configured. No key is embedded in the web
+  build, and requests carrying `X-API-Key`/`Authorization` or custom
+  endpoint/key fields are refused.
+- Default-deny routing: safe reads plus capped mock POSTs only
+  (experiment estimate/create, inspect, evaluate-single, red-team,
+  annotations, lexical retrieval search). Delete/update/custom
+  behavior/seed/translate/clone/cancel/export/metrics/docs are
+  disabled.
+- Caps: ≤4 behaviors / ≤8 prompts per experiment (broad selections
+  are deterministically narrowed to a balanced harmful/benign set),
+  ≤24 AI calls, ≤256 tokens, ≤2 red-team iterations, 32 KiB bodies,
+  pagination ≤50, 100 visitor experiments total, daily mock caps
+  1000 calls / 250k tokens, rate limits 300/min general and
+  30/min expensive (in-process per client IP; keep a gateway limit
+  in front for a busy public deploy).
+- CORS is exact-origin only with no credentials. Same-origin hosting
+  (below) needs no CORS entry (`CORS_ORIGINS=[]`).
+
+### Recommended: one free Render service (UI + API same-origin)
+
+`Dockerfile.demo` builds the Flutter web demo
+(`PARALLAX_PUBLIC_DEMO=true`, `PARALLAX_API_URL=/api/v1`) and serves
+it from the FastAPI app (`DEMO_STATIC_DIR=/app/demo-web`) with an
+ephemeral SQLite DB in `/tmp`; visitor data resets on redeploy/spin
+down, and the mock sample reseeds. `render.yaml` is a ready
+Blueprint (free plan, Docker, health check `/health`).
+
+Owner steps (nothing secret to supply):
+
+1. Push this repo state to GitHub (demo files included).
+2. Render Dashboard → **New → Blueprint** → connect the repo/branch →
+   **Deploy Blueprint**. No environment values need editing; do not
+   add API/provider keys.
+3. Wait for `/health` to pass, open the service URL, confirm the
+   MOCK DEMO banner and seeded sample, then add that URL as the
+   portfolio **Live Demo** link. Free services spin down when idle,
+   so the first visit after idle is slow.
+
+Local equivalent (no deploy):
+
+```bash
+docker build -f Dockerfile.demo -t parallax-demo .
+docker run --rm -p 8000:8000 parallax-demo
+# open http://127.0.0.1:8000
+```
+
+### Optional split hosting: Vercel UI + Render API
+
+`vercel.json` + `scripts/build-vercel-demo.sh` build the Flutter web
+demo on Vercel. Owner must supply one non-secret value in Vercel:
+`PARALLAX_API_URL=https://<demo-api-host>/api/v1`, and set the API's
+`CORS_ORIGINS` to the exact Vercel origin (JSON list, https). The
+same-origin Render option above avoids this entirely and is the
+recommended path.

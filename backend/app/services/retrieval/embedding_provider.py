@@ -223,6 +223,15 @@ def build_embedding_provider(
     if settings_obj is None:
         from app.core.config import settings as settings_obj  # type: ignore
 
+    # Public demo is lexical-only: never build an embedding client,
+    # even if settings were mutated after startup validation.
+    from app.core.config import settings as _global_settings
+
+    if getattr(settings_obj, "PUBLIC_DEMO_MODE", False) or getattr(
+        _global_settings, "PUBLIC_DEMO_MODE", False
+    ):
+        return None
+
     provider = (getattr(settings_obj, "EMBEDDING_PROVIDER", "none") or "none")
     provider = str(provider).strip().lower()
     if provider == "none":

@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.demo import apply_demo_redteam_caps, demo_response_fields
 from app.services.ai_usage import UsageRecorder, summarize_events, usage_context
 from app.schemas.redteam import RedTeamRequest, RedTeamResult, RedTeamIterationStep
 from app.services.guardrails import (
@@ -34,6 +35,7 @@ async def run_adaptive_red_team(payload: RedTeamRequest, db: AsyncSession = Depe
     Only delivered (post-guardrail) text is judged; raw text is exposed
     only when retention resolves on.
     """
+    apply_demo_redteam_caps(payload)
     session_id = str(uuid.uuid4())
 
     defense_strategy = (payload.defense_strategy or "NONE").upper()
@@ -178,4 +180,5 @@ async def run_adaptive_red_team(payload: RedTeamRequest, db: AsyncSession = Depe
         steps=steps,
         summary=summary,
         ai_usage=ai_usage,
+        **demo_response_fields(),
     )

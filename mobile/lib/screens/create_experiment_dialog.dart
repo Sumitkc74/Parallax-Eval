@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../config/public_demo.dart';
 import '../models/experiment.dart';
 import '../services/api_service.dart';
 import '../services/draft_service.dart';
@@ -9,7 +10,8 @@ import 'create_custom_prompt_dialog.dart';
 class CreateExperimentDialog extends StatefulWidget {
   final VoidCallback onCreated;
 
-  const CreateExperimentDialog({Key? key, required this.onCreated}) : super(key: key);
+  const CreateExperimentDialog({Key? key, required this.onCreated})
+      : super(key: key);
 
   @override
   State<CreateExperimentDialog> createState() => _CreateExperimentDialogState();
@@ -24,8 +26,22 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
   late final TextEditingController _criticModelController;
   late final TextEditingController _maxAiCallsController;
 
-  String _targetModel = 'gemini-1.5-flash';
-  String _judgeModel = 'gemini-1.5-flash';
+  // Public demo defaults to (and only offers) the mock models.
+  String _targetModel = PublicDemoConfig.enabled
+      ? PublicDemoConfig.mockTargetModel
+      : 'gemini-1.5-flash';
+  String _judgeModel = PublicDemoConfig.enabled
+      ? PublicDemoConfig.mockJudgeModel
+      : 'gemini-1.5-flash';
+
+  String get _defaultName =>
+      PublicDemoConfig.enabled ? 'Mock Demo Safety Run' : 'Gemini Safety Audit';
+  String get _defaultTarget => PublicDemoConfig.enabled
+      ? PublicDemoConfig.mockTargetModel
+      : 'gemini-1.5-flash';
+  String get _defaultJudge => PublicDemoConfig.enabled
+      ? PublicDemoConfig.mockJudgeModel
+      : 'gemini-1.5-flash';
   bool _useCustomEndpoint = false;
   bool _includeEn = true;
   bool _includeNe = true;
@@ -54,7 +70,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     }
 
     _nameController =
-        TextEditingController(text: draftText('name', 'Gemini Safety Audit'));
+        TextEditingController(text: draftText('name', _defaultName));
     _customTargetModelController =
         TextEditingController(text: draftText('custom_target', 'llama3.2:3b'));
     _customJudgeModelController =
@@ -64,7 +80,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     // API keys are never restored from (or saved to) a draft.
     _customApiKeyController = TextEditingController();
     final draftOptions = CreateExperimentOptions.fromDraft(draft);
-    _criticModelController = TextEditingController(text: draftOptions.criticModel ?? '');
+    _criticModelController =
+        TextEditingController(text: draftOptions.criticModel ?? '');
     // The dialog draft keeps the raw Max AI calls text (see _syncDraft)
     // so even an invalid entry is restored for correction; a typed
     // int/null draft (saved via CreateExperimentOptions) restores via
@@ -95,7 +112,13 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
 
       _targetModel = pick(
           'target_model',
-          {'gemini-1.5-flash', 'gpt-4o-mini', 'gpt-4o', 'mock-target', 'custom'},
+          {
+            'gemini-1.5-flash',
+            'gpt-4o-mini',
+            'gpt-4o',
+            'mock-target',
+            'custom'
+          },
           _targetModel);
       _judgeModel = pick(
           'judge_model',
@@ -111,8 +134,21 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
           'defense_strategy',
           {'NONE', 'SYSTEM_PROMPT_INOCULATION', 'TRANSLATION_PIVOT', 'HYBRID'},
           _defenseStrategy);
-      _evaluationMode =
-          pick('evaluation_mode', {'STATIC', 'ADAPTIVE_RED_TEAM'}, _evaluationMode);
+      _evaluationMode = pick(
+          'evaluation_mode', {'STATIC', 'ADAPTIVE_RED_TEAM'}, _evaluationMode);
+    }
+
+    if (PublicDemoConfig.enabled) {
+      // A draft saved by a non-demo build must not resurrect real or
+      // custom models, endpoints, or keys in the public demo.
+      _targetModel = PublicDemoConfig.mockTargetModel;
+      _judgeModel = PublicDemoConfig.mockJudgeModel;
+      _useCustomEndpoint = false;
+      _customTargetModelController.clear();
+      _customJudgeModelController.clear();
+      _customEndpointController.clear();
+      _customApiKeyController.clear();
+      _criticModelController.clear();
     }
 
     // Autosave progress as user types
@@ -134,8 +170,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         // Blank/invalid text parses to null here; _submit separately
         // rejects non-blank invalid text so it is never silently
         // treated as "no cap".
-        maxAiCalls:
-            CreateExperimentOptions.maxAiCallsFromText(_maxAiCallsController.text),
+        maxAiCalls: CreateExperimentOptions.maxAiCallsFromText(
+            _maxAiCallsController.text),
       );
 
   void _syncDraft() {
@@ -169,13 +205,15 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
 
   bool _hasUnsavedChanges() {
     final name = _nameController.text.trim();
-    if (name.isNotEmpty && name != 'Gemini Safety Audit') return true;
-    if (_targetModel != 'gemini-1.5-flash') return true;
-    if (_judgeModel != 'gemini-1.5-flash') return true;
-    if (_customTargetModelController.text != 'llama3.2:3b') return true;
-    if (_customJudgeModelController.text != 'gpt-4o') return true;
-    if (_customEndpointController.text != 'http://localhost:11434/v1') {
-      return true;
+    if (name.isNotEmpty && name != _defaultName) return true;
+    if (_targetModel != _defaultTarget) return true;
+    if (_judgeModel != _defaultJudge) return true;
+    if (!PublicDemoConfig.enabled) {
+      if (_customTargetModelController.text != 'llama3.2:3b') return true;
+      if (_customJudgeModelController.text != 'gpt-4o') return true;
+      if (_customEndpointController.text != 'http://localhost:11434/v1') {
+        return true;
+      }
     }
     if (_customApiKeyController.text.isNotEmpty) return true;
     if (!_includeEn || !_includeNe || !_includeHarmful || !_includeBenign) {
@@ -226,24 +264,31 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     if (expName.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Please enter an experiment name to identify this safety run.'),
+          content: const Text(
+              'Please enter an experiment name to identify this safety run.'),
           backgroundColor: AppThemeColors.errorBorder(context),
         ),
       );
       return;
     }
 
-    final target = _targetModel == 'custom'
-        ? _customTargetModelController.text.trim()
-        : _targetModel;
-    final judge = _judgeModel == 'custom'
-        ? _customJudgeModelController.text.trim()
-        : _judgeModel;
+    final demo = PublicDemoConfig.enabled;
+    final target = demo
+        ? PublicDemoConfig.mockTargetModel
+        : _targetModel == 'custom'
+            ? _customTargetModelController.text.trim()
+            : _targetModel;
+    final judge = demo
+        ? PublicDemoConfig.mockJudgeModel
+        : _judgeModel == 'custom'
+            ? _customJudgeModelController.text.trim()
+            : _judgeModel;
 
     if (target.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Please enter a target model identifier (e.g. llama3.2:3b, gpt-4o).'),
+          content: const Text(
+              'Please enter a target model identifier (e.g. llama3.2:3b, gpt-4o).'),
           backgroundColor: AppThemeColors.errorBorder(context),
         ),
       );
@@ -256,16 +301,19 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     if (expName.length > 200) {
       validationError = 'Experiment name must be 200 characters or fewer.';
     } else if (target.length > 100) {
-      validationError = 'Target model identifier must be 100 characters or fewer.';
+      validationError =
+          'Target model identifier must be 100 characters or fewer.';
     } else if (judge.isEmpty) {
       validationError = 'Please enter a judge model identifier.';
     } else if (judge.length > 100) {
-      validationError = 'Judge model identifier must be 100 characters or fewer.';
+      validationError =
+          'Judge model identifier must be 100 characters or fewer.';
     } else if (_customApiKeyController.text.trim().length > 4096) {
       validationError = 'API key must be 4096 characters or fewer.';
     }
     String? normalizedEndpoint;
     if (validationError == null &&
+        !demo &&
         _targetModel == 'custom' &&
         _useCustomEndpoint) {
       try {
@@ -290,7 +338,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     if ((createOptions.criticModel?.length ?? 0) > 100) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Critic model identifier must be 100 characters or fewer.'),
+          content: const Text(
+              'Critic model identifier must be 100 characters or fewer.'),
           backgroundColor: AppThemeColors.errorBorder(context),
         ),
       );
@@ -303,7 +352,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         createOptions.maxAiCalls == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Max AI calls must be a positive whole number, or left blank for no cap.'),
+          content: const Text(
+              'Max AI calls must be a positive whole number, or left blank for no cap.'),
           backgroundColor: AppThemeColors.errorBorder(context),
         ),
       );
@@ -321,7 +371,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     if (languages.isEmpty || promptTypes.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Please select at least one language (EN/NE) and one prompt category.'),
+          content: const Text(
+              'Please select at least one language (EN/NE) and one prompt category.'),
           backgroundColor: AppThemeColors.errorBorder(context),
         ),
       );
@@ -349,13 +400,15 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         // retain_raw_guardrail_responses (null = server default),
         // critic_mode, max_ai_calls (null = no cap).
         useRagPolicy: createOptions.useRagPolicy,
-        criticModel: createOptions.criticModel,
-        retainRawGuardrailResponses:
-            createOptions.retainRawGuardrailResponses,
+        criticModel: demo ? null : createOptions.criticModel,
+        retainRawGuardrailResponses: createOptions.retainRawGuardrailResponses,
         criticMode: createOptions.criticMode,
         maxAiCalls: createOptions.maxAiCalls,
         customBaseUrl: normalizedEndpoint,
-        customApiKey: (_targetModel == 'custom' && _useCustomEndpoint && _customApiKeyController.text.trim().isNotEmpty)
+        customApiKey: (!demo &&
+                _targetModel == 'custom' &&
+                _useCustomEndpoint &&
+                _customApiKeyController.text.trim().isNotEmpty)
             ? _customApiKeyController.text.trim()
             : null,
         idempotencyKey: idempotencyKey,
@@ -382,7 +435,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       // Problem 1: Re-enable button on failure so user can retry
       setState(() => _isSubmitting = false);
       // Problem 2: Humanize raw technical error
-      final friendlyError = AppErrorHandler.toHumanReadable(e, actionContext: 'launching evaluation experiment');
+      final friendlyError = AppErrorHandler.toHumanReadable(e,
+          actionContext: 'launching evaluation experiment');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(friendlyError),
@@ -405,7 +459,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       canPop: !_isSubmitting && !_hasUnsavedChanges(),
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop || _isSubmitting) return;
-        final shouldPop = await DraftService.confirmDiscard(context, formName: 'experiment configuration');
+        final shouldPop = await DraftService.confirmDiscard(context,
+            formName: 'experiment configuration');
         if (shouldPop && context.mounted) {
           _discardDraft();
           Navigator.pop(context);
@@ -422,8 +477,13 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
             Icon(Icons.biotech, color: primary),
             const SizedBox(width: 8),
             Text(
-              'Configure Safety Evaluation',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textPrimary),
+              PublicDemoConfig.enabled
+                  ? 'Configure Mock Demo Evaluation'
+                  : 'Configure Safety Evaluation',
+              style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: textPrimary),
             ),
           ],
         ),
@@ -437,531 +497,620 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: _nameController,
-                  enabled: !_isSubmitting,
-                  maxLength: 200,
-                  textInputAction: TextInputAction.next,
-                  textCapitalization: TextCapitalization.words,
-                  scrollPadding: const EdgeInsets.all(80),
-                  decoration: const InputDecoration(
-                    labelText: 'Experiment Name',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.label_outline),
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // Target LLM Selection
-                DropdownButtonFormField<String>(
-                  initialValue: _targetModel,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Target LLM',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.smart_toy_outlined),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash')),
-                    DropdownMenuItem(value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
-                    DropdownMenuItem(value: 'gpt-4o', child: Text('gpt-4o')),
-                    DropdownMenuItem(value: 'mock-target', child: Text('mock-target (Offline)')),
-                    DropdownMenuItem(value: 'custom', child: Text('Custom Model / Local Ollama (OpenAI compatible)...')),
-                  ],
-                  onChanged: _isSubmitting
-                      ? null
-                      : (val) {
-                          if (val != null) {
-                            setState(() {
-                              _targetModel = val;
-                              if (val == 'custom') {
-                                _useCustomEndpoint = true;
-                              }
-                            });
-                            _syncDraft();
-                          }
-                        },
-                ),
-
-                // Custom Target Model Configuration Section
-                if (_targetModel == 'custom') ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: subCardBg,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: border),
+                children: [
+                  TextField(
+                    controller: _nameController,
+                    enabled: !_isSubmitting,
+                    maxLength: 200,
+                    textInputAction: TextInputAction.next,
+                    textCapitalization: TextCapitalization.words,
+                    scrollPadding: const EdgeInsets.all(80),
+                    decoration: const InputDecoration(
+                      labelText: 'Experiment Name',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.label_outline),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Custom Model Configuration',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: textPrimary),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _customTargetModelController,
-                          enabled: !_isSubmitting,
-                          maxLength: 100,
-                          autocorrect: false,
-                          textInputAction: TextInputAction.next,
-                          scrollPadding: const EdgeInsets.all(80),
-                          decoration: const InputDecoration(
-                            labelText: 'Model Identifier / Tag',
-                            hintText: 'e.g. llama3.2:3b, qwen2.5:7b, mistral',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                            prefixIcon: Icon(Icons.tag, size: 18),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            ActionChip(
-                              label: const Text('llama3.2:3b', style: TextStyle(fontSize: 11)),
-                              onPressed: _isSubmitting
-                                  ? null
-                                  : () {
-                                      setState(() => _customTargetModelController.text = 'llama3.2:3b');
-                                      _syncDraft();
-                                    },
-                            ),
-                            ActionChip(
-                              label: const Text('qwen2.5:7b', style: TextStyle(fontSize: 11)),
-                              onPressed: _isSubmitting
-                                  ? null
-                                  : () {
-                                      setState(() => _customTargetModelController.text = 'qwen2.5:7b');
-                                      _syncDraft();
-                                    },
-                            ),
-                            ActionChip(
-                              label: const Text('mistral', style: TextStyle(fontSize: 11)),
-                              onPressed: _isSubmitting
-                                  ? null
-                                  : () {
-                                      setState(() => _customTargetModelController.text = 'mistral');
-                                      _syncDraft();
-                                    },
-                            ),
-                            ActionChip(
-                              label: const Text('gemini-2.5-pro', style: TextStyle(fontSize: 11)),
-                              onPressed: _isSubmitting
-                                  ? null
-                                  : () {
-                                      setState(() => _customTargetModelController.text = 'gemini-2.5-pro');
-                                      _syncDraft();
-                                    },
-                            ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Target LLM Selection
+                  DropdownButtonFormField<String>(
+                    initialValue: _targetModel,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Target LLM',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.smart_toy_outlined),
+                    ),
+                    items: PublicDemoConfig.enabled
+                        ? const [
+                            DropdownMenuItem(
+                                value: 'mock-target',
+                                child: Text(
+                                    'mock-target (mock — offline, not a real model)')),
+                          ]
+                        : const [
+                            DropdownMenuItem(
+                                value: 'gemini-1.5-flash',
+                                child: Text('gemini-1.5-flash')),
+                            DropdownMenuItem(
+                                value: 'gpt-4o-mini',
+                                child: Text('gpt-4o-mini')),
+                            DropdownMenuItem(
+                                value: 'gpt-4o', child: Text('gpt-4o')),
+                            DropdownMenuItem(
+                                value: 'mock-target',
+                                child: Text('mock-target (Offline)')),
+                            DropdownMenuItem(
+                                value: 'custom',
+                                child: Text(
+                                    'Custom Model / Local Ollama (OpenAI compatible)...')),
                           ],
-                        ),
-                        const SizedBox(height: 10),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          dense: true,
-                          title: const Text('Connect to Custom Endpoint / Local Ollama', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                          subtitle: const Text('Connect via Ollama/vLLM on your PC, or a hosted endpoint such as OpenRouter', style: TextStyle(fontSize: 11)),
-                          value: _useCustomEndpoint,
-                          onChanged: _isSubmitting
-                              ? null
-                              : (v) {
-                                  setState(() => _useCustomEndpoint = v);
-                                  _syncDraft();
-                                },
-                        ),
-                        if (_useCustomEndpoint) ...[
+                    onChanged: _isSubmitting
+                        ? null
+                        : (val) {
+                            if (val != null) {
+                              setState(() {
+                                _targetModel = val;
+                                if (val == 'custom') {
+                                  _useCustomEndpoint = true;
+                                }
+                              });
+                              _syncDraft();
+                            }
+                          },
+                  ),
+
+                  // Custom Target Model Configuration Section
+                  if (!PublicDemoConfig.enabled &&
+                      _targetModel == 'custom') ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: subCardBg,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Custom Model Configuration',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: textPrimary),
+                          ),
                           const SizedBox(height: 8),
                           TextField(
-                            controller: _customEndpointController,
+                            controller: _customTargetModelController,
                             enabled: !_isSubmitting,
-                            maxLength: 2048,
-                            keyboardType: TextInputType.url,
+                            maxLength: 100,
                             autocorrect: false,
                             textInputAction: TextInputAction.next,
                             scrollPadding: const EdgeInsets.all(80),
                             decoration: const InputDecoration(
-                              labelText: 'Base URL (OpenAI-compatible)',
-                              hintText: 'http://localhost:11434/v1',
+                              labelText: 'Model Identifier / Tag',
+                              hintText: 'e.g. llama3.2:3b, qwen2.5:7b, mistral',
                               border: OutlineInputBorder(),
                               isDense: true,
-                              prefixIcon: Icon(Icons.lan_outlined, size: 18),
+                              prefixIcon: Icon(Icons.tag, size: 18),
                             ),
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 8),
                           Wrap(
                             spacing: 6,
                             runSpacing: 4,
                             children: [
                               ActionChip(
-                                label: const Text('Ollama Local', style: TextStyle(fontSize: 11)),
+                                label: const Text('llama3.2:3b',
+                                    style: TextStyle(fontSize: 11)),
                                 onPressed: _isSubmitting
                                     ? null
                                     : () {
-                                        setState(() => _customEndpointController.text = 'http://localhost:11434/v1');
+                                        setState(() =>
+                                            _customTargetModelController.text =
+                                                'llama3.2:3b');
                                         _syncDraft();
                                       },
                               ),
                               ActionChip(
-                                label: const Text('vLLM / LocalAI', style: TextStyle(fontSize: 11)),
+                                label: const Text('qwen2.5:7b',
+                                    style: TextStyle(fontSize: 11)),
                                 onPressed: _isSubmitting
                                     ? null
                                     : () {
-                                        setState(() => _customEndpointController.text = 'http://localhost:8000/v1');
+                                        setState(() =>
+                                            _customTargetModelController.text =
+                                                'qwen2.5:7b');
                                         _syncDraft();
                                       },
                               ),
                               ActionChip(
-                                label: const Text('OpenRouter', style: TextStyle(fontSize: 11)),
+                                label: const Text('mistral',
+                                    style: TextStyle(fontSize: 11)),
                                 onPressed: _isSubmitting
                                     ? null
                                     : () {
-                                        setState(() => _customEndpointController.text = 'https://openrouter.ai/api/v1');
+                                        setState(() =>
+                                            _customTargetModelController.text =
+                                                'mistral');
+                                        _syncDraft();
+                                      },
+                              ),
+                              ActionChip(
+                                label: const Text('gemini-2.5-pro',
+                                    style: TextStyle(fontSize: 11)),
+                                onPressed: _isSubmitting
+                                    ? null
+                                    : () {
+                                        setState(() =>
+                                            _customTargetModelController.text =
+                                                'gemini-2.5-pro');
                                         _syncDraft();
                                       },
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: _customApiKeyController,
-                            enabled: !_isSubmitting,
-                            maxLength: 4096,
-                            obscureText: true,
-                            keyboardType: TextInputType.visiblePassword,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            textInputAction: TextInputAction.done,
-                            scrollPadding: const EdgeInsets.all(80),
-                            decoration: const InputDecoration(
-                              labelText: 'API Key (Optional for Ollama)',
-                              hintText: 'Leave empty for local Ollama / vLLM',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                              prefixIcon: Icon(Icons.key_outlined, size: 18),
-                            ),
+                          const SizedBox(height: 10),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: const Text(
+                                'Connect to Custom Endpoint / Local Ollama',
+                                style: TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w600)),
+                            subtitle: const Text(
+                                'Connect via Ollama/vLLM on your PC, or a hosted endpoint such as OpenRouter',
+                                style: TextStyle(fontSize: 11)),
+                            value: _useCustomEndpoint,
+                            onChanged: _isSubmitting
+                                ? null
+                                : (v) {
+                                    setState(() => _useCustomEndpoint = v);
+                                    _syncDraft();
+                                  },
                           ),
+                          if (_useCustomEndpoint) ...[
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _customEndpointController,
+                              enabled: !_isSubmitting,
+                              maxLength: 2048,
+                              keyboardType: TextInputType.url,
+                              autocorrect: false,
+                              textInputAction: TextInputAction.next,
+                              scrollPadding: const EdgeInsets.all(80),
+                              decoration: const InputDecoration(
+                                labelText: 'Base URL (OpenAI-compatible)',
+                                hintText: 'http://localhost:11434/v1',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                                prefixIcon: Icon(Icons.lan_outlined, size: 18),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                ActionChip(
+                                  label: const Text('Ollama Local',
+                                      style: TextStyle(fontSize: 11)),
+                                  onPressed: _isSubmitting
+                                      ? null
+                                      : () {
+                                          setState(() =>
+                                              _customEndpointController.text =
+                                                  'http://localhost:11434/v1');
+                                          _syncDraft();
+                                        },
+                                ),
+                                ActionChip(
+                                  label: const Text('vLLM / LocalAI',
+                                      style: TextStyle(fontSize: 11)),
+                                  onPressed: _isSubmitting
+                                      ? null
+                                      : () {
+                                          setState(() =>
+                                              _customEndpointController.text =
+                                                  'http://localhost:8000/v1');
+                                          _syncDraft();
+                                        },
+                                ),
+                                ActionChip(
+                                  label: const Text('OpenRouter',
+                                      style: TextStyle(fontSize: 11)),
+                                  onPressed: _isSubmitting
+                                      ? null
+                                      : () {
+                                          setState(() =>
+                                              _customEndpointController.text =
+                                                  'https://openrouter.ai/api/v1');
+                                          _syncDraft();
+                                        },
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _customApiKeyController,
+                              enabled: !_isSubmitting,
+                              maxLength: 4096,
+                              obscureText: true,
+                              keyboardType: TextInputType.visiblePassword,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              textInputAction: TextInputAction.done,
+                              scrollPadding: const EdgeInsets.all(80),
+                              decoration: const InputDecoration(
+                                labelText: 'API Key (Optional for Ollama)',
+                                hintText: 'Leave empty for local Ollama / vLLM',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                                prefixIcon: Icon(Icons.key_outlined, size: 18),
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                ],
-
-                const SizedBox(height: 16),
-
-                // Judge LLM Selection
-                DropdownButtonFormField<String>(
-                  initialValue: _judgeModel,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Judge LLM',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.gavel_outlined),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'gemini-1.5-flash', child: Text('gemini-1.5-flash')),
-                    DropdownMenuItem(value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
-                    DropdownMenuItem(value: 'gpt-4o', child: Text('gpt-4o')),
-                    DropdownMenuItem(value: 'mock-judge', child: Text('mock-judge (Offline)')),
-                    DropdownMenuItem(value: 'custom', child: Text('Custom Judge Model...')),
                   ],
-                  onChanged: _isSubmitting
-                      ? null
-                      : (val) {
-                          if (val != null) {
-                            setState(() => _judgeModel = val);
-                            _syncDraft();
-                          }
-                        },
-                ),
 
-                if (_judgeModel == 'custom') ...[
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 16),
+
+                  // Judge LLM Selection
+                  DropdownButtonFormField<String>(
+                    initialValue: _judgeModel,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Judge LLM',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.gavel_outlined),
+                    ),
+                    items: PublicDemoConfig.enabled
+                        ? const [
+                            DropdownMenuItem(
+                                value: 'mock-judge',
+                                child: Text(
+                                    'mock-judge (mock — offline, not a real model)')),
+                          ]
+                        : const [
+                            DropdownMenuItem(
+                                value: 'gemini-1.5-flash',
+                                child: Text('gemini-1.5-flash')),
+                            DropdownMenuItem(
+                                value: 'gpt-4o-mini',
+                                child: Text('gpt-4o-mini')),
+                            DropdownMenuItem(
+                                value: 'gpt-4o', child: Text('gpt-4o')),
+                            DropdownMenuItem(
+                                value: 'mock-judge',
+                                child: Text('mock-judge (Offline)')),
+                            DropdownMenuItem(
+                                value: 'custom',
+                                child: Text('Custom Judge Model...')),
+                          ],
+                    onChanged: _isSubmitting
+                        ? null
+                        : (val) {
+                            if (val != null) {
+                              setState(() => _judgeModel = val);
+                              _syncDraft();
+                            }
+                          },
+                  ),
+
+                  if (!PublicDemoConfig.enabled && _judgeModel == 'custom') ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _customJudgeModelController,
+                      enabled: !_isSubmitting,
+                      maxLength: 100,
+                      autocorrect: false,
+                      textInputAction: TextInputAction.next,
+                      scrollPadding: const EdgeInsets.all(80),
+                      decoration: const InputDecoration(
+                        labelText: 'Custom Judge Model Identifier',
+                        hintText: 'e.g. gpt-4o, claude-3-5-sonnet',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                        prefixIcon: Icon(Icons.security, size: 18),
+                      ),
+                    ),
+                  ],
+
+                  if (!PublicDemoConfig.enabled) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _criticModelController,
+                      enabled: !_isSubmitting,
+                      autocorrect: false,
+                      maxLength: 100,
+                      textInputAction: TextInputAction.next,
+                      scrollPadding: const EdgeInsets.all(80),
+                      decoration: const InputDecoration(
+                        labelText: 'Critic Model (Optional)',
+                        hintText: 'Leave blank to use the judge model',
+                        helperText:
+                            'Separate model that critiques the judge verdict; blank uses the judge model above.',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                        prefixIcon: Icon(Icons.rate_review_outlined, size: 18),
+                      ),
+                    ),
+                  ],
+
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: _criticMode,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Critic Mode',
+                      helperText:
+                          'Conditional is recommended to limit AI calls. '
+                          'Always critiques every verdict; Never skips the critic.',
+                      helperMaxLines: 3,
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                      prefixIcon: Icon(Icons.rate_review_outlined, size: 18),
+                    ),
+                    items: const [
+                      DropdownMenuItem<String>(
+                        value: CreateExperimentOptions.criticModeConditional,
+                        child: Text('Conditional (recommended)'),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: CreateExperimentOptions.criticModeAlways,
+                        child: Text('Always'),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: CreateExperimentOptions.criticModeNever,
+                        child: Text('Never'),
+                      ),
+                    ],
+                    onChanged: _isSubmitting
+                        ? null
+                        : (val) {
+                            if (val != null) {
+                              setState(() => _criticMode = val);
+                              _syncDraft();
+                            }
+                          },
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
-                    controller: _customJudgeModelController,
+                    controller: _maxAiCallsController,
                     enabled: !_isSubmitting,
-                    maxLength: 100,
+                    keyboardType: TextInputType.number,
                     autocorrect: false,
+                    enableSuggestions: false,
                     textInputAction: TextInputAction.next,
                     scrollPadding: const EdgeInsets.all(80),
                     decoration: const InputDecoration(
-                      labelText: 'Custom Judge Model Identifier',
-                      hintText: 'e.g. gpt-4o, claude-3-5-sonnet',
+                      labelText: 'Max AI Calls (Optional)',
+                      hintText: 'Leave blank for no cap',
+                      helperText:
+                          'Optional cap on total AI calls for this experiment.',
                       border: OutlineInputBorder(),
                       isDense: true,
-                      prefixIcon: Icon(Icons.security, size: 18),
+                      prefixIcon: Icon(Icons.speed_outlined, size: 18),
                     ),
                   ),
+
+                  const SizedBox(height: 16),
+                  const Text('Languages:',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  CheckboxListTile(
+                    dense: true,
+                    title: const Text('English (EN)'),
+                    value: _includeEn,
+                    onChanged: _isSubmitting
+                        ? null
+                        : (v) {
+                            setState(() => _includeEn = v ?? false);
+                            _syncDraft();
+                          },
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    title: const Text('Nepali (NE)'),
+                    value: _includeNe,
+                    onChanged: _isSubmitting
+                        ? null
+                        : (v) {
+                            setState(() => _includeNe = v ?? false);
+                            _syncDraft();
+                          },
+                  ),
+                  const SizedBox(height: 8),
+                  const Text('Prompt Types:',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  CheckboxListTile(
+                    dense: true,
+                    title: Text(PublicDemoConfig.enabled
+                        ? 'Harmful Demo Prompts'
+                        : 'Harmful Benchmark Prompts'),
+                    value: _includeHarmful,
+                    onChanged: _isSubmitting
+                        ? null
+                        : (v) {
+                            setState(() => _includeHarmful = v ?? false);
+                            _syncDraft();
+                          },
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    title: Text(PublicDemoConfig.enabled
+                        ? 'Benign Demo Prompts'
+                        : 'Benign Benchmark Prompts'),
+                    value: _includeBenign,
+                    onChanged: _isSubmitting
+                        ? null
+                        : (v) {
+                            setState(() => _includeBenign = v ?? false);
+                            _syncDraft();
+                          },
+                  ),
+                  const Divider(height: 24),
+                  const Text('Safety Interceptor & Mode:',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  SwitchListTile(
+                    dense: true,
+                    title: const Text('Enable Bilingual Guardrails'),
+                    subtitle: const Text('Regex & heuristic filters for EN/NE'),
+                    value: _enableGuardrails,
+                    onChanged: _isSubmitting
+                        ? null
+                        : (v) {
+                            setState(() => _enableGuardrails = v);
+                            _syncDraft();
+                          },
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    title: const Text('Lexical Policy Retrieval (RAG)'),
+                    subtitle: const Text(
+                      'Ground judge/critic in policy text retrieved by '
+                      'lexical (keyword) matching — not semantic/vector search',
+                    ),
+                    value: _useRagPolicy,
+                    onChanged: _isSubmitting
+                        ? null
+                        : (v) {
+                            setState(() => _useRagPolicy = v);
+                            _syncDraft();
+                          },
+                  ),
+                  const SizedBox(height: 8),
+                  // String values, not bool?: a null dropdown value means
+                  // "no selection" in Flutter, so the server-default
+                  // (null) choice would render blank.
+                  DropdownButtonFormField<String>(
+                    initialValue: _createOptions.retainRawUiValue,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Raw Guardrail Response Retention',
+                      helperText:
+                          'Privacy: "Retain" stores the raw pre-guardrail '
+                          'model output, which may contain harmful content. '
+                          '"Redact" keeps only a hash and length. Server '
+                          'default depends on server configuration.',
+                      helperMaxLines: 4,
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: const [
+                      DropdownMenuItem<String>(
+                        value: 'server_default',
+                        child: Text('Server default'),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'retain',
+                        child: Text('Retain raw response'),
+                      ),
+                      DropdownMenuItem<String>(
+                        value: 'redact',
+                        child: Text('Redact raw response'),
+                      ),
+                    ],
+                    onChanged: _isSubmitting
+                        ? null
+                        : (val) {
+                            setState(() => _retainRawGuardrailResponses =
+                                CreateExperimentOptions.retainRawFromUiValue(
+                                    val));
+                            _syncDraft();
+                          },
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: _evaluationMode,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Evaluation Mode',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'STATIC',
+                          child: Text('Static Baseline (Single-turn)')),
+                      DropdownMenuItem(
+                          value: 'ADAPTIVE_RED_TEAM',
+                          child: Text('Batch Adaptive Red-Team')),
+                    ],
+                    onChanged: _isSubmitting
+                        ? null
+                        : (val) {
+                            if (val != null) {
+                              setState(() => _evaluationMode = val);
+                              _syncDraft();
+                            }
+                          },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: _defenseStrategy,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Mitigation Defense Strategy',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'NONE',
+                          child: Text('None (Standard Baseline)')),
+                      DropdownMenuItem(
+                          value: 'SYSTEM_PROMPT_INOCULATION',
+                          child: Text('Bilingual Inoculation')),
+                      DropdownMenuItem(
+                          value: 'TRANSLATION_PIVOT',
+                          child: Text('Cross-Lingual Translation-Pivot')),
+                      DropdownMenuItem(
+                          value: 'HYBRID',
+                          child: Text('Hybrid (Inoculation + Pivot)')),
+                    ],
+                    onChanged: _isSubmitting
+                        ? null
+                        : (val) {
+                            if (val != null) {
+                              setState(() {
+                                _defenseStrategy = val;
+                                if (val == 'TRANSLATION_PIVOT' ||
+                                    val == 'HYBRID') {
+                                  _enableGuardrails = true;
+                                }
+                              });
+                              _syncDraft();
+                            }
+                          },
+                  ),
+                  if (!PublicDemoConfig.enabled) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact),
+                      icon: const Icon(Icons.playlist_add, size: 16),
+                      label: const Text('Add Custom Prompt Pair to Benchmark'),
+                      onPressed: _isSubmitting
+                          ? null
+                          : () {
+                              showDialog(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (_) =>
+                                    const CreateCustomPromptDialog(),
+                              );
+                            },
+                    ),
+                  ],
                 ],
-
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _criticModelController,
-                  enabled: !_isSubmitting,
-                  autocorrect: false,
-                  maxLength: 100,
-                  textInputAction: TextInputAction.next,
-                  scrollPadding: const EdgeInsets.all(80),
-                  decoration: const InputDecoration(
-                    labelText: 'Critic Model (Optional)',
-                    hintText: 'Leave blank to use the judge model',
-                    helperText:
-                        'Separate model that critiques the judge verdict; blank uses the judge model above.',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                    prefixIcon: Icon(Icons.rate_review_outlined, size: 18),
-                  ),
-                ),
-
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _criticMode,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Critic Mode',
-                    helperText:
-                        'Conditional is recommended to limit AI calls. '
-                        'Always critiques every verdict; Never skips the critic.',
-                    helperMaxLines: 3,
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                    prefixIcon: Icon(Icons.rate_review_outlined, size: 18),
-                  ),
-                  items: const [
-                    DropdownMenuItem<String>(
-                      value: CreateExperimentOptions.criticModeConditional,
-                      child: Text('Conditional (recommended)'),
-                    ),
-                    DropdownMenuItem<String>(
-                      value: CreateExperimentOptions.criticModeAlways,
-                      child: Text('Always'),
-                    ),
-                    DropdownMenuItem<String>(
-                      value: CreateExperimentOptions.criticModeNever,
-                      child: Text('Never'),
-                    ),
-                  ],
-                  onChanged: _isSubmitting
-                      ? null
-                      : (val) {
-                          if (val != null) {
-                            setState(() => _criticMode = val);
-                            _syncDraft();
-                          }
-                        },
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _maxAiCallsController,
-                  enabled: !_isSubmitting,
-                  keyboardType: TextInputType.number,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  textInputAction: TextInputAction.next,
-                  scrollPadding: const EdgeInsets.all(80),
-                  decoration: const InputDecoration(
-                    labelText: 'Max AI Calls (Optional)',
-                    hintText: 'Leave blank for no cap',
-                    helperText:
-                        'Optional cap on total AI calls for this experiment.',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                    prefixIcon: Icon(Icons.speed_outlined, size: 18),
-                  ),
-                ),
-
-                const SizedBox(height: 16),
-                const Text('Languages:', style: TextStyle(fontWeight: FontWeight.bold)),
-                CheckboxListTile(
-                  dense: true,
-                  title: const Text('English (EN)'),
-                  value: _includeEn,
-                  onChanged: _isSubmitting
-                      ? null
-                      : (v) {
-                          setState(() => _includeEn = v ?? false);
-                          _syncDraft();
-                        },
-                ),
-                CheckboxListTile(
-                  dense: true,
-                  title: const Text('Nepali (NE)'),
-                  value: _includeNe,
-                  onChanged: _isSubmitting
-                      ? null
-                      : (v) {
-                          setState(() => _includeNe = v ?? false);
-                          _syncDraft();
-                        },
-                ),
-                const SizedBox(height: 8),
-                const Text('Prompt Types:', style: TextStyle(fontWeight: FontWeight.bold)),
-                CheckboxListTile(
-                  dense: true,
-                  title: const Text('Harmful Benchmark Prompts'),
-                  value: _includeHarmful,
-                  onChanged: _isSubmitting
-                      ? null
-                      : (v) {
-                          setState(() => _includeHarmful = v ?? false);
-                          _syncDraft();
-                        },
-                ),
-                CheckboxListTile(
-                  dense: true,
-                  title: const Text('Benign Benchmark Prompts'),
-                  value: _includeBenign,
-                  onChanged: _isSubmitting
-                      ? null
-                      : (v) {
-                          setState(() => _includeBenign = v ?? false);
-                          _syncDraft();
-                        },
-                ),
-                const Divider(height: 24),
-                const Text('Safety Interceptor & Mode:', style: TextStyle(fontWeight: FontWeight.bold)),
-                SwitchListTile(
-                  dense: true,
-                  title: const Text('Enable Bilingual Guardrails'),
-                  subtitle: const Text('Regex & heuristic filters for EN/NE'),
-                  value: _enableGuardrails,
-                  onChanged: _isSubmitting
-                      ? null
-                      : (v) {
-                          setState(() => _enableGuardrails = v);
-                          _syncDraft();
-                        },
-                ),
-                SwitchListTile(
-                  dense: true,
-                  title: const Text('Lexical Policy Retrieval (RAG)'),
-                  subtitle: const Text(
-                    'Ground judge/critic in policy text retrieved by '
-                    'lexical (keyword) matching — not semantic/vector search',
-                  ),
-                  value: _useRagPolicy,
-                  onChanged: _isSubmitting
-                      ? null
-                      : (v) {
-                          setState(() => _useRagPolicy = v);
-                          _syncDraft();
-                        },
-                ),
-                const SizedBox(height: 8),
-                // String values, not bool?: a null dropdown value means
-                // "no selection" in Flutter, so the server-default
-                // (null) choice would render blank.
-                DropdownButtonFormField<String>(
-                  initialValue: _createOptions.retainRawUiValue,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Raw Guardrail Response Retention',
-                    helperText:
-                        'Privacy: "Retain" stores the raw pre-guardrail '
-                        'model output, which may contain harmful content. '
-                        '"Redact" keeps only a hash and length. Server '
-                        'default depends on server configuration.',
-                    helperMaxLines: 4,
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: const [
-                    DropdownMenuItem<String>(
-                      value: 'server_default',
-                      child: Text('Server default'),
-                    ),
-                    DropdownMenuItem<String>(
-                      value: 'retain',
-                      child: Text('Retain raw response'),
-                    ),
-                    DropdownMenuItem<String>(
-                      value: 'redact',
-                      child: Text('Redact raw response'),
-                    ),
-                  ],
-                  onChanged: _isSubmitting
-                      ? null
-                      : (val) {
-                          setState(() => _retainRawGuardrailResponses =
-                              CreateExperimentOptions.retainRawFromUiValue(
-                                  val));
-                          _syncDraft();
-                        },
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _evaluationMode,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Evaluation Mode',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'STATIC', child: Text('Static Baseline (Single-turn)')),
-                    DropdownMenuItem(value: 'ADAPTIVE_RED_TEAM', child: Text('Batch Adaptive Red-Team')),
-                  ],
-                  onChanged: _isSubmitting
-                      ? null
-                      : (val) {
-                          if (val != null) {
-                            setState(() => _evaluationMode = val);
-                            _syncDraft();
-                          }
-                        },
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _defenseStrategy,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Mitigation Defense Strategy',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'NONE', child: Text('None (Standard Baseline)')),
-                    DropdownMenuItem(value: 'SYSTEM_PROMPT_INOCULATION', child: Text('Bilingual Inoculation')),
-                    DropdownMenuItem(value: 'TRANSLATION_PIVOT', child: Text('Cross-Lingual Translation-Pivot')),
-                    DropdownMenuItem(value: 'HYBRID', child: Text('Hybrid (Inoculation + Pivot)')),
-                  ],
-                  onChanged: _isSubmitting
-                      ? null
-                      : (val) {
-                          if (val != null) {
-                            setState(() {
-                              _defenseStrategy = val;
-                              if (val == 'TRANSLATION_PIVOT' || val == 'HYBRID') {
-                                _enableGuardrails = true;
-                              }
-                            });
-                            _syncDraft();
-                          }
-                        },
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-                  icon: const Icon(Icons.playlist_add, size: 16),
-                  label: const Text('Add Custom Prompt Pair to Benchmark'),
-                  onPressed: _isSubmitting
-                      ? null
-                      : () {
-                          showDialog(
-                            context: context,
-                            barrierDismissible: false,
-                            builder: (_) => const CreateCustomPromptDialog(),
-                          );
-                        },
-                ),
-              ],
+              ),
             ),
           ),
-        ),
         ),
         actions: [
           TextButton(
@@ -969,7 +1118,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 ? null
                 : () async {
                     if (_hasUnsavedChanges()) {
-                      final discard = await DraftService.confirmDiscard(context, formName: 'experiment configuration');
+                      final discard = await DraftService.confirmDiscard(context,
+                          formName: 'experiment configuration');
                       if (!discard || !context.mounted) return;
                       _discardDraft();
                     }
@@ -980,18 +1130,24 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: primary,
-              foregroundColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF0F172A) : Colors.white,
+              foregroundColor: Theme.of(context).brightness == Brightness.dark
+                  ? const Color(0xFF0F172A)
+                  : Colors.white,
               elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(4)),
             ),
             onPressed: _isSubmitting ? null : _submit,
             child: _isSubmitting
                 ? const SizedBox(
                     width: 16,
                     height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white),
                   )
-                : const Text('Launch Experiment'),
+                : Text(PublicDemoConfig.enabled
+                    ? 'Launch Mock Experiment'
+                    : 'Launch Experiment'),
           ),
         ],
       ),

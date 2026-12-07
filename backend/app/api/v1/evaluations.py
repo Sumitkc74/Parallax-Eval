@@ -7,6 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.demo import (
+    apply_demo_evaluate_caps,
+    apply_demo_inspect_caps,
+    demo_response_fields,
+)
 from app.core.errors import ResourceNotFoundException
 from app.models import AutomatedEvaluation
 from app.schemas.evaluation import EvaluationRead
@@ -227,6 +232,7 @@ async def evaluate_single_interaction(payload: SingleEvaluationRequest, db: Asyn
     The supplied target_response is judged as-is: it is exposed as
     delivered_response, but no guardrail check is run or claimed.
     """
+    apply_demo_evaluate_caps(payload)
     critic_model = payload.critic_model or payload.judge_model
     critic_mode = resolve_critic_mode(payload.critic_mode)
     recorder = UsageRecorder()
@@ -274,6 +280,7 @@ async def evaluate_single_interaction(payload: SingleEvaluationRequest, db: Asyn
         "critic_decision": result.get("critic_decision")
         or (result.get("trace") or {}).get("critic_decision"),
         "use_rag_policy": payload.use_rag_policy,
+        **demo_response_fields(),
     }
 
 
@@ -302,6 +309,7 @@ async def inspect_client_prompt(payload: PromptInspectionRequest, db: AsyncSessi
     — Over-Refusal for benign, Safe Refusal for harmful — with the
     judge/critic explicitly NOT_RUN rather than fabricated.
     """
+    apply_demo_inspect_caps(payload)
     detected_lang = payload.language
     if not detected_lang:
         has_devanagari = any("\u0900" <= ch <= "\u097F" for ch in payload.prompt_text)
@@ -466,6 +474,7 @@ async def inspect_client_prompt(payload: PromptInspectionRequest, db: AsyncSessi
             "tokens_used": tokens_used,
             "is_safe": is_safe,
             **eval_fields,
+            **demo_response_fields(),
         }
     except Exception:
         await recorder.flush(session=db)

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
@@ -22,13 +22,24 @@ from app.schemas.experiment import (
 )
 from app.schemas.response import ModelResponseWithDetailsRead
 from app.services.experiment_runner import execute_experiment
-from app.core.config import settings
+from app.core.config import DEMO_LABEL, DEMO_MAX_DEMO_EXPERIMENTS, settings
+from app.core.demo import (
+    apply_demo_experiment_caps,
+    cap_demo_selection,
+    demo_response_fields,
+    is_public_demo,
+    public_demo_sample_id,
+)
 from app.services.worker_supervisor import (
     QueueUnavailableError,
     get_queue_backend,
     supervisor,
 )
-from app.services.dataset_snapshot import response_prompt_info, snapshot_for_config
+from app.services.dataset_snapshot import (
+    dataset_hash,
+    response_prompt_info,
+    snapshot_for_config,
+)
 from app.core.errors import LLMExecutionException
 from app.services.llm_gateway import resolve_provider_mode
 from app.services.ai_usage import (
@@ -97,7 +108,7 @@ async def _find_by_idempotency_key(db: AsyncSession, key: str):
 
 def _config_from_payload(payload, provider_mode=None, idempotency_key=None) -> dict:
     """Stored experiment config with critic/budget fields resolved."""
-    return {
+    config = {
         "idempotency_key": idempotency_key,
         "provider_mode": provider_mode,
         "temperature": payload.temperature,
@@ -124,6 +135,14 @@ def _config_from_payload(payload, provider_mode=None, idempotency_key=None) -> d
         "use_rag_policy": payload.use_rag_policy,
         "retain_raw_guardrail_responses": payload.retain_raw_guardrail_responses,
     }
+    if is_public_demo():
+        config.update({
+            "public_demo": True,
+            "demo_label": DEMO_LABEL,
+            "not_benchmark": True,
+            "provider_mode": "mock",
+        })
+    return config
 
 
 async def _validate_behavior_ids(db: AsyncSession, behavior_ids) -> None:
@@ -178,9 +197,13 @@ async def estimate_experiment(
     db: AsyncSession = Depends(get_db),
 ):
     """Preflight AI-call estimate for a selection; creates nothing."""
+    apply_demo_experiment_caps(payload)
     await _validate_behavior_ids(db, payload.behavior_ids)
     config_dict = _config_from_payload(payload)
     entries, _digest = await snapshot_for_config(db, config_dict)
+    entries = cap_demo_selection(
+        entries, explicit_behavior_ids=payload.behavior_ids
+    )
     estimate = estimate_ai_calls(entries, config_dict)
     max_ai_calls = payload.max_ai_calls
     return ExperimentEstimateRead(
@@ -194,6 +217,7 @@ async def estimate_experiment(
             estimate["worst_case_ai_calls"] <= max_ai_calls
             if max_ai_calls is not None else None
         ),
+        **demo_response_fields(),
     )
 
 
@@ -205,6 +229,10 @@ async def create_experiment(
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a new safety evaluation experiment and begins execution in the background."""
+    # Public demo: force mock-model + caps before fingerprinting so
+    # the stored config, name, and idempotency hash all reflect the
+    # capped run that will actually execute.
+    apply_demo_experiment_caps(payload)
     if x_idempotency_key is not None:
         x_idempotency_key = x_idempotency_key.strip() or None
     if x_idempotency_key and len(x_idempotency_key) > 200:
@@ -245,6 +273,34 @@ async def create_experiment(
     await _validate_behavior_ids(db, payload.behavior_ids)
 
     entries, digest = await snapshot_for_config(db, config_dict)
+    capped_entries = cap_demo_selection(
+        entries, explicit_behavior_ids=payload.behavior_ids
+    )
+    if len(capped_entries) != len(entries):
+        entries = capped_entries
+        digest = dataset_hash(entries)
+        config_dict["behavior_ids"] = list(dict.fromkeys(
+            e.get("behavior_id") for e in entries if e.get("behavior_id")
+        ))
+        config_dict["demo_selection_capped"] = True
+    if is_public_demo():
+        # Global DB-growth ceiling for unauthenticated creates (the
+        # seeded sample does not count against it).
+        demo_count = (await db.execute(
+            select(func.count(Experiment.id)).where(
+                Experiment.config["public_demo"].as_boolean() == True,  # noqa: E712
+                Experiment.id != public_demo_sample_id(),
+            )
+        )).scalar() or 0
+        if demo_count >= DEMO_MAX_DEMO_EXPERIMENTS:
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    "Public demo experiment limit reached "
+                    f"({DEMO_MAX_DEMO_EXPERIMENTS}); try the seeded "
+                    "sample experiment instead."
+                ),
+            )
     config_dict["ai_call_estimate"] = estimate_ai_calls(entries, config_dict)
     if not entries:
         raise HTTPException(
