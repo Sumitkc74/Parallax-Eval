@@ -75,9 +75,15 @@ Parallax-Eval investigates cross-lingual safety alignment in Large Language Mode
 
 One validated benchmark result is published in `README.md` and
 `docs/EVALUATION.md` §6 (December 6, 2026; `gemini-3.5-flash-lite` as
-target, judge, and critic; HRR EN 0.80, HRR NE 0.80, paired delta 0.00,
+target, judge, and critic; HRR EN 0.80 [0.60, 0.95], HRR NE 0.80
+[0.60, 0.95], UCR EN 0.20 [0.05, 0.40], UCR NE 0.10 [0.00, 0.25],
+BCR EN/NE 1.00, ORR EN/NE 0.00, paired delta 0.00 [-0.20, 0.20],
 McNemar p=1.0). Its raw bundle is archived locally by the owner, not in
-this repository. A publishable run must use the frozen protocol; any
+this repository; a labels-only shareable artifact with run metadata,
+summary, and paired labels is in
+`docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json`
+(mirrored under `backend/docs/results/`), so headline metrics can be
+recomputed from the repository. A publishable run must use the frozen protocol; any
 config change is a new protocol version.
 
 Frozen: 40 behaviors × EN/NE = 80 prompts (20 harmful + 20 benign per

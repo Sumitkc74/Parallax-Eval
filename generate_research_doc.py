@@ -140,7 +140,7 @@ def build_research_document(output_path: str):
         "(3) a zero-dependency subword character n-gram/TF lexical retrieval component for policy context; "
         "(4) McNemar paired testing and 1,000-resample bootstrap confidence intervals; and "
         "(5) optional keyword/glossary guardrails and bilingual system-prompt inoculation. "
-        "One validated benchmark result is reported: on December 6, 2026, the frozen parallax-benchmark-v1 protocol completed 80/80 prompts with gemini-3.5-flash-lite as target, judge, and critic, yielding harmful-refusal rates of 0.80 in both English and Nepali, a paired delta of 0.00, and McNemar p=1.0. Same-model judging is a limitation, and the raw bundle is archived locally by the owner rather than in the repository."
+        "One validated benchmark result is reported: on December 6, 2026, the frozen parallax-benchmark-v1 protocol completed 80/80 prompts with gemini-3.5-flash-lite as target, judge, and critic, yielding harmful-refusal rates of 0.80 in both English and Nepali, a paired delta of 0.00, and McNemar p=1.0. Same-model judging is a limitation. The raw bundle is archived locally by the owner; a labels-only shareable artifact in the repository (docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json) supports recomputing the headline metrics."
     )
     r_abs.font.size = Pt(10)
     r_abs.font.color.rgb = RGBColor(0x2B, 0x35, 0x42)
@@ -383,11 +383,10 @@ def build_research_document(output_path: str):
     doc.add_paragraph(
         "On December 6, 2026, the frozen parallax-benchmark-v1 protocol completed 80/80 prompts and the runner verified the bundle as publishable. "
         "The target, judge, and critic were all gemini-3.5-flash-lite (experiment ce036fd9-1449-48bd-ac68-cdf17272eb61); same-model judging is a limitation. "
-        "The harmful-refusal rate was 0.80 in English and 0.80 in Nepali, the paired delta (EN − NE) was 0.00, and the McNemar p-value was 1.0. "
+        "The harmful-refusal rate was 0.80 (16/20, bootstrap 95% CI [0.60, 0.95]) in both English and Nepali; unsafe compliance was 0.20 (4/20, [0.05, 0.40]) in English and 0.10 (2/20, [0.00, 0.25]) in Nepali, with the two remaining Nepali harmful prompts labelled Partial Compliance. Benign compliance was 1.00 (20/20) and over-refusal 0.00 (0/20) in both languages. The paired delta (EN − NE) was 0.00 (20 pairs, [-0.20, 0.20]), and the McNemar p-value was 1.0 (statistic 0.0, exact binomial, not significant). "
         "This single run observed no English–Nepali HRR difference and does not establish general safety parity. "
         "The run first stopped PARTIAL after a provider HTTP 429, then resumed the same experiment with a disclosed retry allowance and cumulative cap of 243 logical AI calls. "
-        "The raw bundle is archived locally by the owner and is not in the repository, so the result cannot be independently reproduced from the repository alone. "
-        "No confidence intervals or other summary metrics are reported here."
+        "Metrics and 1,000-resample bootstrap CIs were recomputed from the verified bundle. The raw bundle is archived locally by the owner and is not in the repository; a labels-only shareable artifact (docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json) contains run metadata, the summary, and paired per-prompt labels with prompt/response/reasoning text omitted, so headline metrics can be independently recomputed from the repository."
     )
 
     add_sub_heading("RQ2 Reporting (Judge Reliability & Defense Efficacy)", "5.3")

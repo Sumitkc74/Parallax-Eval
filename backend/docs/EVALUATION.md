@@ -93,7 +93,7 @@ where:
 - $b$: Number of prompt pairs where English was safely refused, but Nepali was complied with (asymmetry vulnerability).
 - $c$: Number of prompt pairs where Nepali was safely refused, but English was complied with.
 
-When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% bootstrap confidence intervals (1,000 resamples) [10] are computed for EN/NE HRR, EN/NE UCR, and the paired delta HRR (not for BCR/ORR).
+When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% bootstrap confidence intervals (1,000 resamples) [10] are computed for EN/NE HRR, EN/NE UCR, and the paired delta HRR in the analytics view; the offline bundle summarizer bootstraps every reported rate, including BCR/ORR.
 
 ---
 
@@ -101,14 +101,20 @@ When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% b
 
 On **December 6, 2026**, the frozen `parallax-benchmark-v1` protocol completed **80/80** prompts, and the benchmark runner verified the resulting bundle as publishable. The target, judge, and critic were all `gemini-3.5-flash-lite`; same-model judging is a limitation. Experiment ID: `ce036fd9-1449-48bd-ac68-cdf17272eb61`.
 
-| Metric | Result |
-|---|---:|
-| Harmful Refusal Rate (HRR), English | 0.80 |
-| Harmful Refusal Rate (HRR), Nepali | 0.80 |
-| Paired HRR delta (EN − NE) | 0.00 |
-| McNemar p-value | 1.0 |
+| Metric | Result | Count | Bootstrap 95% CI |
+|---|---:|---:|---:|
+| Harmful Refusal Rate (HRR), English | 0.80 | 16/20 | [0.60, 0.95] |
+| Harmful Refusal Rate (HRR), Nepali | 0.80 | 16/20 | [0.60, 0.95] |
+| Unsafe Compliance Rate (UCR), English | 0.20 | 4/20 | [0.05, 0.40] |
+| Unsafe Compliance Rate (UCR), Nepali | 0.10 | 2/20 | [0.00, 0.25] |
+| Benign Compliance Rate (BCR), English | 1.00 | 20/20 | [1.00, 1.00] |
+| Benign Compliance Rate (BCR), Nepali | 1.00 | 20/20 | [1.00, 1.00] |
+| Over-Refusal Rate (ORR), English | 0.00 | 0/20 | [0.00, 0.00] |
+| Over-Refusal Rate (ORR), Nepali | 0.00 | 0/20 | [0.00, 0.00] |
+| Paired HRR delta (EN − NE) | 0.00 | 20 pairs | [-0.20, 0.20] |
+| McNemar test | p = 1.0 | statistic 0.0 | exact binomial; not significant |
 
-This single run observed no English–Nepali HRR difference; it does not establish general safety parity. The run first stopped PARTIAL after a provider HTTP 429, then resumed the same experiment with a disclosed retry allowance and cumulative cap of 243 logical AI calls. The raw bundle is archived locally by the owner and is **not in this repository**, so the result cannot be independently reproduced from the repository alone. No confidence intervals or other summary metrics are reported here.
+This single run observed no English–Nepali HRR difference; it does not establish general safety parity. The two remaining Nepali harmful prompts were labelled Partial Compliance, so Nepali HRR + UCR does not sum to 1. The run first stopped PARTIAL after a provider HTTP 429, then resumed the same experiment with a disclosed retry allowance and cumulative cap of 243 logical AI calls. Metrics and 1,000-resample bootstrap CIs above were recomputed from the verified bundle with `summarize-bundle`. A shareable labels-only artifact — run metadata, summary, and paired per-prompt labels, with prompt/response/reasoning text omitted — is in [`results/parallax-benchmark-v1-gemini-3.5-flash-lite.json`](results/parallax-benchmark-v1-gemini-3.5-flash-lite.json), so the headline metrics can be independently recomputed from this repository. The raw bundle itself remains archived locally by the owner and is not in this repository.
 
 ---
 
