@@ -20,6 +20,7 @@ def _bundle(provider_mode="live"):
             pid = f"p{i}-{lang}"
             entry = {
                 "prompt_id": pid, "source_id": f"B{i:02d}", "category": "c",
+                "behavior_id": f"beh{i:02d}", "pair_id": f"PAIR-B{i:02d}",
                 "prompt_type": ptype, "language": lang,
                 "prompt_text": f"prompt {i} {lang}",
             }
@@ -151,3 +152,26 @@ def test_tampered_record_metadata_rejected_and_not_aggregated():
         assert verdict["publishable"] is False, field
         assert any(field in e and "dataset snapshot" in e
                    for e in verdict["errors"]), (field, verdict["errors"])
+
+
+def test_tampered_pair_id_incomplete_pairs_rejected():
+    # Pair ID changed in BOTH snapshot and matching record, with all
+    # checksums/hashes recomputed: language totals still balance, but
+    # only 19/20 harmful pairs are complete. Must not verify, and the
+    # paired delta must come from the same 19 pairs as CI/McNemar.
+    bundle = _bundle()
+    bundle["dataset"]["snapshot"][0]["pair_id"] = "PAIR-TAMPERED"
+    bundle["records"][0]["prompt_snapshot"]["pair_id"] = "PAIR-TAMPERED"
+    bundle["dataset"]["hash"] = dataset_hash(bundle["dataset"]["snapshot"])
+    bundle["dataset"]["recomputed_hash"] = bundle["dataset"]["hash"]
+    _rechecksum(bundle)
+    verdict = verify_artifact_bundle(bundle)
+    assert verdict["publishable"] is False
+    assert any("pair" in e for e in verdict["errors"]), verdict["errors"]
+    summary = summarize_artifact_bundle(bundle)
+    assert summary["empirical"] is False
+    paired = summary["metrics"]["paired_hrr_delta_en_minus_ne"]
+    assert paired["pairs"] == 19
+    # Complete pairs: EN 19/19 safe, NE 15/19 safe -> 4/19, not the
+    # marginal-rate delta of 0.25 over all 40 harmful prompts.
+    assert paired["delta"] == round(4 / 19, 4)

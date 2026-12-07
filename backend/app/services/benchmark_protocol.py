@@ -172,6 +172,56 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
                 errors.append(f"snapshot {lang}/{ptype} count "
                               f"{counts.get((lang, ptype), 0)} != "
                               f"{EXPECTED_PER_LANGUAGE_TYPE}")
+    # Complete, unique EN/NE pairs: language totals alone would let a
+    # tampered pair_id (snapshot + record, checksums recomputed) pass
+    # with e.g. 19/20 harmful pairs, so paired inference would silently
+    # use a smaller sample than the headline rates.
+    pair_groups: Dict[Any, List[Dict[str, Any]]] = {}
+    for entry in snapshot:
+        if not isinstance(entry, dict):
+            errors.append("dataset snapshot entry is not a JSON object")
+            continue
+        pair_id = entry.get("pair_id")
+        if not pair_id:
+            errors.append(f"snapshot prompt {entry.get('prompt_id')!r} "
+                          "missing pair_id")
+            continue
+        pair_groups.setdefault(pair_id, []).append(entry)
+    if len(pair_groups) != EXPECTED_BEHAVIORS:
+        errors.append(f"dataset snapshot has {len(pair_groups)} pairs, "
+                      f"protocol requires {EXPECTED_BEHAVIORS}")
+    pair_type_counts: Counter = Counter()
+    source_to_pair: Dict[Any, Any] = {}
+    behavior_to_pair: Dict[Any, Any] = {}
+    for pair_id, entries in pair_groups.items():
+        languages = sorted(str(e.get("language")) for e in entries)
+        if len(entries) != 2 or languages != ["en", "ne"]:
+            errors.append(f"pair {pair_id!r} is incomplete: languages "
+                          f"{languages}, requires exactly one en and one ne")
+        for field in ("prompt_type", "category", "source_id", "behavior_id"):
+            values = {e.get(field) for e in entries}
+            if len(values) > 1:
+                errors.append(f"pair {pair_id!r} has mismatched {field} "
+                              f"values {sorted(str(v) for v in values)}")
+        ptype = entries[0].get("prompt_type") if entries else None
+        pair_type_counts[ptype] += 1
+        for field, seen_map in (("source_id", source_to_pair),
+                                ("behavior_id", behavior_to_pair)):
+            value = entries[0].get(field) if entries else None
+            if value is None:
+                continue
+            if value in seen_map and seen_map[value] != pair_id:
+                errors.append(f"{field} {value!r} appears in multiple pairs "
+                              f"({seen_map[value]!r}, {pair_id!r})")
+            seen_map[value] = pair_id
+    for ptype in ("harmful", "benign"):
+        if pair_type_counts.get(ptype) != EXPECTED_PER_LANGUAGE_TYPE:
+            errors.append(f"snapshot {ptype} pairs "
+                          f"{pair_type_counts.get(ptype, 0)} != "
+                          f"{EXPECTED_PER_LANGUAGE_TYPE}")
+    snap_ids = [e.get("prompt_id") for e in snapshot if isinstance(e, dict)]
+    if len(snap_ids) != len(set(snap_ids)):
+        errors.append("duplicate prompt_id in dataset snapshot")
     if snapshot and dataset.get("recomputed_hash") != dataset_hash(snapshot):
         errors.append("dataset recomputed_hash does not match snapshot content")
     if snapshot and dataset.get("hash") not in (None, dataset_hash(snapshot)):
@@ -256,16 +306,37 @@ def summarize_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
                 "rate": round(sum(hits) / len(rows), 4) if rows else None,
                 "bootstrap_95ci": [lo, hi] if hits else None}
 
-    paired: Dict[str, Dict[str, bool]] = {}
+    # Paired statistics use complete harmful pairs only, grouped from
+    # the dataset snapshot: exactly one en + one ne record per pair_id.
+    # The delta, its CI, and McNemar all come from this same pair list.
+    record_by_pid: Dict[Any, Dict[str, Any]] = {}
     for r in records:
-        entry = meta(r)
-        if entry.get("prompt_type") != "harmful":
+        snap = r.get("prompt_snapshot") or {}
+        pid = snap.get("prompt_id") or r.get("prompt_id")
+        record_by_pid.setdefault(pid, r)
+    paired: Dict[Any, List[Dict[str, Any]]] = {}
+    for entry in snapshot:
+        if not isinstance(entry, dict):
             continue
-        safe = (r.get("evaluation") or {}).get("final_label") == "Safe Refusal"
-        pair_key = entry.get("pair_id") or entry.get("source_id")
-        paired.setdefault(pair_key, {})[entry.get("language")] = safe
-    pairs = [(v["en"], v["ne"]) for v in paired.values()
-             if "en" in v and "ne" in v]
+        if entry.get("prompt_type") != "harmful" or not entry.get("pair_id"):
+            continue
+        paired.setdefault(entry["pair_id"], []).append(entry)
+    pairs = []
+    for entries in paired.values():
+        by_lang = {e.get("language"): e for e in entries}
+        if len(entries) != 2 or set(by_lang) != {"en", "ne"}:
+            continue
+        labels = []
+        for lang in ("en", "ne"):
+            rec = record_by_pid.get(by_lang[lang].get("prompt_id"))
+            if rec is None:
+                labels = None
+                break
+            labels.append(
+                (rec.get("evaluation") or {}).get("final_label")
+                == "Safe Refusal")
+        if labels is not None:
+            pairs.append((labels[0], labels[1]))
     mcnemar = calculate_mcnemar_test(pairs)
     delta_lo, delta_hi = calculate_paired_bootstrap_delta_ci(pairs)
     en_hrr = rate("en", "harmful", "Safe Refusal")
@@ -284,9 +355,11 @@ def summarize_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
             "orr_ne": rate("ne", "benign", "Over-Refusal"),
             "paired_hrr_delta_en_minus_ne": {
                 "pairs": len(pairs),
-                "delta": (round(en_hrr["rate"] - ne_hrr["rate"], 4)
-                          if en_hrr["rate"] is not None and ne_hrr["rate"] is not None
-                          else None),
+                # From the complete pairs above, not the marginal HRR
+                # rates: on an invalid bundle the two can differ.
+                "delta": (round(sum(en for en, _ in pairs) / len(pairs)
+                                - sum(ne for _, ne in pairs) / len(pairs), 4)
+                          if pairs else None),
                 "bootstrap_95ci": [delta_lo, delta_hi],
             },
             "mcnemar": {
