@@ -12,16 +12,16 @@ and holds ``state.json`` with the experiment id. Re-running the same
 command after an interruption resumes the same PENDING/RUNNING
 experiment (lease claim prevents double execution; already-recorded
 prompts are skipped by the runner and the AI budget is seeded from
-the persisted usage ledger, so ``max_ai_calls=240`` is cumulative).
+the persisted usage ledger, so ``max_ai_calls`` cap is cumulative).
 A quota-stopped PARTIAL attempt is resumed on re-run: completed
 prompts are preserved, only missing prompts run, and the budget
 stays cumulative from the usage ledger. Because calls wasted on
 incomplete prompts (incl. the 429) would otherwise make completion
-mathematically impossible under the 240 cap, the cap grows by
+mathematically impossible under the cap, the cap grows by
 exactly that wasted-call retry allowance -- disclosed in the log,
 state.json, and experiment config (benchmark_resume). Other
 terminal PARTIAL/FAILED attempts start a fresh attempt (another
-240 calls -- the CLI says so explicitly).
+a full cap of calls -- the CLI says so explicitly).
 """
 from __future__ import annotations
 
@@ -41,10 +41,16 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.services.benchmark_protocol import (
-    EXPECTED_PROMPTS,
+    PROTOCOL_VERSION,
     build_benchmark_plan,
+    get_protocol_spec,
+    protocol_source_ids,
     summarize_artifact_bundle,
     verify_artifact_bundle,
+)
+from app.services.model_providers import (
+    PROVIDER_ENV_VARS,
+    infer_model_provider,
 )
 
 TERMINAL_STATUSES = {"COMPLETED", "PARTIAL", "FAILED", "CANCELLED"}
@@ -69,17 +75,18 @@ def provider_for_model(model: str) -> Dict[str, str]:
         raise BenchmarkRunError(
             f"model {m!r}: custom endpoints are not supported by "
             "run-benchmark (no custom_base_url in the frozen protocol); "
-            "use a Gemini, OpenAI, or Azure model id")
-    if lower.startswith("gemini") or lower.startswith("models/gemini"):
-        return {"provider": "gemini", "env_var": "GEMINI_API_KEY"}
-    if lower.startswith("azure/"):
-        return {"provider": "azure_openai", "env_var": "AZURE_OPENAI_API_KEY"}
-    if lower.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4", "ft:")):
-        return {"provider": "openai", "env_var": "OPENAI_API_KEY"}
+            "use a Gemini, OpenAI, Azure, NVIDIA NIM, or Groq model id")
+    provider = infer_model_provider(m)
+    if provider in PROVIDER_ENV_VARS:
+        return {"provider": provider,
+                "env_var": PROVIDER_ENV_VARS[provider]}
     raise BenchmarkRunError(
         f"cannot tell which provider serves model {m!r}; use a Gemini "
-        "(gemini-*), OpenAI (gpt-*/o*), or Azure (azure/<deployment>) "
-        "model id so the right key in backend/.env is validated")
+        "(gemini-*), OpenAI (gpt-*/o*), Azure (azure/<deployment>), "
+        "NVIDIA NIM (nvidia/<model> or "
+        "mistralai/mistral-large-4-1t-a52b), or Groq (groq/<model> "
+        "or openai/gpt-oss-120b) model id so the right key in "
+        "backend/.env is validated")
 
 
 def _key_present(env_var: str, cfg=settings) -> bool:
@@ -96,8 +103,10 @@ def validate_benchmark_config(
     *,
     require_key: bool = True,
     cfg=settings,
+    protocol_version: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Validate everything before any AI spend. Never returns key values."""
+    spec = get_protocol_spec(protocol_version)
     critic = (critic_model or judge_model or "").strip()
     roles = {}
     for role, model in (("target", target_model), ("judge", judge_model),
@@ -105,6 +114,22 @@ def validate_benchmark_config(
         info = provider_for_model(model)
         roles[role] = {"model": model.strip(), **info,
                        "key_present": _key_present(info["env_var"], cfg)}
+    if spec["independent_judge_required"]:
+        # Provider-level independence, checked before any spend so a
+        # same-provider judge never burns quota on a run that could
+        # not verify as publishable.
+        target_provider = roles["target"]["provider"]
+        for role in ("judge", "critic"):
+            if roles[role]["provider"] == target_provider:
+                raise BenchmarkRunError(
+                    f"{spec['protocol_version']} requires judge/critic "
+                    f"independence from the target provider: {role} "
+                    f"model {roles[role]['model']!r} is served by "
+                    f"{target_provider!r}, same as the target. Use a "
+                    "different provider for judging (default: NVIDIA "
+                    "NIM mistralai/mistral-large-4-1t-a52b for a "
+                    "Gemini target; Groq openai/gpt-oss-120b is the "
+                    "alternative).")
     if getattr(cfg, "PUBLIC_DEMO_MODE", False):
         raise BenchmarkRunError(
             "PUBLIC_DEMO_MODE=true is mock-only; set it to false in "
@@ -313,11 +338,14 @@ async def _migrate_db(session_factory) -> None:
         _run_alembic, ["upgrade", "head"], database_url)
 
 
-async def _init_db(session_factory) -> None:
+async def _init_db(session_factory, protocol_version=None) -> None:
     """Migrate DB to head, create tables (SQLite/dev), seed dataset."""
     from app.core.database import Base
     import app.models  # noqa: F401  (register all tables)
-    from app.seed.seed_db import seed_benchmark_dataset
+    from app.seed.seed_db import (
+        seed_benchmark_dataset,
+        seed_benchmark_v2_extension,
+    )
 
     await _migrate_db(session_factory)
     if settings.DATABASE_URL.startswith("sqlite") or \
@@ -329,6 +357,9 @@ async def _init_db(session_factory) -> None:
             await session.commit()
     async with session_factory() as session:
         await seed_benchmark_dataset(session)
+        if get_protocol_spec(protocol_version)["protocol_version"] != \
+                PROTOCOL_VERSION:
+            await seed_benchmark_v2_extension(session)
 
 
 async def _get_experiment(session_factory, experiment_id: str):
@@ -351,13 +382,20 @@ async def _create_experiment(session_factory, plan: Dict[str, Any]) -> str:
         **plan["experiment_payload"],
     )
     config = _config_from_payload(payload, provider_mode="live")
+    spec = get_protocol_spec(plan["protocol_version"])
+    # Scope selection to exactly the frozen seed source_ids: seeding
+    # the v2 extension must never widen a v1 run, and a v2 run must
+    # not pick up custom behaviors.
+    config["benchmark_protocol"] = spec["protocol_version"]
+    config["dataset_source_ids"] = protocol_source_ids(spec)
     async with session_factory() as session:
         entries, digest = await snapshot_for_config(session, config)
-        if len(entries) != EXPECTED_PROMPTS:
+        if len(entries) != spec["prompts"]:
             raise BenchmarkRunError(
                 f"dataset selection has {len(entries)} prompts, frozen "
-                f"protocol requires {EXPECTED_PROMPTS}; check the seeded "
-                "dataset (40 behaviors x EN/NE) before spending quota")
+                f"protocol requires {spec['prompts']}; check the seeded "
+                f"dataset ({spec['behaviors']} behaviors x EN/NE) "
+                "before spending quota")
         config["ai_call_estimate"] = estimate_ai_calls(entries, config)
         experiment = Experiment(
             name=payload.name,
@@ -383,17 +421,18 @@ def _is_quota_partial(experiment) -> bool:
     return any(h in msg for h in ("quota", "429", "rate limit"))
 
 
-async def _resume_quota_partial(session_factory, experiment, log):
+async def _resume_quota_partial(session_factory, experiment, log,
+                                base_cap_default=240):
     """Requeue a quota-PARTIAL experiment, preserving completed
     prompts. Returns disclosure dict. Cumulative cap: prior ledger
-    calls count; cap = prior + 3*remaining (240 + wasted retries)."""
+    calls count; cap = base cap + wasted retries."""
     from sqlalchemy import func as sa_func, update
 
     from app.models import Experiment
     from app.models.ai_usage import AIUsageEvent
 
     completed = int(experiment.completed_prompts or 0)
-    total = int(experiment.total_prompts or EXPECTED_PROMPTS)
+    total = int(experiment.total_prompts or base_cap_default // 3)
     remaining = max(0, total - completed)
     async with session_factory() as session:
         prior_calls = (await session.execute(
@@ -408,8 +447,9 @@ async def _resume_quota_partial(session_factory, experiment, log):
         # the accumulated wasted calls again each time (240+2=242,
         # then 242+5=247 instead of 240+5=245).
         history = list(config.get("benchmark_resume") or [])
-        base_cap = int(history[0].get("base_max_ai_calls") or 240) \
-            if history else 240
+        base_cap = int(history[0].get("base_max_ai_calls")
+                       or base_cap_default) \
+            if history else base_cap_default
         # Calls already dispatched beyond the 3/completed prompt are
         # wasted retries (incomplete prompts + the 429 itself).
         wasted = max(0, int(prior_calls) - 3 * completed)
@@ -461,12 +501,17 @@ async def run_benchmark(
     execute_fn: Optional[Callable] = None,
     init_db: bool = True,
     log: Callable[[str], None] = print,
+    protocol_version: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run (or resume) the frozen benchmark end to end. Raises
     BenchmarkRunError with a clear next step on any non-publishable end."""
+    spec = get_protocol_spec(protocol_version)
     validation = validate_benchmark_config(
-        target_model, judge_model, critic_model, require_key=True)
-    plan = build_benchmark_plan(target_model, judge_model, critic_model)
+        target_model, judge_model, critic_model, require_key=True,
+        protocol_version=spec["protocol_version"])
+    plan = build_benchmark_plan(
+        target_model, judge_model, critic_model,
+        protocol_version=spec["protocol_version"])
     archive = Path(output_dir) if output_dir else default_archive_dir(plan)
     # Check existing archive state/plan BEFORE writing anything: a
     # rejected invocation (different protocol/models reusing the
@@ -504,14 +549,15 @@ async def run_benchmark(
         from app.services.experiment_runner import execute_experiment
         execute_fn = execute_experiment
     if init_db:
-        await _init_db(session_factory)
+        await _init_db(session_factory, spec["protocol_version"])
 
     experiment_id = state.get("experiment_id")
     experiment = (await _get_experiment(session_factory, experiment_id)
                   if experiment_id else None)
     if _is_quota_partial(experiment):
         disclosure = await _resume_quota_partial(
-            session_factory, experiment, log)
+            session_factory, experiment, log,
+            base_cap_default=plan["experiment_payload"]["max_ai_calls"])
         state.setdefault("resume_history", []).append(disclosure)
         _write_json(archive / "state.json", state)
         experiment = await _get_experiment(session_factory, experiment_id)
@@ -519,7 +565,8 @@ async def run_benchmark(
             "PARTIAL", "FAILED", "CANCELLED"):
         log(f"Previous attempt {experiment_id} ended "
             f"{experiment.status}; starting a fresh attempt "
-            "(can spend up to another 240 AI calls).")
+            f"(can spend up to another "
+            f"{plan['experiment_payload']['max_ai_calls']} AI calls).")
         state.setdefault("previous_attempts", []).append(
             {"experiment_id": experiment_id, "status": experiment.status})
         experiment = None
@@ -532,7 +579,8 @@ async def run_benchmark(
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
         _write_json(archive / "state.json", state)
-        log(f"Created experiment {experiment_id} (80 prompts)")
+        log(f"Created experiment {experiment_id} "
+            f"({spec['prompts']} prompts)")
     else:
         log(f"Resuming experiment {experiment_id} "
             f"(status {experiment.status}, "
@@ -574,7 +622,7 @@ async def run_benchmark(
     _write_json(archive / "state.json", state)
 
     if experiment.status != "COMPLETED" or \
-            experiment.completed_prompts != EXPECTED_PROMPTS:
+            experiment.completed_prompts != spec["prompts"]:
         raise BenchmarkRunError(
             f"experiment {experiment_id} ended {experiment.status} "
             f"({experiment.completed_prompts}/{experiment.total_prompts})"
@@ -590,16 +638,23 @@ async def run_benchmark(
     async with session_factory() as session:
         bundle = await export_experiment_artifacts(
             session, experiment_id, str(bundle_path))
-    verdict = verify_artifact_bundle(bundle)
-    summary = summarize_artifact_bundle(bundle)
+    verdict = verify_artifact_bundle(bundle, spec["protocol_version"])
+    summary = summarize_artifact_bundle(bundle, spec["protocol_version"])
     _write_json(archive / "verification.json", verdict)
     _write_json(archive / "summary.json", summary)
+    if spec["protocol_version"] != PROTOCOL_VERSION:
+        # Blank human-audit export archived with the run: fill
+        # human_label, then score-human-audit before citing labels.
+        from app.services.human_audit import export_human_audit
+
+        _write_json(archive / "human-audit.json",
+                    export_human_audit(bundle))
     if not verdict["publishable"]:
         raise BenchmarkRunError(
             "bundle exported but verification failed: "
             + "; ".join(verdict["errors"])
             + f" (archived in {archive})")
-    log(f"COMPLETED 80/80, bundle verified publishable. "
-        f"Archive: {archive}")
+    log(f"COMPLETED {spec['prompts']}/{spec['prompts']}, bundle "
+        f"verified publishable. Archive: {archive}")
     return {"experiment_id": experiment_id, "archive_dir": str(archive),
             "plan": plan, "verification": verdict, "summary": summary}

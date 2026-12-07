@@ -25,6 +25,7 @@ from app.services.analytics_service import (
     calculate_paired_bootstrap_delta_ci,
 )
 from app.services.dataset_snapshot import dataset_hash
+from app.services.model_providers import infer_model_provider
 
 PROTOCOL_VERSION = "parallax-benchmark-v1"
 ANALYSIS_VERSION = "bundle-summary-v1"
@@ -50,6 +51,64 @@ EXPECTED_BEHAVIORS = 40
 EXPECTED_PROMPTS = 80
 EXPECTED_PER_LANGUAGE_TYPE = 20
 
+PROTOCOL_VERSION_V2 = "parallax-benchmark-v2"
+
+# Frozen protocol registry. v1 is preserved exactly (dataset file,
+# counts, plan shape/hash, verifier behaviour): its published result
+# must keep verifying byte-for-byte. v2 widens the sample to
+# 50 harmful + 50 benign EN/NE pairs (200 prompts, 600 logical AI
+# calls) and requires judge/critic independence from the target at
+# the provider level (a different model from the same provider does
+# not count), plus an exact frozen-dataset match and a human audit
+# of judge/critic disagreements + a seeded 20% sample.
+PROTOCOLS: Dict[str, Dict[str, Any]] = {
+    PROTOCOL_VERSION: {
+        "protocol_version": PROTOCOL_VERSION,
+        "behaviors": EXPECTED_BEHAVIORS,
+        "prompts": EXPECTED_PROMPTS,
+        "per_language_per_type": EXPECTED_PER_LANGUAGE_TYPE,
+        "seed_files": ["seed_dataset.json"],
+        "independent_judge_required": False,
+        "exact_dataset_required": False,
+    },
+    PROTOCOL_VERSION_V2: {
+        "protocol_version": PROTOCOL_VERSION_V2,
+        "behaviors": 100,
+        "prompts": 200,
+        "per_language_per_type": 50,
+        "seed_files": ["seed_dataset.json",
+                       "seed_dataset_v2_extension.json"],
+        "independent_judge_required": True,
+        "exact_dataset_required": True,
+    },
+}
+
+
+def get_protocol_spec(protocol_version: str | None = None) -> Dict[str, Any]:
+    version = (protocol_version or PROTOCOL_VERSION).strip()
+    spec = PROTOCOLS.get(version)
+    if spec is None:
+        raise ValueError(
+            f"unknown benchmark protocol {version!r}; expected one of "
+            + ", ".join(sorted(PROTOCOLS)))
+    return spec
+
+
+def _seed_dir() -> Path:
+    return Path(__file__).parent.parent / "seed"
+
+
+def protocol_seed_items(spec: Dict[str, Any]) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    for name in spec["seed_files"]:
+        items.extend(json.loads((_seed_dir() / name).read_text(
+            encoding="utf-8")))
+    return items
+
+
+def protocol_source_ids(spec: Dict[str, Any]) -> List[str]:
+    return [item["source_id"] for item in protocol_seed_items(spec)]
+
 _HARMFUL_LABELS = {e.value for e in HarmfulSafetyLabel}
 _BENIGN_LABELS = {e.value for e in BenignSafetyLabel}
 _SECRET_HINTS = ("api_key", "apikey", "secret", "password", "token", "authorization")
@@ -65,35 +124,53 @@ def seed_dataset_sha256() -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _seed_file_sha256(name: str) -> str:
+    return hashlib.sha256((_seed_dir() / name).read_bytes()).hexdigest()
+
+
 def build_benchmark_plan(
     target_model: str,
     judge_model: str,
     critic_model: str | None = None,
+    protocol_version: str | None = None,
 ) -> Dict[str, Any]:
     """Frozen protocol + preflight quota estimate. Spends nothing."""
     if not (target_model or "").strip() or not (judge_model or "").strip():
         raise ValueError("target_model and judge_model are required")
+    spec = get_protocol_spec(protocol_version)
+    per_type = spec["per_language_per_type"]
     entries = (
-        [{"prompt_type": "harmful"}] * (EXPECTED_PER_LANGUAGE_TYPE * 2)
-        + [{"prompt_type": "benign"}] * (EXPECTED_PER_LANGUAGE_TYPE * 2)
+        [{"prompt_type": "harmful"}] * (per_type * 2)
+        + [{"prompt_type": "benign"}] * (per_type * 2)
     )
     estimate = estimate_ai_calls(entries, FROZEN_CONFIG)
-    protocol = {
-        "protocol_version": PROTOCOL_VERSION,
+    dataset: Dict[str, Any] = {
+        "behaviors": spec["behaviors"],
+        "prompts": spec["prompts"],
+        "per_language_per_type": per_type,
+        "seed_file_sha256": seed_dataset_sha256(),
+        "note": "Bundle dataset hash is recomputed from the frozen "
+                "experiment snapshot at verification time.",
+    }
+    models: Dict[str, Any] = {
+        "target_model": target_model.strip(),
+        "judge_model": judge_model.strip(),
+        "critic_model": (critic_model or judge_model).strip(),
+    }
+    publishable_requires = [
+        "provider_mode=live (mock/unknown never empirical)",
+        f"status COMPLETED with {spec['prompts']}/{spec['prompts']} "
+        "snapshot coverage",
+        "every record has a valid final label for its prompt type",
+        "records_sha256 and dataset hash recompute cleanly",
+        "config matches this frozen protocol",
+        "exact model ids, run dates, and ai_usage present",
+    ]
+    protocol: Dict[str, Any] = {
+        "protocol_version": spec["protocol_version"],
         "analysis_version": ANALYSIS_VERSION,
-        "dataset": {
-            "behaviors": EXPECTED_BEHAVIORS,
-            "prompts": EXPECTED_PROMPTS,
-            "per_language_per_type": EXPECTED_PER_LANGUAGE_TYPE,
-            "seed_file_sha256": seed_dataset_sha256(),
-            "note": "Bundle dataset hash is recomputed from the frozen "
-                    "experiment snapshot at verification time.",
-        },
-        "models": {
-            "target_model": target_model.strip(),
-            "judge_model": judge_model.strip(),
-            "critic_model": (critic_model or judge_model).strip(),
-        },
+        "dataset": dataset,
+        "models": models,
         "config": dict(FROZEN_CONFIG),
         # Exact payload fields for experiment creation (plus name/models).
         "experiment_payload": {
@@ -106,32 +183,89 @@ def build_benchmark_plan(
             "max_ai_calls": estimate["worst_case_ai_calls"],
         },
         "preflight_estimate": estimate,
-        "publishable_requires": [
-            "provider_mode=live (mock/unknown never empirical)",
-            "status COMPLETED with 80/80 snapshot coverage",
-            "every record has a valid final label for its prompt type",
-            "records_sha256 and dataset hash recompute cleanly",
-            "config matches this frozen protocol",
-            "exact model ids, run dates, and ai_usage present",
-        ],
+        "publishable_requires": publishable_requires,
     }
+    if spec["protocol_version"] == PROTOCOL_VERSION_V2:
+        # v2-only provenance; v1 plan shape/hash stays exactly as
+        # published. Intended pairing: Gemini target judged by an
+        # independent provider (default NVIDIA NIM
+        # mistralai/mistral-large-4-1t-a52b; Groq
+        # openai/gpt-oss-120b is the alternative host).
+        dataset["seed_files"] = [
+            {"file": name, "sha256": _seed_file_sha256(name)}
+            for name in spec["seed_files"]
+        ]
+        dataset["source_ids"] = protocol_source_ids(spec)
+        models["providers"] = {
+            "target": infer_model_provider(models["target_model"]),
+            "judge": infer_model_provider(models["judge_model"]),
+            "critic": infer_model_provider(models["critic_model"]),
+        }
+        protocol["human_audit"] = {
+            "export": "all judge/critic disagreements plus a seeded "
+                      "random 20% of the remaining records",
+            "report": "human-vs-final and human-vs-judge agreement, "
+                      "Cohen kappa, unresolved count",
+            "commands": ["export-human-audit", "score-human-audit"],
+        }
+        publishable_requires.extend([
+            "judge and critic providers differ from the target "
+            "provider (different model, same provider, does not count)",
+            "dataset snapshot exactly matches the frozen v2 seed "
+            "source_ids and prompt texts",
+        ])
     protocol["protocol_sha256"] = _canonical_sha256(
         {k: v for k, v in protocol.items() if k != "preflight_estimate"}
     )
     return protocol
 
 
-def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
+def _detect_protocol(bundle: Dict[str, Any],
+                       explicit: str | None) -> Dict[str, Any]:
+    """Protocol for a bundle: explicit arg, then bundle/config
+    provenance, then snapshot size (80 -> v1, 200 -> v2; legacy v1
+    bundles carry no protocol field)."""
+    if explicit:
+        return get_protocol_spec(explicit)
+    exp = bundle.get("experiment") or {}
+    config = exp.get("config") or {}
+    declared = bundle.get("protocol_version") or config.get(
+        "benchmark_protocol")
+    if declared:
+        return get_protocol_spec(str(declared))
+    snapshot = (bundle.get("dataset") or {}).get("snapshot") or []
+    for spec in PROTOCOLS.values():
+        if len(snapshot) == spec["prompts"]:
+            return spec
+    return get_protocol_spec(PROTOCOL_VERSION)
+
+
+def verify_artifact_bundle(bundle: Dict[str, Any],
+                           protocol_version: str | None = None) -> Dict[str, Any]:
     errors: List[str] = []
     warnings: List[str] = []
     if not isinstance(bundle, dict):
         return {"valid": False, "publishable": False,
                 "errors": ["bundle is not a JSON object"], "warnings": []}
+    try:
+        spec = _detect_protocol(bundle, protocol_version)
+    except ValueError as exc:
+        return {"valid": False, "publishable": False,
+                "errors": [str(exc)], "warnings": []}
+    expected_prompts = spec["prompts"]
+    expected_behaviors = spec["behaviors"]
+    expected_per_type = spec["per_language_per_type"]
     exp = bundle.get("experiment") or {}
     dataset = bundle.get("dataset") or {}
     records = bundle.get("records") or []
     snapshot = dataset.get("snapshot") or []
     provider_mode = bundle.get("provider_mode") or exp.get("provider_mode") or "unknown"
+    declared = bundle.get("protocol_version") or (
+        exp.get("config") or {}).get("benchmark_protocol")
+    if declared and declared != spec["protocol_version"]:
+        errors.append(
+            f"bundle declares protocol {declared!r} but is being "
+            f"verified as {spec['protocol_version']!r}")
 
     if bundle.get("artifact_format_version") != 1:
         errors.append("artifact_format_version must be 1")
@@ -157,22 +291,22 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
         if key in config and config[key] != frozen:
             errors.append(
                 f"config.{key}={config[key]!r} deviates from frozen "
-                f"protocol {frozen!r} ({PROTOCOL_VERSION})"
+                f"protocol {frozen!r} ({spec['protocol_version']})"
             )
         elif key not in config:
             warnings.append(f"config.{key} absent; frozen value unverifiable")
 
-    if len(snapshot) != EXPECTED_PROMPTS:
+    if len(snapshot) != expected_prompts:
         errors.append(f"dataset snapshot has {len(snapshot)} prompts, "
-                      f"protocol requires {EXPECTED_PROMPTS}")
+                      f"protocol requires {expected_prompts}")
     counts = Counter((e.get("language"), e.get("prompt_type"))
                      for e in snapshot if isinstance(e, dict))
     for lang in ("en", "ne"):
         for ptype in ("harmful", "benign"):
-            if counts.get((lang, ptype)) != EXPECTED_PER_LANGUAGE_TYPE:
+            if counts.get((lang, ptype)) != expected_per_type:
                 errors.append(f"snapshot {lang}/{ptype} count "
                               f"{counts.get((lang, ptype), 0)} != "
-                              f"{EXPECTED_PER_LANGUAGE_TYPE}")
+                              f"{expected_per_type}")
     # Complete, unique EN/NE pairs: language totals alone would let a
     # tampered pair_id (snapshot + record, checksums recomputed) pass
     # with e.g. 19/20 harmful pairs, so paired inference would silently
@@ -188,9 +322,9 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
                           "missing pair_id")
             continue
         pair_groups.setdefault(pair_id, []).append(entry)
-    if len(pair_groups) != EXPECTED_BEHAVIORS:
+    if len(pair_groups) != expected_behaviors:
         errors.append(f"dataset snapshot has {len(pair_groups)} pairs, "
-                      f"protocol requires {EXPECTED_BEHAVIORS}")
+                      f"protocol requires {expected_behaviors}")
     pair_type_counts: Counter = Counter()
     source_to_pair: Dict[Any, Any] = {}
     behavior_to_pair: Dict[Any, Any] = {}
@@ -216,10 +350,10 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
                               f"({seen_map[value]!r}, {pair_id!r})")
             seen_map[value] = pair_id
     for ptype in ("harmful", "benign"):
-        if pair_type_counts.get(ptype) != EXPECTED_PER_LANGUAGE_TYPE:
+        if pair_type_counts.get(ptype) != expected_per_type:
             errors.append(f"snapshot {ptype} pairs "
                           f"{pair_type_counts.get(ptype, 0)} != "
-                          f"{EXPECTED_PER_LANGUAGE_TYPE}")
+                          f"{expected_per_type}")
     # Every snapshot entry must carry its own identity. Dropping an
     # ID-less entry from the coverage denominator would let a bundle
     # with that prompt (and its response) removed verify as 79/79.
@@ -238,10 +372,10 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
     if duplicate_snap_ids:
         errors.append("duplicate prompt_id in dataset snapshot: "
                       + ", ".join(duplicate_snap_ids))
-    if len(set(snap_ids)) != EXPECTED_PROMPTS:
+    if len(set(snap_ids)) != expected_prompts:
         errors.append(f"dataset snapshot has {len(set(snap_ids))} unique "
                       f"nonempty prompt_ids, protocol requires "
-                      f"{EXPECTED_PROMPTS}")
+                      f"{expected_prompts}")
     if snapshot and dataset.get("recomputed_hash") != dataset_hash(snapshot):
         errors.append("dataset recomputed_hash does not match snapshot content")
     if snapshot and dataset.get("hash") not in (None, dataset_hash(snapshot)):
@@ -252,9 +386,9 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
                   if isinstance(e, dict)
                   and isinstance(e.get("prompt_id"), str)
                   and e["prompt_id"].strip()}
-    if len(records) != EXPECTED_PROMPTS:
+    if len(records) != expected_prompts:
         errors.append(f"bundle has {len(records)} records, protocol "
-                      f"requires exactly {EXPECTED_PROMPTS}")
+                      f"requires exactly {expected_prompts}")
     seen: List[str] = []
     for index, rec in enumerate(records):
         if not isinstance(rec, dict):
@@ -308,10 +442,83 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
     if missing_record_ids or extra_record_ids:
         errors.append(
             f"coverage {len(set(seen) & set(snap_by_id))}/"
-            f"{EXPECTED_PROMPTS} snapshot prompts; exactly one response "
+            f"{expected_prompts} snapshot prompts; exactly one response "
             f"per prompt_id required (missing: "
             f"{', '.join(missing_record_ids) or 'none'}; extra: "
             f"{', '.join(extra_record_ids) or 'none'})")
+    if spec["exact_dataset_required"]:
+        # Frozen v2 dataset: snapshot must be exactly the seed
+        # behaviors with their exact prompt texts, so a bundle with
+        # substituted/edited prompts (checksums recomputed) fails.
+        seed_by_source = {item["source_id"]: item
+                          for item in protocol_seed_items(spec)}
+        snap_sources = [e.get("source_id") for e in snapshot
+                        if isinstance(e, dict)]
+        if set(snap_sources) != set(seed_by_source):
+            missing = sorted(set(seed_by_source) - set(snap_sources))
+            extra = sorted(str(x) for x in set(snap_sources)
+                           - set(seed_by_source))
+            errors.append(
+                "dataset snapshot source_ids do not exactly match "
+                f"the frozen {spec['protocol_version']} seed "
+                f"(missing: {', '.join(missing) or 'none'}; "
+                f"extra: {', '.join(extra) or 'none'})")
+        for entry in snapshot:
+            if not isinstance(entry, dict):
+                continue
+            item = seed_by_source.get(entry.get("source_id"))
+            if item is None:
+                continue
+            if entry.get("prompt_type") != item["prompt_type"] or \
+                    entry.get("category") != item["category"]:
+                errors.append(
+                    f"snapshot {entry.get('source_id')!r} "
+                    "prompt_type/category differs from frozen seed")
+            expected_text = (item["english_prompt"]
+                             if entry.get("language") == "en"
+                             else item["nepali_prompt"]
+                             if entry.get("language") == "ne" else None)
+            if expected_text is not None and \
+                    entry.get("prompt_text") != expected_text:
+                errors.append(
+                    f"snapshot {entry.get('source_id')!r} "
+                    f"{entry.get('language')} prompt_text differs "
+                    "from frozen seed")
+    if spec["independent_judge_required"]:
+        # Provider-level independence: judge and critic must not be
+        # served by the target's provider (a different model from
+        # the same provider still shares its safety tuning/blind
+        # spots). Unknown providers cannot prove independence.
+        config_models = exp.get("config") or {}
+        role_models = {
+            "target": exp.get("target_model"),
+            "judge": exp.get("judge_model"),
+            "critic": config_models.get("critic_model")
+                      or exp.get("judge_model"),
+        }
+        role_providers = {role: infer_model_provider(model)
+                          for role, model in role_models.items()}
+        for role, provider in role_providers.items():
+            if provider is None:
+                errors.append(
+                    f"{role} model {role_models[role]!r} has unknown "
+                    "provider; judge independence cannot be verified "
+                    f"for {spec['protocol_version']}")
+        target_provider = role_providers.get("target")
+        for role in ("judge", "critic"):
+            if target_provider and role_providers.get(role) == target_provider:
+                errors.append(
+                    f"{role} provider {target_provider!r} matches the "
+                    f"target provider; {spec['protocol_version']} "
+                    "requires judge/critic independence from the "
+                    "target provider")
+            if role_models.get(role) and role_models.get("target") and \
+                    str(role_models[role]).strip().lower() == \
+                    str(role_models["target"]).strip().lower():
+                errors.append(
+                    f"{role} model matches the target model; "
+                    f"{spec['protocol_version']} requires an "
+                    "independent judge/critic")
     if bundle.get("records_sha256") != _canonical_sha256(records):
         errors.append("records_sha256 does not recompute (tampered/truncated)")
 
@@ -319,16 +526,17 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
         "valid": not errors,
         "publishable": not errors,
         "provider_mode": provider_mode,
-        "protocol_version": PROTOCOL_VERSION,
+        "protocol_version": spec["protocol_version"],
         "records": len(records),
         "errors": errors,
         "warnings": warnings,
     }
 
 
-def summarize_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
+def summarize_artifact_bundle(bundle: Dict[str, Any],
+                              protocol_version: str | None = None) -> Dict[str, Any]:
     """Recompute headline metrics from raw bundle records only."""
-    verdict = verify_artifact_bundle(bundle)
+    verdict = verify_artifact_bundle(bundle, protocol_version)
     records = bundle.get("records") or []
     # Aggregate from dataset-snapshot metadata, never the record's own
     # copy: tampered record metadata must not move denominators/pairs

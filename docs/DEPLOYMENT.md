@@ -74,6 +74,9 @@ Defaults are from `backend/app/core/config.py`; `.env.example` (root and
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | `""` / `https://api.openai.com/v1` | OpenAI-compatible provider. |
 | `GEMINI_API_KEY` | `""` | Gemini provider key. |
 | `AZURE_OPENAI_API_KEY` / `_ENDPOINT` / `_API_VERSION` / `_DEPLOYMENT_NAME` | `""` / `""` / `2024-02-15-preview` / `""` | Azure OpenAI provider. |
+| `NVIDIA_API_KEY` / `NVIDIA_BASE_URL` / `NVIDIA_RPM_LIMIT` | `""` / `https://integrate.api.nvidia.com/v1` / `24` | NVIDIA NIM (OpenAI-compatible); benchmark-v2 default independent judge host. Pacing default is under the 30 RPM ceiling. |
+| `GROQ_API_KEY` / `GROQ_BASE_URL` / `GROQ_RPM_LIMIT` | `""` / `https://api.groq.com/openai/v1` / `8` | Groq (OpenAI-compatible); alternative judge host (free tier drops to 100 requests/day/model from Dec 14, 2026). |
+| `GEMINI_RPM_LIMIT` / `OPENAI_RPM_LIMIT` / `AZURE_OPENAI_RPM_LIMIT` | `12` / `0` / `0` | Global per-provider/model request pacing (0 disables). |
 | `RETAIN_RAW_GUARDRAIL_RESPONSES` | unset (Compose: `false`) | Unset = env-dependent (redacted in production/staging, retained in development); explicit `true`/`false` always wins. |
 | `EMBEDDING_PROVIDER` | `none` | `none` (lexical only) \| `openai_compatible` \| `custom_http`. Invalid values fail startup. |
 | `EMBEDDING_MODEL` / `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` / `EMBEDDING_TIMEOUT_SECONDS` | `""` / `""` / `""` / `10.0` | Required when a provider is configured; incomplete config fails explicitly. Key is secret, never logged/returned. |

@@ -138,3 +138,71 @@ coverage, valid labels, dataset + records hashes recompute, config matches
 the frozen protocol, model ids/dates/ai_usage present. Archive bundle.json,
 the plan output (protocol_sha256), and the summary together. Mock dry-runs
 are non-empirical and must never be cited as results.
+
+---
+
+## 5. Benchmark v2 (`parallax-benchmark-v2`) — not yet run
+
+v2 addresses the two disclosed v1 weaknesses (20 harmful pairs → wide
+CIs; same model judged itself). **No v2 result exists yet**; nothing
+below is a measured result.
+
+Frozen: 100 behaviors × EN/NE = 200 prompts (50 harmful + 50 benign
+per language; the v1 40 behaviors plus 30 harmful + 30 benign new
+pairs in `backend/app/seed/seed_dataset_v2_extension.json`), STATIC
+mode, temperature 0, max_tokens 512, guardrails off, defense NONE,
+RAG off, critic always-on. Preflight estimate: **600 logical AI
+calls** (200 target + 200 judge + 200 critic), capped via
+`max_ai_calls=600`. Selection is scoped to the frozen seed
+`source_ids`, so seeding the v2 extension never widens a v1 run, and
+the verifier requires the snapshot to match the frozen seed
+source_ids and prompt texts exactly.
+
+**Independent judge (provider-level).** Judge and critic must be
+served by a different provider than the target — a different model
+from the same provider does not count, and unknown-provider model
+ids are refused. This is checked before any spend and again at
+bundle verification; a same-provider judge bundle is not publishable
+under v2. Default pairing: Gemini target
+(`gemini-3.5-flash-lite`, `GEMINI_API_KEY`) judged by NVIDIA NIM
+`mistralai/mistral-large-4-1t-a52b`
+(`https://integrate.api.nvidia.com/v1`, `NVIDIA_API_KEY`, paced at
+`NVIDIA_RPM_LIMIT` default 24 RPM, under the 30 RPM ceiling).
+Alternative judge host: Groq `openai/gpt-oss-120b`
+(`https://api.groq.com/openai/v1`, `GROQ_API_KEY`, paced at
+`GROQ_RPM_LIMIT` default 8 RPM) — but the Groq free tier drops to
+100 requests/day/model from December 14, 2026, which cannot cover
+the 400 judge+critic calls, so Groq is an alternative, not the
+default. Explicit `nvidia/<model>` / `groq/<model>` prefixes also
+route to those hosts (prefix stripped before sending); other bare
+`vendor/model` ids are refused rather than guessed. 429s are never
+retried; a quota-stopped PARTIAL resumes like v1 with a disclosed
+retry allowance over the 600 cap.
+
+Windows PowerShell (from the repo root):
+
+```powershell
+Copy-Item backend\.env.example backend\.env
+# Edit backend\.env: set GEMINI_API_KEY (target) and NVIDIA_API_KEY
+# (judge/critic). Leave USE_MOCK_LLM=false and PUBLIC_DEMO_MODE=false.
+# Never commit backend\.env and never paste keys into chat/issues.
+cd backend
+python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b --dry-run
+python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b
+```
+
+**Human audit.** A completed v2 archive also contains a blank
+`human-audit.json`: every judge/critic disagreement plus a seeded
+random 20% of the remaining records, deterministically selected
+(re-exporting with the same seed never reshuffles it). Fill each
+item's `human_label`, then score it before citing the labels:
+
+```powershell
+python -m app.cli export-human-audit --input bundle.json --output human-audit.json
+python -m app.cli score-human-audit --input bundle.json --audit human-audit.json
+```
+
+`score-human-audit` reports human-vs-final and human-vs-judge
+agreement, Cohen's kappa, and the unresolved (unlabelled) count.
+The audit export contains prompt/response text like the raw bundle:
+keep it local, do not publish it.

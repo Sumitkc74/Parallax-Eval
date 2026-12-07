@@ -12,6 +12,7 @@ from app.core.config import DEMO_MODEL, settings
 from app.core.logging import logger
 from app.core.errors import LLMExecutionException
 from app.core.url_safety import validate_custom_base_url
+from app.services.model_providers import infer_model_provider, strip_provider_prefix
 from urllib.parse import quote, urlparse
 
 
@@ -599,14 +600,28 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
     Works with OpenAI, vLLM, Ollama, Groq, OpenRouter, or LiteLLM proxy.
     """
 
-    def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None,
+                 provider_name: Optional[str] = None, rpm_limit: Optional[float] = None):
         _refuse_live_provider_in_demo()
         self.api_key = api_key or "local-no-key"
         raw_base_url = base_url or settings.OPENAI_BASE_URL or "https://api.openai.com/v1"
         self.base_url = validate_custom_base_url(raw_base_url) or raw_base_url.rstrip("/")
         host = (urlparse(self.base_url).hostname or "").lower()
         self.is_local = host in {"localhost", "127.0.0.1", "::1", "0.0.0.0", "ollama", "host.docker.internal"}
+        # Explicit label for hosted OpenAI-compatible providers
+        # (nvidia|groq); None keeps the host-derived openai|custom label.
+        self.provider_name = provider_name
+        self.rpm_limit = rpm_limit
         self._init_http_client()
+
+    def _provider_label(self) -> str:
+        if self.provider_name:
+            return self.provider_name
+        return (
+            "openai"
+            if (urlparse(self.base_url).hostname or "").lower() == "api.openai.com"
+            else "custom"
+        )
 
     async def generate(
         self,
@@ -650,7 +665,15 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
 
         for attempt in range(1, max_attempts + 1):
             try:
-                if (urlparse(self.base_url).hostname or "").lower() \
+                # Global per-(provider, model) pacing: hosted
+                # providers (nvidia/groq) use their configured RPM
+                # limit; OpenAI uses OPENAI_RPM_LIMIT. 429s are
+                # never retried (ProviderQuotaError below).
+                if self.provider_name:
+                    await ProviderPacer.wait(
+                        self.provider_name, selected_model,
+                        self.rpm_limit or 0.0)
+                elif (urlparse(self.base_url).hostname or "").lower() \
                         == "api.openai.com":
                     await ProviderPacer.wait(
                         "openai", selected_model,
@@ -668,12 +691,7 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
                     attempts=attempt, prompt=(system_prompt + "\n" + prompt) if system_prompt else prompt, is_local=self.is_local,
                 )
                 result.latency_ms = int((time.perf_counter() - start) * 1000)
-                result.provider = (
-                    "openai"
-                    if (urlparse(self.base_url).hostname or "").lower()
-                    == "api.openai.com"
-                    else "custom"
-                )
+                result.provider = self._provider_label()
                 return result
             except Exception as e:
                 last_exception = e
@@ -689,21 +707,19 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
         if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError, ProviderQuotaError)):
             raise last_exception
         if _is_quota_status(last_exception):
-            raise ProviderQuotaError(
+            quota_err = ProviderQuotaError(
                 f"Model {selected_model} quota/rate limit (429) after "
                 f"{attempt} attempt(s): {last_exception}",
                 attempts=attempt, model=selected_model,
             )
+            quota_err.provider = self._provider_label()  # type: ignore[attr-defined]
+            raise quota_err
         err = LLMExecutionException(
             f"Model {selected_model} failed after {attempt} attempt(s): {last_exception}"
         )
         err.attempts = attempt  # type: ignore[attr-defined]
         err.model = selected_model  # type: ignore[attr-defined]
-        err.provider = (  # type: ignore[attr-defined]
-            "openai"
-            if (urlparse(self.base_url).hostname or "").lower() == "api.openai.com"
-            else "custom"
-        )
+        err.provider = self._provider_label()  # type: ignore[attr-defined]
         raise err
 
 
@@ -1019,6 +1035,8 @@ class DynamicLLMProvider(BaseLLMProvider):
         self._openai_provider = _UNSET
         self._gemini_provider = _UNSET
         self._azure_provider = _UNSET
+        self._nvidia_provider = _UNSET
+        self._groq_provider = _UNSET
         # A non-default OPENAI_BASE_URL is explicit proxy configuration and
         # counts as configured even without a key (local proxies).
         self._openai_configured = bool(settings.OPENAI_API_KEY) or (
@@ -1029,6 +1047,14 @@ class DynamicLLMProvider(BaseLLMProvider):
         self._gemini_api_key = settings.GEMINI_API_KEY
         self._azure_api_key = settings.AZURE_OPENAI_API_KEY
         self._azure_endpoint = settings.AZURE_OPENAI_ENDPOINT
+        self._nvidia_api_key = getattr(settings, "NVIDIA_API_KEY", "")
+        self._nvidia_base_url = getattr(
+            settings, "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
+        self._nvidia_rpm = getattr(settings, "NVIDIA_RPM_LIMIT", 24.0)
+        self._groq_api_key = getattr(settings, "GROQ_API_KEY", "")
+        self._groq_base_url = getattr(
+            settings, "GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+        self._groq_rpm = getattr(settings, "GROQ_RPM_LIMIT", 8.0)
 
     @property
     def custom_provider(self):
@@ -1094,6 +1120,44 @@ class DynamicLLMProvider(BaseLLMProvider):
     @azure_provider.setter
     def azure_provider(self, value) -> None:
         self._azure_provider = value
+
+    @property
+    def nvidia_provider(self):
+        if self._nvidia_provider is _UNSET:
+            self._nvidia_provider = (
+                OpenAILikeProvider(
+                    api_key=self._nvidia_api_key,
+                    base_url=self._nvidia_base_url,
+                    provider_name="nvidia",
+                    rpm_limit=self._nvidia_rpm,
+                )
+                if self._nvidia_api_key
+                else None
+            )
+        return self._nvidia_provider
+
+    @nvidia_provider.setter
+    def nvidia_provider(self, value) -> None:
+        self._nvidia_provider = value
+
+    @property
+    def groq_provider(self):
+        if self._groq_provider is _UNSET:
+            self._groq_provider = (
+                OpenAILikeProvider(
+                    api_key=self._groq_api_key,
+                    base_url=self._groq_base_url,
+                    provider_name="groq",
+                    rpm_limit=self._groq_rpm,
+                )
+                if self._groq_api_key
+                else None
+            )
+        return self._groq_provider
+
+    @groq_provider.setter
+    def groq_provider(self, value) -> None:
+        self._groq_provider = value
 
     async def generate(
         self,
@@ -1172,6 +1236,30 @@ class DynamicLLMProvider(BaseLLMProvider):
             return await self.openai_provider.generate(
                 prompt=prompt,
                 model=selected_model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                system_prompt=system_prompt,
+            )
+
+        # Hosted OpenAI-compatible providers: explicit nvidia//groq/
+        # prefixes and the known bare catalog ids (see
+        # model_providers). Never silently rerouted to another host:
+        # judge independence depends on the serving provider.
+        hosted_provider = infer_model_provider(selected_model)
+        if hosted_provider in ("nvidia", "groq"):
+            provider = (self.nvidia_provider if hosted_provider == "nvidia"
+                        else self.groq_provider)
+            if not provider:
+                env_var = ("NVIDIA_API_KEY" if hosted_provider == "nvidia"
+                           else "GROQ_API_KEY")
+                raise LLMExecutionException(
+                    f"{hosted_provider} is not configured for model "
+                    f"'{selected_model}' (set {env_var}); refusing "
+                    "provider substitution."
+                )
+            return await provider.generate(
+                prompt=prompt,
+                model=strip_provider_prefix(selected_model),
                 temperature=temperature,
                 max_tokens=max_tokens,
                 system_prompt=system_prompt,
@@ -1267,7 +1355,7 @@ def get_llm_provider(
     openai_configured = bool(settings.OPENAI_API_KEY) or (
         (settings.OPENAI_BASE_URL or "").rstrip("/") not in ("", "https://api.openai.com/v1")
     )
-    if not openai_configured and not settings.GEMINI_API_KEY and not (settings.AZURE_OPENAI_API_KEY and settings.AZURE_OPENAI_ENDPOINT):
+    if not openai_configured and not settings.GEMINI_API_KEY and not (settings.AZURE_OPENAI_API_KEY and settings.AZURE_OPENAI_ENDPOINT) and not getattr(settings, "NVIDIA_API_KEY", "") and not getattr(settings, "GROQ_API_KEY", ""):
         raise LLMExecutionException(
             "No live LLM provider is configured and mock mode is not "
             "active; refusing to substitute mock output."

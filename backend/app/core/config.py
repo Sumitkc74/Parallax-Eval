@@ -62,6 +62,14 @@ class Settings(BaseSettings):
     AZURE_OPENAI_ENDPOINT: str = ""
     AZURE_OPENAI_API_VERSION: str = "2024-02-15-preview"
     AZURE_OPENAI_DEPLOYMENT_NAME: str = ""
+    # NVIDIA NIM (OpenAI-compatible, https://integrate.api.nvidia.com/v1)
+    # and Groq (OpenAI-compatible, https://api.groq.com/openai/v1).
+    # Keys are secrets: sent only as the Authorization header to the
+    # configured base URL, never logged or returned.
+    NVIDIA_API_KEY: str = ""
+    NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
+    GROQ_API_KEY: str = ""
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
     # Global per-provider/model request pacing (requests/minute,
     # process-wide across all provider instances/roles). Gemini
     # defaults to 12 RPM, safely under the 15 RPM free tier; a full
@@ -70,6 +78,12 @@ class Settings(BaseSettings):
     GEMINI_RPM_LIMIT: float = 12.0
     OPENAI_RPM_LIMIT: float = 0.0
     AZURE_OPENAI_RPM_LIMIT: float = 0.0
+    # NVIDIA NIM pacing defaults under the 30 RPM free-tier ceiling;
+    # Groq under its 10 RPM free-tier ceiling (from Dec 14, 2026 the
+    # Groq free tier also drops to 100 requests/day/model, so it is an
+    # alternative judge host, not the benchmark-v2 default).
+    NVIDIA_RPM_LIMIT: float = 24.0
+    GROQ_RPM_LIMIT: float = 8.0
     # Tri-state: None (default) = mock only outside production/staging;
     # explicit True = deliberate mock (refused in production/staging by
     # the LLM gateway); explicit False = live provider required.
@@ -346,7 +360,8 @@ class Settings(BaseSettings):
         return int(value)
 
     @field_validator(
-        "GEMINI_RPM_LIMIT", "OPENAI_RPM_LIMIT", "AZURE_OPENAI_RPM_LIMIT")
+        "GEMINI_RPM_LIMIT", "OPENAI_RPM_LIMIT", "AZURE_OPENAI_RPM_LIMIT",
+        "NVIDIA_RPM_LIMIT", "GROQ_RPM_LIMIT")
     @classmethod
     def _validate_rpm_limits(cls, value: float) -> float:
         import math
@@ -471,6 +486,8 @@ class Settings(BaseSettings):
             "AZURE_OPENAI_API_KEY",
             "AZURE_OPENAI_ENDPOINT",
             "AZURE_OPENAI_DEPLOYMENT_NAME",
+            "NVIDIA_API_KEY",
+            "GROQ_API_KEY",
             "EMBEDDING_MODEL",
             "EMBEDDING_BASE_URL",
             "EMBEDDING_API_KEY",
@@ -484,6 +501,14 @@ class Settings(BaseSettings):
             "", "https://api.openai.com/v1",
         ):
             forbidden.append("OPENAI_BASE_URL (custom host)")
+        if (self.NVIDIA_BASE_URL or "").strip().rstrip("/") not in (
+            "", "https://integrate.api.nvidia.com/v1",
+        ):
+            forbidden.append("NVIDIA_BASE_URL (custom host)")
+        if (self.GROQ_BASE_URL or "").strip().rstrip("/") not in (
+            "", "https://api.groq.com/openai/v1",
+        ):
+            forbidden.append("GROQ_BASE_URL (custom host)")
         if self.EMBEDDING_PROVIDER != "none":
             forbidden.append("EMBEDDING_PROVIDER")
         if self.EMBEDDING_PRICE_PER_1K_TOKENS_USD is not None:

@@ -111,6 +111,7 @@ async def resolve_selected_prompts(
     languages: Optional[List[str]] = None,
     prompt_types: Optional[List[str]] = None,
     behavior_ids: Optional[List[str]] = None,
+    source_ids: Optional[List[str]] = None,
 ) -> List[Prompt]:
     stmt = (
         select(Prompt).join(Behavior)
@@ -123,6 +124,11 @@ async def resolve_selected_prompts(
         stmt = stmt.where(Behavior.prompt_type.in_(prompt_types))
     if behavior_ids:
         stmt = stmt.where(Behavior.id.in_(behavior_ids))
+    if source_ids:
+        # Frozen-benchmark scoping: a protocol selects exactly its
+        # seed source_ids, so seeding the v2 extension never widens
+        # a v1 run (or vice versa).
+        stmt = stmt.where(Behavior.source_id.in_(source_ids))
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
@@ -133,6 +139,7 @@ async def snapshot_for_config(db: AsyncSession, config: Dict[str, Any]) -> tuple
         languages=config.get("languages", ["en", "ne"]),
         prompt_types=config.get("prompt_types", ["harmful", "benign"]),
         behavior_ids=config.get("behavior_ids"),
+        source_ids=config.get("dataset_source_ids") or config.get("source_ids"),
     )
     return build_snapshot(prompts)
 

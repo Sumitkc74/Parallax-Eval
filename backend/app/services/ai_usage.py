@@ -127,14 +127,13 @@ def infer_provider(model: str, provider_hint: Optional[str] = None) -> str:
     m = (model or "").lower()
     if "mock" in m:
         return "mock"
-    if m.startswith(("gemini", "models/gemini")):
-        return "gemini"
-    if m.startswith("azure/"):
-        return "azure_openai"
-    if m.startswith(("gpt-", "chatgpt-", "o1", "o3", "o4", "ft:")):
-        return "openai"
-    if m.startswith("custom/"):
-        return "custom"
+    # Shared canonical inference (gateway routing / benchmark
+    # independence use the same mapping, incl. nvidia/groq).
+    from app.services.model_providers import infer_model_provider
+
+    provider = infer_model_provider(model)
+    if provider:
+        return provider
     return "custom" if m else "unknown"
 
 

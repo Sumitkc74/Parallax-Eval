@@ -69,11 +69,20 @@ services:
       - DEFAULT_JUDGE_MODEL=${DEFAULT_JUDGE_MODEL:-gpt-4o-mini}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      - GEMINI_RPM_LIMIT=${GEMINI_RPM_LIMIT:-12}
+      - OPENAI_RPM_LIMIT=${OPENAI_RPM_LIMIT:-0}
+      - AZURE_OPENAI_RPM_LIMIT=${AZURE_OPENAI_RPM_LIMIT:-0}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY:-}
       - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT:-}
       - AZURE_OPENAI_API_VERSION=${AZURE_OPENAI_API_VERSION:-2024-02-15-preview}
       - AZURE_OPENAI_DEPLOYMENT_NAME=${AZURE_OPENAI_DEPLOYMENT_NAME:-}
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
+      - NVIDIA_BASE_URL=${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      - NVIDIA_RPM_LIMIT=${NVIDIA_RPM_LIMIT:-24}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GROQ_BASE_URL=${GROQ_BASE_URL:-https://api.groq.com/openai/v1}
+      - GROQ_RPM_LIMIT=${GROQ_RPM_LIMIT:-8}
       # Compose cannot forward "unset", so this defaults to false
       # (redacted), matching the production env-dependent default.
       # Set true explicitly to retain raw pre-guardrail responses.

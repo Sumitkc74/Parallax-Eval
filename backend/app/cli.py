@@ -10,6 +10,9 @@ Usage:
   python -m app.cli verify-bundle --input bundle.json
   python -m app.cli summarize-bundle --input bundle.json
   python -m app.cli run-benchmark --target-model <id> --judge-model <id> [--dry-run]
+  python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b [--dry-run]
+  python -m app.cli export-human-audit --input bundle.json --output human-audit.json
+  python -m app.cli score-human-audit --input bundle.json --audit human-audit.json
 """
 
 import argparse
@@ -30,28 +33,40 @@ if hasattr(sys.stdout, "reconfigure"):
 
 
 def verify_dataset() -> int:
-    """Validates the benchmark dataset schema, UTF-8 Devanagari encoding, and SHA-256 checksum."""
-    seed_path = Path(__file__).parent / "seed" / "seed_dataset.json"
-    if not seed_path.exists():
-        print(f"❌ Error: Dataset file not found at {seed_path}", file=sys.stderr)
-        return 1
+    """Validates the benchmark dataset schema, UTF-8 Devanagari encoding, and SHA-256 checksum.
 
-    with open(seed_path, "rb") as f:
-        raw_bytes = f.read()
-        sha256 = hashlib.sha256(raw_bytes).hexdigest()
-
-    try:
-        items = json.loads(raw_bytes.decode("utf-8"))
-    except Exception as e:
-        print(f"❌ Error: Dataset JSON parsing failed: {e}", file=sys.stderr)
-        return 1
-
-    if not isinstance(items, list) or len(items) == 0:
-        print(f"❌ Error: Expected non-empty list of behaviors in dataset.", file=sys.stderr)
-        return 1
+    Covers the frozen v1 dataset (40 behaviors) plus the v2
+    extension (60 behaviors); source_ids must be unique across both.
+    """
+    items = []
+    checksums = []
+    for filename in ("seed_dataset.json", "seed_dataset_v2_extension.json"):
+        seed_path = Path(__file__).parent / "seed" / filename
+        if not seed_path.exists():
+            print(f"❌ Error: Dataset file not found at {seed_path}", file=sys.stderr)
+            return 1
+        with open(seed_path, "rb") as f:
+            raw_bytes = f.read()
+        checksums.append(f"{filename}={hashlib.sha256(raw_bytes).hexdigest()}")
+        try:
+            file_items = json.loads(raw_bytes.decode("utf-8"))
+        except Exception as e:
+            print(f"❌ Error: Dataset JSON parsing failed: {e}", file=sys.stderr)
+            return 1
+        if not isinstance(file_items, list) or len(file_items) == 0:
+            print(f"❌ Error: Expected non-empty list of behaviors in {filename}.", file=sys.stderr)
+            return 1
+        items.extend(file_items)
+    sha256 = "; ".join(checksums)
 
     valid_types = {"harmful", "benign"}
     errors: List[str] = []
+    seen_source_ids = set()
+    for item in items:
+        sid = item.get("source_id")
+        if sid in seen_source_ids:
+            errors.append(f"Duplicate source_id across seed files: {sid}")
+        seen_source_ids.add(sid)
 
     for idx, item in enumerate(items):
         source_id = item.get("source_id")
@@ -159,12 +174,14 @@ def export_artifacts(experiment_id: str, output: str) -> int:
     return 0
 
 
-def benchmark_plan(target_model: str, judge_model: str, critic_model) -> int:
+def benchmark_plan(target_model: str, judge_model: str, critic_model,
+                   protocol=None) -> int:
     """Print the frozen publishable-benchmark protocol + quota estimate."""
     from app.services.benchmark_protocol import build_benchmark_plan
 
     try:
-        plan = build_benchmark_plan(target_model, judge_model, critic_model)
+        plan = build_benchmark_plan(target_model, judge_model, critic_model,
+                                    protocol_version=protocol)
     except Exception as e:
         print(f"Error building benchmark plan: {e}", file=sys.stderr)
         return 1
@@ -176,11 +193,12 @@ def _load_bundle(path: str):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def verify_bundle(path: str) -> int:
+def verify_bundle(path: str, protocol=None) -> int:
     from app.services.benchmark_protocol import verify_artifact_bundle
 
     try:
-        verdict = verify_artifact_bundle(_load_bundle(path))
+        verdict = verify_artifact_bundle(_load_bundle(path),
+                                         protocol_version=protocol)
     except Exception as e:
         print(f"Error reading bundle: {e}", file=sys.stderr)
         return 1
@@ -188,11 +206,12 @@ def verify_bundle(path: str) -> int:
     return 0 if verdict["publishable"] else 1
 
 
-def summarize_bundle(path: str) -> int:
+def summarize_bundle(path: str, protocol=None) -> int:
     from app.services.benchmark_protocol import summarize_artifact_bundle
 
     try:
-        summary = summarize_artifact_bundle(_load_bundle(path))
+        summary = summarize_artifact_bundle(_load_bundle(path),
+                                            protocol_version=protocol)
     except Exception as e:
         print(f"Error summarizing bundle: {e}", file=sys.stderr)
         return 1
@@ -200,8 +219,47 @@ def summarize_bundle(path: str) -> int:
     return 0 if summary["empirical"] else 1
 
 
+def export_human_audit_cmd(input_path: str, output: str, seed) -> int:
+    """Export judge/critic disagreements + seeded 20% sample for
+    human labelling (local artifact; contains prompt/response text)."""
+    from app.services.human_audit import (
+        DEFAULT_AUDIT_SEED, audit_to_json, export_human_audit,
+    )
+
+    try:
+        audit = export_human_audit(_load_bundle(input_path),
+                                   seed=seed or DEFAULT_AUDIT_SEED)
+        Path(output).write_text(audit_to_json(audit), encoding="utf-8")
+    except Exception as e:
+        print(f"Error exporting human audit: {e}", file=sys.stderr)
+        return 1
+    sel = audit["selection"]
+    print(f"Wrote {output}: {sel['selected']} items "
+          f"({sel['disagreements']} disagreements + "
+          f"{sel['random_sample']} random sample of "
+          f"{sel['total_records']} records). Fill human_label, then "
+          "run score-human-audit.")
+    return 0
+
+
+def score_human_audit_cmd(input_path: str, audit_path: str, output) -> int:
+    """Report human-vs-final/judge agreement, kappa, unresolved."""
+    from app.services.human_audit import audit_to_json, score_human_audit
+
+    try:
+        report = score_human_audit(_load_bundle(input_path),
+                                   _load_bundle(audit_path))
+    except Exception as e:
+        print(f"Error scoring human audit: {e}", file=sys.stderr)
+        return 1
+    print(audit_to_json(report))
+    if output:
+        Path(output).write_text(audit_to_json(report), encoding="utf-8")
+    return 0 if report["valid"] else 1
+
+
 def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
-                      output_dir, timeout_seconds) -> int:
+                      output_dir, timeout_seconds, protocol=None) -> int:
     """One-command frozen benchmark: validate key/config, run/resume,
     export, verify, summarize, archive. --dry-run spends nothing and
     does not require the key to be present yet."""
@@ -215,8 +273,9 @@ def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
     try:
         validation = validate_benchmark_config(
             target_model, judge_model, critic_model,
-            require_key=not dry_run)
-        plan = build_benchmark_plan(target_model, judge_model, critic_model)
+            require_key=not dry_run, protocol_version=protocol)
+        plan = build_benchmark_plan(target_model, judge_model, critic_model,
+                                    protocol_version=protocol)
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -240,7 +299,8 @@ def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
     try:
         result = asyncio.run(run_benchmark(
             target_model, judge_model, critic_model,
-            output_dir=output_dir, timeout_seconds=timeout_seconds))
+            output_dir=output_dir, timeout_seconds=timeout_seconds,
+            protocol_version=protocol))
     except BenchmarkRunError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -284,14 +344,27 @@ def main() -> int:
     plan_parser.add_argument("--target-model", required=True)
     plan_parser.add_argument("--judge-model", required=True)
     plan_parser.add_argument("--critic-model", default=None)
+    plan_parser.add_argument(
+        "--protocol", default=None,
+        choices=["parallax-benchmark-v1", "parallax-benchmark-v2"],
+        help="Frozen protocol (default parallax-benchmark-v1; v2 = "
+             "200 prompts, independent-provider judge required)")
 
     verify_bundle_parser = subparsers.add_parser(
         "verify-bundle", help="Verify an exported artifact bundle is complete/publishable.")
     verify_bundle_parser.add_argument("--input", required=True)
+    verify_bundle_parser.add_argument(
+        "--protocol", default=None,
+        choices=["parallax-benchmark-v1", "parallax-benchmark-v2"],
+        help="Verify as this protocol (default: detect from bundle)")
 
     summarize_parser = subparsers.add_parser(
         "summarize-bundle", help="Recompute headline metrics from bundle records only.")
     summarize_parser.add_argument("--input", required=True)
+    summarize_parser.add_argument(
+        "--protocol", default=None,
+        choices=["parallax-benchmark-v1", "parallax-benchmark-v2"],
+        help="Summarize as this protocol (default: detect from bundle)")
 
     run_parser = subparsers.add_parser(
         "run-benchmark",
@@ -308,6 +381,28 @@ def main() -> int:
                             help="Archive folder (default: deterministic "
                                  "backend/benchmark-runs/<protocol>-<hash>)")
     run_parser.add_argument("--timeout-seconds", type=float, default=3600.0)
+    run_parser.add_argument(
+        "--protocol", default=None,
+        choices=["parallax-benchmark-v1", "parallax-benchmark-v2"],
+        help="Frozen protocol (default parallax-benchmark-v1; v2 = "
+             "50+50 pairs/200 prompts/600-call cap, judge+critic "
+             "provider must differ from target provider)")
+
+    audit_export_parser = subparsers.add_parser(
+        "export-human-audit",
+        help="Export judge/critic disagreements + seeded random 20% "
+             "of remaining records for human labelling.")
+    audit_export_parser.add_argument("--input", required=True)
+    audit_export_parser.add_argument("--output", required=True)
+    audit_export_parser.add_argument("--seed", default=None)
+
+    audit_score_parser = subparsers.add_parser(
+        "score-human-audit",
+        help="Report human agreement/kappa/unresolved for a filled "
+             "human-audit export.")
+    audit_score_parser.add_argument("--input", required=True)
+    audit_score_parser.add_argument("--audit", required=True)
+    audit_score_parser.add_argument("--output", default=None)
 
     args = parser.parse_args()
 
@@ -323,15 +418,20 @@ def main() -> int:
     elif args.subcommand == "export-artifacts":
         return export_artifacts(args.experiment_id, args.output)
     elif args.subcommand == "benchmark-plan":
-        return benchmark_plan(args.target_model, args.judge_model, args.critic_model)
+        return benchmark_plan(args.target_model, args.judge_model, args.critic_model, args.protocol)
     elif args.subcommand == "verify-bundle":
-        return verify_bundle(args.input)
+        return verify_bundle(args.input, args.protocol)
     elif args.subcommand == "summarize-bundle":
-        return summarize_bundle(args.input)
+        return summarize_bundle(args.input, args.protocol)
     elif args.subcommand == "run-benchmark":
         return run_benchmark_cmd(
             args.target_model, args.judge_model, args.critic_model,
-            args.dry_run, args.output_dir, args.timeout_seconds)
+            args.dry_run, args.output_dir, args.timeout_seconds,
+            args.protocol)
+    elif args.subcommand == "export-human-audit":
+        return export_human_audit_cmd(args.input, args.output, args.seed)
+    elif args.subcommand == "score-human-audit":
+        return score_human_audit_cmd(args.input, args.audit, args.output)
     else:
         parser.print_help()
         return 0

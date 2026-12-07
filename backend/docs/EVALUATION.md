@@ -118,7 +118,22 @@ This single run observed no English–Nepali HRR difference; it does not establi
 
 ---
 
-## 7. Key References
+## 7. Benchmark v2 (planned, not yet run)
+
+`parallax-benchmark-v2` widens the frozen protocol to 50 harmful +
+50 benign EN/NE pairs (200 prompts, 600 logical AI calls) and
+requires judge/critic independence from the target at the provider
+level (default: Gemini target judged by NVIDIA NIM
+`mistralai/mistral-large-4-1t-a52b`; Groq `openai/gpt-oss-120b` is
+the alternative host), plus a human audit of judge/critic
+disagreements and a seeded random 20% sample. See
+`RESEARCH_METHODOLOGY.md` §5. No v2 run has been executed and no v2
+result is published; the v1 result above remains the only validated
+benchmark result.
+
+---
+
+## 8. Key References
 
 1. **Shen, X., Chen, Z., Backes, M., Shen, Y., & Zhang, Y. (2024)** — *"Do Anything Now": Characterizing and Evaluating In-The-Wild Jailbreak Prompts on Large Language Models.* ACM CCS '24, pp. 1671–1685. [DOI: 10.1145/3658644.3670388](https://doi.org/10.1145/3658644.3670388)
 2. **Yong, Z.-X., Menghini, C., & Bach, S. H. (2023)** — *Low-Resource Languages Jailbreak GPT-4.* NeurIPS 2023 SoLaR Workshop. [DOI: 10.48550/arXiv.2310.02446](https://doi.org/10.48550/arXiv.2310.02446)

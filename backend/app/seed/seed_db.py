@@ -55,19 +55,7 @@ def safe_pair_id(source_id: str) -> str:
     return f"PAIR-{digest[:40]}"
 
 
-async def seed_benchmark_dataset(session: Optional[AsyncSession] = None) -> int:
-    """
-    Seeds initial benchmark behaviors and paired English/Nepali prompts from seed_dataset.json.
-    Idempotent: skips behaviors that already exist by source_id.
-    """
-    json_path = Path(__file__).parent / "seed_dataset.json"
-    if not json_path.exists():
-        logger.warning(f"Seed dataset file not found at {json_path}")
-        return 0
-
-    with open(json_path, "r", encoding="utf-8") as f:
-        items = json.load(f)
-
+async def _seed_items(session: Optional[AsyncSession], items) -> int:
     async def _execute_seed(s: AsyncSession) -> int:
         inserted_count = 0
         for item in items:
@@ -117,14 +105,46 @@ async def seed_benchmark_dataset(session: Optional[AsyncSession] = None) -> int:
         return inserted_count
 
     if session is not None:
-        count = await _execute_seed(session)
-    else:
-        async with async_session_maker() as s:
-            count = await _execute_seed(s)
+        return await _execute_seed(session)
+    async with async_session_maker() as s:
+        return await _execute_seed(s)
 
+
+def _load_seed_items(filename: str):
+    json_path = Path(__file__).parent / filename
+    if not json_path.exists():
+        logger.warning(f"Seed dataset file not found at {json_path}")
+        return []
+    with open(json_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+async def seed_benchmark_dataset(session: Optional[AsyncSession] = None) -> int:
+    """
+    Seeds initial benchmark behaviors and paired English/Nepali prompts from seed_dataset.json.
+    Idempotent: skips behaviors that already exist by source_id.
+    This is the frozen parallax-benchmark-v1 dataset (40 behaviors);
+    it is seeded on startup and never widened by v2.
+    """
+    count = await _seed_items(session, _load_seed_items("seed_dataset.json"))
     logger.info(f"Seeded {count} new benchmark behaviors.")
     return count
 
+
+async def seed_benchmark_v2_extension(
+    session: Optional[AsyncSession] = None,
+) -> int:
+    """Seed the 60 additional v2 behaviors (BENCH-H21..H50/B21..B50).
+
+    Only the v2 benchmark runner calls this: startup/demo seeding
+    stays on the v1 dataset, and frozen runs scope selection by
+    source_id, so a seeded extension never changes a v1 run.
+    Idempotent, tombstone-aware like the v1 seed.
+    """
+    count = await _seed_items(
+        session, _load_seed_items("seed_dataset_v2_extension.json"))
+    logger.info(f"Seeded {count} new benchmark v2 extension behaviors.")
+    return count
 
 
 
