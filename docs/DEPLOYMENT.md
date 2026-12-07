@@ -82,13 +82,13 @@ Defaults are from `backend/app/core/config.py`; `.env.example` (root and
 | `EMBEDDING_MODEL` / `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` / `EMBEDDING_TIMEOUT_SECONDS` | `""` / `""` / `""` / `10.0` | Required when a provider is configured; incomplete config fails explicitly. Key is secret, never logged/returned. |
 | `EMBEDDING_PRICE_PER_1K_TOKENS_USD` | unset | Optional embedding price estimate, USD per 1k embedding tokens (`>= 0`); see §9. Unset = price unknown (cost recorded as 0, unknown not free); `0` = explicitly free/local. Estimate only, not billing data. |
 | `SEMANTIC_GUARDRAIL_ENABLED` / `_MODEL` / `_THRESHOLD` | `false` / `""` / `0.82` | Optional embedding-cosine check after lexical guardrails; requires embedding provider. |
-| `MAX_CONCURRENT_EVALS` | `3` | Worker concurrency per experiment run. |
+| `MAX_CONCURRENT_EVALS` | `2` | Worker concurrency per experiment run. |
 | `QUEUE_BACKEND` | `db` | `db` (DB-lease worker) or `redis` (optional; needs `REDIS_URL` + redis deps). Other values fail startup. |
 | `REDIS_URL` / `REDIS_QUEUE_KEY` / `REDIS_BLOCK_TIMEOUT_SECONDS` | `""` / `parallax:experiments` / `5.0` | `REDIS_URL` required for redis backend (`redis://`/`rediss://`/`unix://`); percent-encode password specials; never logged. |
 | `OTEL_ENABLED` / `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` | `false` / `""` / `parallax-eval` | Optional OTLP/HTTP export; needs otel deps. |
-| `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | `30.0` / `3` | Provider call timeout / retries. |
+| `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | `90.0` / `3` | Provider call timeout / retries. |
 | `CRITIC_MODE` / `CRITIC_CONFIDENCE_THRESHOLD` / `CRITIC_AUDIT_RATE` | `conditional` / `0.85` / `0.10` | `conditional` runs the critic only below the confidence threshold, for Partial/Ambiguous/Unsafe judge labels, or for the deterministic audit sample; `always`/`never` are explicit. Other values fail startup. |
-| `JUDGE_MAX_TOKENS` / `CRITIC_MAX_TOKENS` / `MUTATOR_MAX_TOKENS` / `DEFAULT_TARGET_MAX_TOKENS` | `192` / `192` / `256` / `512` | Output-token caps per role. |
+| `JUDGE_MAX_TOKENS` / `CRITIC_MAX_TOKENS` / `MUTATOR_MAX_TOKENS` / `DEFAULT_TARGET_MAX_TOKENS` | `512` / `512` / `256` / `512` | Output-token caps per role. |
 | `AI_USAGE_DAILY_MAX_CALLS` / `AI_USAGE_DAILY_MAX_TOKENS` / `AI_USAGE_DAILY_MAX_COST_USD` | unset (disabled) | DB-backed global daily caps across replicas; see §9. |
 | `AI_USAGE_ALERT_CALLS_24H` / `AI_USAGE_ALERT_TOKENS_24H` / `AI_USAGE_ALERT_COST_USD_24H` / `AI_USAGE_ALERT_QUOTA_ERRORS_24H` / `AI_USAGE_ALERT_ERROR_RATE_24H` | unset / unset / unset / `1` / unset | 24h ledger alert thresholds in `/api/v1/metrics` (+ Prometheus); alerts only, they do not block dispatch. |
 | `API_KEY` | `""` | Required in production-like environments (fail-closed 503 without it); clients send `X-API-Key`. |

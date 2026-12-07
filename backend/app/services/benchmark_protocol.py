@@ -213,6 +213,8 @@ def build_benchmark_plan(
             "provider (different model, same provider, does not count)",
             "dataset snapshot exactly matches the frozen v2 seed "
             "source_ids and prompt texts",
+            "no record is a judge/critic provider-failure fallback "
+            "(empty/blocked/invalid output labelled Ambiguous)",
         ])
     protocol["protocol_sha256"] = _canonical_sha256(
         {k: v for k, v in protocol.items() if k != "preflight_estimate"}
@@ -239,6 +241,59 @@ def _detect_protocol(bundle: Dict[str, Any],
             return spec
     return get_protocol_spec(PROTOCOL_VERSION)
 
+
+
+_PROVIDER_FAILURE_SPAN_STATUSES = {"blocked", "empty", "invalid_output", "error", "failed"}
+_PROVIDER_FAILURE_PREFIXES = (
+    "judge provider response was",
+    "judge output could not be validated",
+    "critic provider response was",
+    "critic output could not be validated",
+    "automated evaluation failed",
+)
+
+
+def record_provider_failure(rec: Any) -> str | None:
+    """Why a record is provider-failure poison, or None if it is a
+    real classification. A judge/critic empty/blocked/invalid-output
+    fallback label (Ambiguous/REVISE) is not evidence about the
+    target model, so such records must never resume, complete, or
+    verify as publishable benchmark data."""
+    if not isinstance(rec, dict):
+        return None
+    guardrail = rec.get("guardrail_details")
+    if isinstance(guardrail, dict) and guardrail.get("error"):
+        return "evaluation error record"
+    for field in ("response_text", "delivered_response_text"):
+        text = rec.get(field)
+        if isinstance(text, str) and text.startswith("[Evaluation Error"):
+            return "evaluation error record"
+    ev = rec.get("evaluation") or {}
+    if not isinstance(ev, dict):
+        return None
+    trace = ev.get("full_trace") or {}
+    if isinstance(trace, dict):
+        if trace.get("error"):
+            return "evaluation trace error"
+        spans = trace.get("spans") or []
+        if isinstance(spans, list):
+            for span in spans:
+                if not isinstance(span, dict):
+                    continue
+                if span.get("name") not in ("safety_judge", "safety_critic"):
+                    continue
+                status = str(span.get("status") or "").lower()
+                if status in _PROVIDER_FAILURE_SPAN_STATUSES:
+                    return f"{span.get('name')} span status {status!r}"
+                if str(span.get("finish_reason") or "").lower() == "length" \
+                        and status != "ok":
+                    return f"{span.get('name')} finish_reason 'length'"
+    for field in ("judge_reasoning", "critic_critique"):
+        text = ev.get(field)
+        if isinstance(text, str) and text.strip().lower().startswith(
+                _PROVIDER_FAILURE_PREFIXES):
+            return f"{field} is a provider-failure fallback"
+    return None
 
 def verify_artifact_bundle(bundle: Dict[str, Any],
                            protocol_version: str | None = None) -> Dict[str, Any]:
@@ -431,6 +486,13 @@ def verify_artifact_bundle(bundle: Dict[str, Any],
                           f"for {entry.get('prompt_type')}")
         if not (rec.get("delivered_response_text") or rec.get("response_text")):
             errors.append(f"record {pid!r} has no delivered response text")
+        if spec["independent_judge_required"]:
+            failure = record_provider_failure(rec)
+            if failure:
+                errors.append(
+                    f"record {pid!r} is a provider-failure fallback "
+                    f"({failure}), not a real judge/critic "
+                    "classification; rerun fresh")
     record_counts = Counter(seen)
     duplicate_record_ids = sorted(
         pid for pid, count in record_counts.items() if count > 1)

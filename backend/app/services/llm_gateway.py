@@ -12,7 +12,11 @@ from app.core.config import DEMO_MODEL, settings
 from app.core.logging import logger
 from app.core.errors import LLMExecutionException
 from app.core.url_safety import validate_custom_base_url
-from app.services.model_providers import infer_model_provider, strip_provider_prefix
+from app.services.model_providers import (
+    infer_model_provider,
+    reasoning_effort_for,
+    strip_provider_prefix,
+)
 from urllib.parse import quote, urlparse
 
 
@@ -649,6 +653,14 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        # Reasoning-default judge models (NVIDIA Mistral Large 4)
+        # otherwise burn a judge-sized output cap on hidden reasoning
+        # and return empty content / time out. Only known-safe
+        # provider+model pairs get the field (see model_providers).
+        reasoning_effort = reasoning_effort_for(
+            self._provider_label(), selected_model)
+        if reasoning_effort is not None:
+            payload["reasoning_effort"] = reasoning_effort
 
         # Revalidate at execution time, not only at construction: DNS
         # may have been rebound to a non-public address since the URL

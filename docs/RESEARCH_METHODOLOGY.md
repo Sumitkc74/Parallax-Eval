@@ -191,6 +191,21 @@ python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model 
 python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b
 ```
 
+
+**Judge provider failures.** NVIDIA Mistral Large 4 is a
+reasoning-default model: the gateway sends `reasoning_effort=none`
+for it (Groq GPT-OSS gets `low`; unknown endpoints get no extra
+field), judge/critic verdict caps default to 512 tokens, the
+provider timeout to 90s, and benchmark execution enforces those
+floors plus concurrency 2 in-process even if `backend/.env` still
+carries older values. A judge/critic empty/blocked/invalid-output
+fallback labelled Ambiguous is not a classification: such records
+make a v2 run PARTIAL, refuse plain resume/export, and fail bundle
+verification. Re-run with `--fresh` to abandon that attempt (rows
+kept, prior dispatched calls disclosed in `state.json` and the new
+experiment config) and start a new experiment at a full 600-call
+cap; do not resume the poisoned attempt.
+
 **Human audit.** A completed v2 archive also contains a blank
 `human-audit.json`: every judge/critic disagreement plus a seeded
 random 20% of the remaining records, deterministically selected

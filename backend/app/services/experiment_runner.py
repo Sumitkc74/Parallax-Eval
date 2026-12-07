@@ -50,6 +50,7 @@ from app.services.ai_budget import (
     is_provider_quota_error,
 )
 from app.services.ai_usage import UsageRecorder, monitored, usage_context
+from app.services.benchmark_protocol import record_provider_failure
 from sqlalchemy import func as sa_func
 
 
@@ -966,11 +967,20 @@ async def execute_experiment(
                             ModelResponse.prompt_snapshot,
                             ModelResponse.response_text,
                             ModelResponse.guardrail_details,
+                            AutomatedEvaluation.judge_reasoning,
+                            AutomatedEvaluation.critic_critique,
+                            AutomatedEvaluation.full_trace,
+                        ).outerjoin(
+                            AutomatedEvaluation,
+                            AutomatedEvaluation.response_id == ModelResponse.id,
                         ).where(ModelResponse.experiment_id == experiment_id)
                     )).all()
                     persisted_ids = set()
                     error_ids = set(failed_prompt_ids)
-                    for pid, snap, text, details in persisted_rows:
+                    is_benchmark_v2 = (
+                        (experiment.config or {}).get("benchmark_protocol")
+                        == "parallax-benchmark-v2")
+                    for pid, snap, text, details, judge_r, critic_c, trace in persisted_rows:
                         snap_pid = snap.get("prompt_id") if isinstance(snap, dict) else None
                         identity = snap_pid or pid
                         if identity:
@@ -981,6 +991,19 @@ async def execute_experiment(
                         elif isinstance(text, str) and text.startswith("[Evaluation Error:"):
                             if identity:
                                 error_ids.add(identity)
+                        elif is_benchmark_v2 and identity and record_provider_failure({
+                                "response_text": text,
+                                "guardrail_details": details,
+                                "evaluation": {
+                                    "judge_reasoning": judge_r,
+                                    "critic_critique": critic_c,
+                                    "full_trace": trace,
+                                }}):
+                            # Judge/critic provider-failure fallback
+                            # (empty/blocked/invalid -> Ambiguous) is
+                            # not a classification: PARTIAL, never
+                            # COMPLETED, and --fresh to rerun.
+                            error_ids.add(identity)
                     covered = snapshot_prompt_ids & persisted_ids
                     # Snapshot entries without prompt_id cannot be
                     # verified as covered.

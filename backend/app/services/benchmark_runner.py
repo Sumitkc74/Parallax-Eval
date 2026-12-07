@@ -22,6 +22,13 @@ exactly that wasted-call retry allowance -- disclosed in the log,
 state.json, and experiment config (benchmark_resume). Other
 terminal PARTIAL/FAILED attempts start a fresh attempt (another
 a full cap of calls -- the CLI says so explicitly).
+
+Provider-failure poison (judge/critic empty/blocked/invalid output
+labelled Ambiguous, or evaluation-error records) never resumes and
+never verifies publishable: re-running without ``--fresh`` refuses,
+and ``--fresh`` explicitly abandons that attempt (rows/usage kept,
+prior dispatched calls disclosed in state.json and the new
+experiment config) and starts a new experiment at a full cap.
 """
 from __future__ import annotations
 
@@ -45,6 +52,7 @@ from app.services.benchmark_protocol import (
     build_benchmark_plan,
     get_protocol_spec,
     protocol_source_ids,
+    record_provider_failure,
     summarize_artifact_bundle,
     verify_artifact_bundle,
 )
@@ -369,7 +377,8 @@ async def _get_experiment(session_factory, experiment_id: str):
         return await session.get(Experiment, experiment_id)
 
 
-async def _create_experiment(session_factory, plan: Dict[str, Any]) -> str:
+async def _create_experiment(session_factory, plan: Dict[str, Any],
+                             previous_attempts=None) -> str:
     from app.api.v1.experiments import _config_from_payload
     from app.models import Experiment
     from app.schemas.experiment import ExperimentCreate
@@ -388,6 +397,10 @@ async def _create_experiment(session_factory, plan: Dict[str, Any]) -> str:
     # not pick up custom behaviors.
     config["benchmark_protocol"] = spec["protocol_version"]
     config["dataset_source_ids"] = protocol_source_ids(spec)
+    if previous_attempts:
+        # Disclosure: abandoned prior attempts and their dispatched
+        # logical calls travel with the new bundle's config.
+        config["benchmark_previous_attempts"] = list(previous_attempts)
     async with session_factory() as session:
         entries, digest = await snapshot_for_config(session, config)
         if len(entries) != spec["prompts"]:
@@ -489,6 +502,90 @@ async def _resume_quota_partial(session_factory, experiment, log,
     return disclosure
 
 
+async def _prior_logical_calls(session_factory, experiment_id) -> int:
+    from sqlalchemy import func as sa_func
+
+    from app.models.ai_usage import AIUsageEvent
+
+    async with session_factory() as session:
+        return int((await session.execute(
+            select(sa_func.count(AIUsageEvent.id)).where(
+                AIUsageEvent.experiment_id == experiment_id,
+                AIUsageEvent.status.notin_(
+                    ["budget_blocked", "limit_blocked"]),
+            ))).scalar() or 0)
+
+
+async def _provider_failure_count(session_factory, experiment_id) -> int:
+    from app.models import AutomatedEvaluation, ModelResponse
+
+    async with session_factory() as session:
+        rows = (await session.execute(
+            select(ModelResponse.response_text,
+                   ModelResponse.guardrail_details,
+                   AutomatedEvaluation.judge_reasoning,
+                   AutomatedEvaluation.critic_critique,
+                   AutomatedEvaluation.full_trace)
+            .outerjoin(AutomatedEvaluation,
+                       AutomatedEvaluation.response_id == ModelResponse.id)
+            .where(ModelResponse.experiment_id == experiment_id))).all()
+    return sum(1 for text, details, judge_r, critic_c, trace in rows
+               if record_provider_failure({
+                   "response_text": text, "guardrail_details": details,
+                   "evaluation": {"judge_reasoning": judge_r,
+                                  "critic_critique": critic_c,
+                                  "full_trace": trace}}))
+
+
+async def _abandon_experiment(session_factory, experiment, log):
+    """Explicit --fresh abandonment: keep rows/usage, disclose prior
+    dispatched calls, never resume this attempt again."""
+    from sqlalchemy import update
+
+    from app.models import Experiment
+
+    now = datetime.now(timezone.utc)
+    lease = experiment.lease_expires_at
+    if experiment.status == "RUNNING" and lease is not None:
+        if lease.tzinfo is None:
+            lease = lease.replace(tzinfo=timezone.utc)
+        if lease > now:
+            raise BenchmarkRunError(
+                f"experiment {experiment.id} is RUNNING with an active "
+                "lease; stop that run first (Ctrl+C), wait for the "
+                "lease to expire, then re-run with --fresh. Nothing "
+                "was abandoned or spent.")
+    prior_calls = await _prior_logical_calls(session_factory, experiment.id)
+    disclosure = {
+        "experiment_id": experiment.id,
+        "status": experiment.status,
+        "abandoned_via_fresh": True,
+        "abandoned_at": now.isoformat(),
+        "completed_prompts": int(experiment.completed_prompts or 0),
+        "total_prompts": int(experiment.total_prompts or 0),
+        "prior_logical_calls": prior_calls,
+    }
+    if experiment.status != "COMPLETED":
+        async with session_factory() as session:
+            await session.execute(
+                update(Experiment).where(Experiment.id == experiment.id)
+                .values(status="CANCELLED", lease_owner=None,
+                        lease_expires_at=None, completed_at=now,
+                        error_message=(
+                            "Abandoned via run-benchmark --fresh; "
+                            "records preserved, never resumed. "
+                            f"Prior logical calls: {prior_calls}."),
+                        updated_at=now),
+                execution_options={"synchronize_session": False})
+            await session.commit()
+    log(f"Abandoned previous attempt {experiment.id} "
+        f"({disclosure['status']}, "
+        f"{disclosure['completed_prompts']}/"
+        f"{disclosure['total_prompts']} prompts, {prior_calls} prior "
+        "logical calls disclosed); starting fresh at a full cap.")
+    return disclosure
+
+
 async def run_benchmark(
     target_model: str,
     judge_model: str,
@@ -502,6 +599,7 @@ async def run_benchmark(
     init_db: bool = True,
     log: Callable[[str], None] = print,
     protocol_version: Optional[str] = None,
+    fresh: bool = False,
 ) -> Dict[str, Any]:
     """Run (or resume) the frozen benchmark end to end. Raises
     BenchmarkRunError with a clear next step on any non-publishable end."""
@@ -554,6 +652,27 @@ async def run_benchmark(
     experiment_id = state.get("experiment_id")
     experiment = (await _get_experiment(session_factory, experiment_id)
                   if experiment_id else None)
+    if fresh and experiment is not None:
+        disclosure = await _abandon_experiment(
+            session_factory, experiment, log)
+        state.setdefault("previous_attempts", []).append(disclosure)
+        state.pop("resume_history", None)
+        for key in ("final_status", "finished_at"):
+            state.pop(key, None)
+        experiment = None
+    elif experiment is not None and spec["independent_judge_required"]:
+        failures = await _provider_failure_count(
+            session_factory, experiment.id)
+        if failures:
+            raise BenchmarkRunError(
+                f"experiment {experiment.id} contains {failures} "
+                "judge/critic provider-failure record(s) "
+                "(empty/blocked/invalid output labelled Ambiguous, "
+                "or evaluation errors). Refusing to resume or "
+                "export it: those labels are not classifications. "
+                "Re-run the same command with --fresh to abandon "
+                "it (prior calls disclosed) and start a new "
+                f"experiment at a full {plan['experiment_payload']['max_ai_calls']}-call cap.")
     if _is_quota_partial(experiment):
         disclosure = await _resume_quota_partial(
             session_factory, experiment, log,
@@ -567,11 +686,19 @@ async def run_benchmark(
             f"{experiment.status}; starting a fresh attempt "
             f"(can spend up to another "
             f"{plan['experiment_payload']['max_ai_calls']} AI calls).")
-        state.setdefault("previous_attempts", []).append(
-            {"experiment_id": experiment_id, "status": experiment.status})
+        state.setdefault("previous_attempts", []).append({
+            "experiment_id": experiment_id,
+            "status": experiment.status,
+            "completed_prompts": int(experiment.completed_prompts or 0),
+            "total_prompts": int(experiment.total_prompts or 0),
+            "prior_logical_calls": await _prior_logical_calls(
+                session_factory, experiment_id),
+        })
         experiment = None
     if experiment is None:
-        experiment_id = await _create_experiment(session_factory, plan)
+        experiment_id = await _create_experiment(
+            session_factory, plan,
+            previous_attempts=state.get("previous_attempts"))
         state.update({
             "protocol_sha256": plan["protocol_sha256"],
             "models": plan["models"],
@@ -586,34 +713,58 @@ async def run_benchmark(
             f"(status {experiment.status}, "
             f"{experiment.completed_prompts}/{experiment.total_prompts})")
 
-    deadline = time.monotonic() + timeout_seconds
-    while True:
-        experiment = await _get_experiment(session_factory, experiment_id)
-        if experiment.status in TERMINAL_STATUSES:
-            break
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise BenchmarkRunError(
-                f"timed out after {timeout_seconds:.0f}s; experiment "
-                f"{experiment_id} is {experiment.status} "
-                f"({experiment.completed_prompts}/"
-                f"{experiment.total_prompts}). Re-run the same command "
-                "to resume it (budget cap is cumulative).")
-        try:
-            await asyncio.wait_for(
-                execute_fn(experiment_id, session_factory=session_factory),
-                timeout=remaining)
-        except asyncio.TimeoutError:
-            continue  # loop re-checks status/deadline, then reports
-        experiment = await _get_experiment(session_factory, experiment_id)
-        if experiment.status in TERMINAL_STATUSES:
-            break
-        # Claimed by another worker / lease not yet expired: wait, retry.
-        log(f"  {experiment.status} "
-            f"{experiment.completed_prompts}/{experiment.total_prompts}; "
-            "waiting...")
-        await asyncio.sleep(min(poll_seconds,
-                                max(0.0, deadline - time.monotonic())))
+    # Benchmark-safe execution settings, enforced in-process so a
+    # stale backend/.env (judge cap 192, timeout 30s, concurrency 3)
+    # cannot re-poison a run: reasoning-default judges need the
+    # larger verdict cap, slow providers the longer bounded timeout,
+    # and at most 2 prompts in flight. Target protocol untouched.
+    _saved_settings = {
+        name: getattr(settings, name) for name in (
+            "JUDGE_MAX_TOKENS", "CRITIC_MAX_TOKENS",
+            "LLM_TIMEOUT_SECONDS", "MAX_CONCURRENT_EVALS")}
+    settings.JUDGE_MAX_TOKENS = max(int(settings.JUDGE_MAX_TOKENS), 512)
+    settings.CRITIC_MAX_TOKENS = max(int(settings.CRITIC_MAX_TOKENS), 512)
+    settings.LLM_TIMEOUT_SECONDS = max(
+        float(settings.LLM_TIMEOUT_SECONDS), 90.0)
+    settings.MAX_CONCURRENT_EVALS = min(
+        int(settings.MAX_CONCURRENT_EVALS), 2)
+    log(f"  execution: judge/critic cap "
+        f"{settings.JUDGE_MAX_TOKENS}/{settings.CRITIC_MAX_TOKENS} "
+        f"tokens, provider timeout {settings.LLM_TIMEOUT_SECONDS:.0f}s, "
+        f"concurrency {settings.MAX_CONCURRENT_EVALS}")
+    try:
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            experiment = await _get_experiment(session_factory, experiment_id)
+            if experiment.status in TERMINAL_STATUSES:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise BenchmarkRunError(
+                    f"timed out after {timeout_seconds:.0f}s; experiment "
+                    f"{experiment_id} is {experiment.status} "
+                    f"({experiment.completed_prompts}/"
+                    f"{experiment.total_prompts}). Re-run the same command "
+                    "to resume it (budget cap is cumulative).")
+            try:
+                await asyncio.wait_for(
+                    execute_fn(experiment_id, session_factory=session_factory),
+                    timeout=remaining)
+            except asyncio.TimeoutError:
+                continue  # loop re-checks status/deadline, then reports
+            experiment = await _get_experiment(session_factory, experiment_id)
+            if experiment.status in TERMINAL_STATUSES:
+                break
+            # Claimed by another worker / lease not yet expired: wait, retry.
+            log(f"  {experiment.status} "
+                f"{experiment.completed_prompts}/{experiment.total_prompts}; "
+                "waiting...")
+            await asyncio.sleep(min(poll_seconds,
+                                    max(0.0, deadline - time.monotonic())))
+
+    finally:
+        for _name, _value in _saved_settings.items():
+            setattr(settings, _name, _value)
 
     state["final_status"] = experiment.status
     state["completed_prompts"] = experiment.completed_prompts
@@ -629,8 +780,15 @@ async def run_benchmark(
             + (f": {experiment.error_message}" if experiment.error_message
                else "")
             + f". Not publishable. Plan/state archived in {archive}; "
-              "re-running the same command resumes it if quota-"
-              "stopped, otherwise starts a fresh attempt.")
+              + ("it contains judge/critic provider-failure "
+                 "records: re-run with --fresh to abandon it and "
+                 "start over (do not resume it)."
+                 if spec["independent_judge_required"] and
+                 await _provider_failure_count(
+                     session_factory, experiment_id)
+                 else "re-running the same command resumes it if "
+                      "quota-stopped, otherwise starts a fresh "
+                      "attempt."))
 
     from app.services.benchmark_artifacts import export_experiment_artifacts
 

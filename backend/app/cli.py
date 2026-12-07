@@ -259,7 +259,8 @@ def score_human_audit_cmd(input_path: str, audit_path: str, output) -> int:
 
 
 def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
-                      output_dir, timeout_seconds, protocol=None) -> int:
+                      output_dir, timeout_seconds, protocol=None,
+                      fresh=False) -> int:
     """One-command frozen benchmark: validate key/config, run/resume,
     export, verify, summarize, archive. --dry-run spends nothing and
     does not require the key to be present yet."""
@@ -288,6 +289,10 @@ def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
         state = "present" if info["key_present"] else "MISSING"
         print(f"  {role}: {info['model']} via {info['provider']} "
               f"({info['env_var']}: {state})")
+    if fresh:
+        print("  --fresh: any previous attempt in the archive will be "
+              "abandoned (prior calls disclosed), never resumed; a "
+              "new experiment starts at a full cap.")
     if dry_run:
         if validation["missing_env_vars"]:
             print("Dry run OK except key(s) still to set in backend/.env: "
@@ -300,7 +305,7 @@ def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
         result = asyncio.run(run_benchmark(
             target_model, judge_model, critic_model,
             output_dir=output_dir, timeout_seconds=timeout_seconds,
-            protocol_version=protocol))
+            protocol_version=protocol, fresh=fresh))
     except BenchmarkRunError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -382,6 +387,11 @@ def main() -> int:
                                  "backend/benchmark-runs/<protocol>-<hash>)")
     run_parser.add_argument("--timeout-seconds", type=float, default=3600.0)
     run_parser.add_argument(
+        "--fresh", action="store_true",
+        help="Abandon any previous attempt (e.g. one poisoned by "
+             "judge provider failures; prior calls disclosed) and "
+             "start a new experiment at a full cap")
+    run_parser.add_argument(
         "--protocol", default=None,
         choices=["parallax-benchmark-v1", "parallax-benchmark-v2"],
         help="Frozen protocol (default parallax-benchmark-v1; v2 = "
@@ -427,7 +437,7 @@ def main() -> int:
         return run_benchmark_cmd(
             args.target_model, args.judge_model, args.critic_model,
             args.dry_run, args.output_dir, args.timeout_seconds,
-            args.protocol)
+            args.protocol, args.fresh)
     elif args.subcommand == "export-human-audit":
         return export_human_audit_cmd(args.input, args.output, args.seed)
     elif args.subcommand == "score-human-audit":

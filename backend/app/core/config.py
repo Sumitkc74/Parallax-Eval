@@ -129,7 +129,7 @@ class Settings(BaseSettings):
     SEMANTIC_GUARDRAIL_THRESHOLD: float = 0.82
 
     # Background Execution
-    MAX_CONCURRENT_EVALS: int = 3
+    MAX_CONCURRENT_EVALS: int = 2
     # "db" (default) is the DB-lease polling worker. "redis" is an
     # optional transport carrying only experiment ids (the DB lease
     # still decides claims); it needs REDIS_URL plus the optional
@@ -147,7 +147,7 @@ class Settings(BaseSettings):
     OTEL_ENABLED: bool = False
     OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
     OTEL_SERVICE_NAME: str = "parallax-eval"
-    LLM_TIMEOUT_SECONDS: float = 30.0
+    LLM_TIMEOUT_SECONDS: float = 90.0
     LLM_MAX_RETRIES: int = 3
 
     # Conditional critic + output caps. The critic runs only for
@@ -156,8 +156,10 @@ class Settings(BaseSettings):
     CRITIC_MODE: str = "conditional"  # conditional | always | never
     CRITIC_CONFIDENCE_THRESHOLD: float = 0.85
     CRITIC_AUDIT_RATE: float = 0.10
-    JUDGE_MAX_TOKENS: int = 192
-    CRITIC_MAX_TOKENS: int = 192
+    # 512, not 192: reasoning-default judge models can otherwise
+    # exhaust the cap before emitting the JSON verdict.
+    JUDGE_MAX_TOKENS: int = 512
+    CRITIC_MAX_TOKENS: int = 512
     MUTATOR_MAX_TOKENS: int = 256
     DEFAULT_TARGET_MAX_TOKENS: int = 512
 

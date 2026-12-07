@@ -86,3 +86,23 @@ def strip_provider_prefix(model: str) -> str:
         if lower.startswith(prefix):
             return m[len(prefix):].strip()
     return m
+
+
+def reasoning_effort_for(provider: Optional[str], model: Optional[str]) -> Optional[str]:
+    """Safe reasoning suppression for known reasoning-default models.
+
+    NVIDIA NIM Mistral Large 4 defaults to high reasoning; with a
+    judge-sized output cap it can spend the whole budget reasoning and
+    return empty content (finish_reason=length), so send
+    reasoning_effort="none" (the endpoint's documented off value).
+    Groq GPT-OSS accepts low/medium/high only, so use "low".
+    Unknown models get no extra field: guessing a parameter an
+    endpoint does not accept would fail every call.
+    """
+    name = strip_provider_prefix(model or "").strip().lower()
+    if provider == "nvidia" and name == "mistralai/mistral-large-4-1t-a52b":
+        return "none"
+    if provider == "groq" and name in (
+            "openai/gpt-oss-120b", "openai/gpt-oss-20b"):
+        return "low"
+    return None
