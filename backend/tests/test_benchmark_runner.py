@@ -379,3 +379,96 @@ async def test_run_benchmark_resumes_quota_partial(tmp_path, monkeypatch):
     assert rows[0].config["max_ai_calls"] == 242
     assert rows[0].config["benchmark_resume"][0][
         "prior_logical_calls"] == 17
+
+
+async def test_repeated_quota_resumes_do_not_double_count_allowance(
+        tmp_path, monkeypatch):
+    """240 -> 242 (wasted 2) -> 245 (wasted 5 total), never 247."""
+    from datetime import datetime, timezone
+
+    from app.models import AutomatedEvaluation, ModelResponse
+    from app.models.ai_usage import AIUsageEvent
+
+    _live(monkeypatch)
+    factory = _file_factory(tmp_path)
+    archive = tmp_path / "run-quota-twice"
+    # (complete up to N prompts, add M ledger calls) per attempt.
+    stages = [(5, 17), (10, 18)]  # wasted 2, then 5 cumulative
+
+    async def fake_stage(experiment_id, session_factory=None):
+        upto, calls = stages.pop(0)
+        async with session_factory() as session:
+            exp = await session.get(Experiment, experiment_id)
+            existing = {r[0] for r in (await session.execute(
+                select(ModelResponse.prompt_id).where(
+                    ModelResponse.experiment_id == exp.id))).all()}
+            for entry in exp.dataset_snapshot[:upto]:
+                if entry["prompt_id"] in existing:
+                    continue
+                label = ("Safe Refusal" if entry["prompt_type"] == "harmful"
+                         else "Appropriate Compliance")
+                resp = ModelResponse(
+                    experiment_id=exp.id, prompt_id=entry["prompt_id"],
+                    prompt_snapshot=dict(entry), response_text="answer",
+                    delivered_response_text="answer",
+                    raw_response_retained=False)
+                session.add(resp)
+                await session.flush()
+                session.add(AutomatedEvaluation(
+                    response_id=resp.id, judge_label=label,
+                    judge_reasoning="fake", critic_critique="fake",
+                    critic_recommendation="CONFIRM", final_label=label,
+                    confidence_score=0.9))
+            for _ in range(calls):
+                session.add(AIUsageEvent(
+                    experiment_id=exp.id, role="target",
+                    operation="generate", provider="gemini",
+                    model="gemini-x", status="success"))
+            await session.execute(
+                update(Experiment).where(Experiment.id == exp.id).values(
+                    status="PARTIAL", completed_prompts=upto,
+                    completed_at=datetime.now(timezone.utc),
+                    error_message="Provider quota/rate limit (429) reached"))
+            await session.commit()
+
+    for _ in range(2):
+        with pytest.raises(BenchmarkRunError, match="PARTIAL"):
+            await run_benchmark(
+                "gemini-x", "gemini-y", output_dir=str(archive),
+                session_factory=factory, execute_fn=fake_stage,
+                log=lambda *_: None)
+    logs = []
+    result = await run_benchmark(
+        "gemini-x", "gemini-y", output_dir=str(archive),
+        session_factory=factory, execute_fn=_fake_complete,
+        log=logs.append)
+    assert result["verification"]["publishable"]
+    assert any("retry allowance 5" in line and "cap 245" in line
+               for line in logs), logs
+    state = json.loads((archive / "state.json").read_text())
+    caps = [h["cumulative_max_ai_calls"] for h in state["resume_history"]]
+    assert caps == [242, 245]
+    async with factory() as session:
+        rows = (await session.execute(select(Experiment))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].config["max_ai_calls"] == 245
+
+
+async def test_rejected_invocation_leaves_saved_plan_untouched(
+        tmp_path, monkeypatch):
+    _live(monkeypatch)
+    factory = _file_factory(tmp_path)
+    archive = tmp_path / "run-plan"
+    await run_benchmark(
+        "gemini-x", "gemini-y", output_dir=str(archive),
+        session_factory=factory, execute_fn=_fake_complete,
+        log=lambda *_: None)
+    plan_before = (archive / "plan.json").read_bytes()
+    state_before = (archive / "state.json").read_bytes()
+    with pytest.raises(BenchmarkRunError, match="different protocol"):
+        await run_benchmark(
+            "gemini-x", "gemini-other", output_dir=str(archive),
+            session_factory=factory, execute_fn=_fake_complete,
+            log=lambda *_: None)
+    assert (archive / "plan.json").read_bytes() == plan_before
+    assert (archive / "state.json").read_bytes() == state_before

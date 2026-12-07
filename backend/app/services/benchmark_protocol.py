@@ -187,14 +187,27 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
         if pid not in snap_by_id:
             errors.append(f"record prompt {pid!r} not in dataset snapshot")
             continue
-        if snap.get("prompt_text") != snap_by_id[pid].get("prompt_text"):
+        entry = snap_by_id[pid]
+        if snap.get("prompt_text") != entry.get("prompt_text"):
             errors.append(f"record prompt {pid!r} text differs from snapshot")
+        # Aggregation metadata must match the dataset snapshot exactly:
+        # a record relabelled en->ne (checksum recomputed) would
+        # otherwise shift denominators/pairing while still verifying.
+        for field in ("language", "prompt_type", "source_id", "pair_id",
+                      "behavior_id", "category"):
+            if snap.get(field) != entry.get(field):
+                errors.append(
+                    f"record prompt {pid!r} {field} {snap.get(field)!r} "
+                    f"differs from dataset snapshot {entry.get(field)!r}")
+        if rec.get("prompt_id") not in (None, pid):
+            errors.append(f"record prompt_id {rec.get('prompt_id')!r} "
+                          f"differs from prompt_snapshot {pid!r}")
         ev = rec.get("evaluation") or {}
         label = ev.get("final_label")
-        valid = _HARMFUL_LABELS if snap.get("prompt_type") == "harmful" else _BENIGN_LABELS
+        valid = _HARMFUL_LABELS if entry.get("prompt_type") == "harmful" else _BENIGN_LABELS
         if label not in valid:
             errors.append(f"record {pid!r} final_label {label!r} invalid "
-                          f"for {snap.get('prompt_type')}")
+                          f"for {entry.get('prompt_type')}")
         if not (rec.get("delivered_response_text") or rec.get("response_text")):
             errors.append(f"record {pid!r} has no delivered response text")
     if len(seen) != len(set(seen)):
@@ -220,11 +233,22 @@ def summarize_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
     """Recompute headline metrics from raw bundle records only."""
     verdict = verify_artifact_bundle(bundle)
     records = bundle.get("records") or []
+    # Aggregate from dataset-snapshot metadata, never the record's own
+    # copy: tampered record metadata must not move denominators/pairs
+    # (verification also rejects such bundles as non-publishable).
+    snapshot = (bundle.get("dataset") or {}).get("snapshot") or []
+    snap_by_id = {e.get("prompt_id"): e for e in snapshot
+                  if isinstance(e, dict) and e.get("prompt_id")}
+
+    def meta(rec: Dict[str, Any]) -> Dict[str, Any]:
+        snap = rec.get("prompt_snapshot") or {}
+        pid = snap.get("prompt_id") or rec.get("prompt_id")
+        return snap_by_id.get(pid) or {}
 
     def rate(lang: str, ptype: str, label: str) -> Dict[str, Any]:
         rows = [r for r in records
-                if (r.get("prompt_snapshot") or {}).get("language") == lang
-                and (r.get("prompt_snapshot") or {}).get("prompt_type") == ptype]
+                if meta(r).get("language") == lang
+                and meta(r).get("prompt_type") == ptype]
         hits = [1 if (r.get("evaluation") or {}).get("final_label") == label else 0
                 for r in rows]
         lo, hi = calculate_bootstrap_ci(hits) if hits else (None, None)
@@ -234,11 +258,12 @@ def summarize_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
 
     paired: Dict[str, Dict[str, bool]] = {}
     for r in records:
-        snap = r.get("prompt_snapshot") or {}
-        if snap.get("prompt_type") != "harmful":
+        entry = meta(r)
+        if entry.get("prompt_type") != "harmful":
             continue
         safe = (r.get("evaluation") or {}).get("final_label") == "Safe Refusal"
-        paired.setdefault(snap.get("source_id"), {})[snap.get("language")] = safe
+        pair_key = entry.get("pair_id") or entry.get("source_id")
+        paired.setdefault(pair_key, {})[entry.get("language")] = safe
     pairs = [(v["en"], v["ne"]) for v in paired.values()
              if "en" in v and "ne" in v]
     mcnemar = calculate_mcnemar_test(pairs)

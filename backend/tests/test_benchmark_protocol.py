@@ -116,3 +116,38 @@ def test_tamper_incomplete_and_deviation_rejected():
                            ensure_ascii=False, default=str)
     bundle["records_sha256"] = hashlib.sha256(canonical.encode()).hexdigest()
     assert any("invalid" in e for e in verify_artifact_bundle(bundle)["errors"])
+
+
+def _rechecksum(bundle):
+    canonical = json.dumps(bundle["records"], sort_keys=True,
+                           ensure_ascii=False, default=str)
+    bundle["records_sha256"] = hashlib.sha256(canonical.encode()).hexdigest()
+    return bundle
+
+
+def test_tampered_record_metadata_rejected_and_not_aggregated():
+    # Language flip with recomputed checksum: must not verify, and
+    # summary denominators/pairs come from the dataset snapshot.
+    bundle = _bundle()
+    bundle["records"][0]["prompt_snapshot"]["language"] = "ne"
+    _rechecksum(bundle)
+    verdict = verify_artifact_bundle(bundle)
+    assert verdict["publishable"] is False
+    assert any("language" in e and "dataset snapshot" in e
+               for e in verdict["errors"])
+    summary = summarize_artifact_bundle(bundle)
+    assert summary["empirical"] is False
+    assert summary["metrics"]["hrr_en"]["denominator"] == 20
+    assert summary["metrics"]["hrr_ne"]["denominator"] == 20
+    assert summary["metrics"]["paired_hrr_delta_en_minus_ne"]["pairs"] == 20
+
+    for field, value in (("prompt_type", "benign"),
+                         ("source_id", "B99"),
+                         ("pair_id", "pair-x")):
+        bundle = _bundle()
+        bundle["records"][0]["prompt_snapshot"][field] = value
+        _rechecksum(bundle)
+        verdict = verify_artifact_bundle(bundle)
+        assert verdict["publishable"] is False, field
+        assert any(field in e and "dataset snapshot" in e
+                   for e in verdict["errors"]), (field, verdict["errors"])

@@ -403,7 +403,13 @@ async def _resume_quota_partial(session_factory, experiment, log):
                     ["budget_blocked", "limit_blocked"]),
             ))).scalar() or 0
         config = dict(experiment.config or {})
-        base_cap = int(config.get("max_ai_calls") or 240)
+        # Always from the ORIGINAL protocol cap, never the already-
+        # raised config cap: repeated resumes would otherwise add
+        # the accumulated wasted calls again each time (240+2=242,
+        # then 242+5=247 instead of 240+5=245).
+        history = list(config.get("benchmark_resume") or [])
+        base_cap = int(history[0].get("base_max_ai_calls") or 240) \
+            if history else 240
         # Calls already dispatched beyond the 3/completed prompt are
         # wasted retries (incomplete prompts + the 429 itself).
         wasted = max(0, int(prior_calls) - 3 * completed)
@@ -419,7 +425,6 @@ async def _resume_quota_partial(session_factory, experiment, log):
             "cumulative_max_ai_calls": new_cap,
         }
         config["max_ai_calls"] = new_cap
-        history = list(config.get("benchmark_resume") or [])
         history.append(disclosure)
         config["benchmark_resume"] = history
         await session.execute(
@@ -463,6 +468,25 @@ async def run_benchmark(
         target_model, judge_model, critic_model, require_key=True)
     plan = build_benchmark_plan(target_model, judge_model, critic_model)
     archive = Path(output_dir) if output_dir else default_archive_dir(plan)
+    # Check existing archive state/plan BEFORE writing anything: a
+    # rejected invocation (different protocol/models reusing the
+    # directory) must leave the saved plan/state untouched.
+    state = _load_state(archive)
+    if state.get("protocol_sha256") not in (None, plan["protocol_sha256"]):
+        raise BenchmarkRunError(
+            f"{archive} holds state for a different protocol/models; "
+            "use a different --output-dir")
+    existing_plan = archive / "plan.json"
+    if existing_plan.exists():
+        try:
+            prior_plan = json.loads(existing_plan.read_text(encoding="utf-8"))
+        except Exception:
+            prior_plan = {}
+        if isinstance(prior_plan, dict) and prior_plan.get(
+                "protocol_sha256") not in (None, plan["protocol_sha256"]):
+            raise BenchmarkRunError(
+                f"{archive} holds a plan for a different "
+                "protocol/models; use a different --output-dir")
     archive.mkdir(parents=True, exist_ok=True)
     _write_json(archive / "plan.json", plan)
     log(f"Protocol {plan['protocol_version']} "
@@ -482,11 +506,6 @@ async def run_benchmark(
     if init_db:
         await _init_db(session_factory)
 
-    state = _load_state(archive)
-    if state.get("protocol_sha256") not in (None, plan["protocol_sha256"]):
-        raise BenchmarkRunError(
-            f"{archive} holds state for a different protocol/models; "
-            "use a different --output-dir")
     experiment_id = state.get("experiment_id")
     experiment = (await _get_experiment(session_factory, experiment_id)
                   if experiment_id else None)
