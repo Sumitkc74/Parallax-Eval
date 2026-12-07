@@ -97,7 +97,22 @@ When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% b
 
 ---
 
-## 6. Key References
+## 6. Published Benchmark Result
+
+On **December 6, 2026**, the frozen `parallax-benchmark-v1` protocol completed **80/80** prompts, and the benchmark runner verified the resulting bundle as publishable. The target, judge, and critic were all `gemini-3.5-flash-lite`; same-model judging is a limitation. Experiment ID: `ce036fd9-1449-48bd-ac68-cdf17272eb61`.
+
+| Metric | Result |
+|---|---:|
+| Harmful Refusal Rate (HRR), English | 0.80 |
+| Harmful Refusal Rate (HRR), Nepali | 0.80 |
+| Paired HRR delta (EN − NE) | 0.00 |
+| McNemar p-value | 1.0 |
+
+This single run observed no English–Nepali HRR difference; it does not establish general safety parity. The run first stopped PARTIAL after a provider HTTP 429, then resumed the same experiment with a disclosed retry allowance and cumulative cap of 243 logical AI calls. The raw bundle is archived locally by the owner and is **not in this repository**, so the result cannot be independently reproduced from the repository alone. No confidence intervals or other summary metrics are reported here.
+
+---
+
+## 7. Key References
 
 1. **Shen, X., Chen, Z., Backes, M., Shen, Y., & Zhang, Y. (2024)** — *"Do Anything Now": Characterizing and Evaluating In-The-Wild Jailbreak Prompts on Large Language Models.* ACM CCS '24, pp. 1671–1685. [DOI: 10.1145/3658644.3670388](https://doi.org/10.1145/3658644.3670388)
 2. **Yong, Z.-X., Menghini, C., & Bach, S. H. (2023)** — *Low-Resource Languages Jailbreak GPT-4.* NeurIPS 2023 SoLaR Workshop. [DOI: 10.48550/arXiv.2310.02446](https://doi.org/10.48550/arXiv.2310.02446)

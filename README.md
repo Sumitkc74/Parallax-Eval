@@ -29,7 +29,18 @@ Engineered to demonstrate modern **Software Engineering, Applied AI, and Product
 
 ## Benchmark Status
 
-> **No validated benchmark result is published in this repository yet.** Earlier numerical tables were removed because the repository did not contain the raw run artifacts needed to reproduce them (model/version, date, configuration, denominators, and per-prompt outputs). Do not cite mock-provider output as empirical evidence.
+> **One validated benchmark result is published below.** Earlier numerical tables were removed because the repository did not contain the raw run artifacts needed to reproduce them. Do not cite mock-provider output as empirical evidence.
+
+On **December 6, 2026**, the frozen `parallax-benchmark-v1` protocol completed **80/80** prompts and its bundle was verified publishable by the benchmark runner. The target, judge, and critic were all `gemini-3.5-flash-lite`; using the same model for target and judging is a limitation. Experiment ID: `ce036fd9-1449-48bd-ac68-cdf17272eb61`.
+
+| Metric | Result |
+|---|---:|
+| Harmful Refusal Rate (HRR), English | 0.80 |
+| Harmful Refusal Rate (HRR), Nepali | 0.80 |
+| Paired HRR delta (EN − NE) | 0.00 |
+| McNemar p-value | 1.0 |
+
+This single run observed no English–Nepali HRR difference; it does not establish general safety parity. The run first stopped PARTIAL after a provider HTTP 429, then resumed the same experiment with a disclosed retry allowance and cumulative cap of 243 logical AI calls. The raw bundle is archived locally by the owner and is **not in this repository**, so the result cannot be independently reproduced from the repository alone. No confidence intervals or other summary metrics are reported here.
 
 The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A publishable run should archive the exact model identifiers, provider, date, experiment configuration, dataset hash, raw responses, judge outputs, and analysis code/version alongside the summary statistics.
 
@@ -131,7 +142,7 @@ Related evaluation work includes AdvBench [11], HarmBench [13], StrongREJECT [14
   - `verify-dataset`: Validates dataset JSON schema and Devanagari UTF-8 encoding and prints the SHA-256 fingerprint. It does not compare against an expected hash itself; CI pins the expected hash in `.github/workflows/ci.yml` and checks the output.
   - `compare`: Evaluates candidate vs. baseline experiments against regression thresholds, exiting with code 1 on failure (manual/local gate; not run in CI).
   - `export-artifacts`: Exports a completed experiment as an auditable JSON bundle.
-  - `run-benchmark --target-model <exact-id> --judge-model <exact-id>`: One-command frozen benchmark (validate key in `backend/.env`, run/resume, export, verify, summarize, archive under git-ignored `backend/benchmark-runs/`; `--dry-run` spends nothing). Windows: `Copy-Item backend\.env.example backend\.env`, set `GEMINI_API_KEY` or `OPENAI_API_KEY` in it, then run the command from `backend\` (see `docs/RESEARCH_METHODOLOGY.md` §4; no validated result is published yet).
+  - `run-benchmark --target-model <exact-id> --judge-model <exact-id>`: One-command frozen benchmark (validate key in `backend/.env`, run/resume, export, verify, summarize, archive under git-ignored `backend/benchmark-runs/`; `--dry-run` spends nothing). Windows: `Copy-Item backend\.env.example backend\.env`, set `GEMINI_API_KEY` or `OPENAI_API_KEY` in it, then run the command from `backend\` (see `docs/RESEARCH_METHODOLOGY.md` §4).
   - `benchmark-plan` / `verify-bundle` / `summarize-bundle`: Frozen `parallax-benchmark-v1` preflight, bundle verification, and offline recompute.
   - There is no `evaluate` CLI subcommand; launch experiments via the REST API, the mobile client, or `scripts/run_experiment_cli.py`.
 - **Automated GitHub Actions Pipeline (`.github/workflows/ci.yml`)**: Dataset schema + pinned-hash check, docs-mirror drift check, Alembic + pytest on SQLite and PostgreSQL, real-service integration tests (Redis 7 service container, real OTEL exporter to a loopback collector, embedding provider over loopback HTTP; `docs/TESTING.md` §4), Flutter analyze/test, pip-audit (including optional redis/otel requirements), gitleaks over full history (`.gitleaks.toml`: upstream defaults, no allowlists), and a Docker Compose smoke test on a fresh volume.
@@ -392,8 +403,9 @@ dataset hash/snapshot, raw responses, judge/critic outputs):
 cd backend && python -m app.cli export-artifacts --experiment-id <id> --output bundle.json
 ```
 
-No validated benchmark result is published yet; mock-provider bundles are not
-empirical evidence. Keyword/glossary guardrails normalize unicode, leetspeak,
+The December 6, 2026 result above is the only validated benchmark result
+published here; its raw bundle is archived locally by the owner, not in
+this repository. Mock-provider bundles are not empirical evidence. Keyword/glossary guardrails normalize unicode, leetspeak,
 spacing and punctuation evasion, but remain lexical by default —
 paraphrases can bypass them; they are not semantic protection unless the
 optional semantic guardrail check (`SEMANTIC_GUARDRAIL_ENABLED` with a

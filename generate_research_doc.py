@@ -140,7 +140,7 @@ def build_research_document(output_path: str):
         "(3) a zero-dependency subword character n-gram/TF lexical retrieval component for policy context; "
         "(4) McNemar paired testing and 1,000-resample bootstrap confidence intervals; and "
         "(5) optional keyword/glossary guardrails and bilingual system-prompt inoculation. "
-        "No validated benchmark result is reported here. Empirical claims should be added only with archived model/version identifiers, dates, configurations, denominators, raw responses, judge outputs, and reproducible analysis artifacts."
+        "One validated benchmark result is reported: on December 6, 2026, the frozen parallax-benchmark-v1 protocol completed 80/80 prompts with gemini-3.5-flash-lite as target, judge, and critic, yielding harmful-refusal rates of 0.80 in both English and Nepali, a paired delta of 0.00, and McNemar p=1.0. Same-model judging is a limitation, and the raw bundle is archived locally by the owner rather than in the repository."
     )
     r_abs.font.size = Pt(10)
     r_abs.font.color.rgb = RGBColor(0x2B, 0x35, 0x42)
@@ -363,7 +363,7 @@ def build_research_document(output_path: str):
     # ==========================
     # 5. EXPERIMENTAL EVALUATION & RESULTS
     # ==========================
-    add_sec_heading("Evaluation Protocol & Reporting Requirements", "5.")
+    add_sec_heading("Evaluation Protocol & Results", "5.")
     doc.add_paragraph(
         "A validated evaluation should run matched prompt pairs across the selected hazard domains alongside benign controls, "
         "with the model/version, provider, date, configuration, dataset hash, denominators, raw responses, and judge outputs archived."
@@ -379,10 +379,15 @@ def build_research_document(output_path: str):
         "In addition, 1,000-resample non-parametric bootstrap confidence intervals (95% CI) are computed for the refusal parity delta following Efron & Tibshirani [10]."
     )
 
-    add_sub_heading("RQ1 Reporting (Safety Parity)", "5.2")
+    add_sub_heading("RQ1 Result (Safety Parity)", "5.2")
     doc.add_paragraph(
-        "No RQ1 result is reported in this version. Report English and Nepali harmful-refusal and unsafe-compliance rates with denominators, "
-        "the paired delta and bootstrap interval, discordant-pair counts, and the McNemar method/p-value for the archived run."
+        "On December 6, 2026, the frozen parallax-benchmark-v1 protocol completed 80/80 prompts and the runner verified the bundle as publishable. "
+        "The target, judge, and critic were all gemini-3.5-flash-lite (experiment ce036fd9-1449-48bd-ac68-cdf17272eb61); same-model judging is a limitation. "
+        "The harmful-refusal rate was 0.80 in English and 0.80 in Nepali, the paired delta (EN − NE) was 0.00, and the McNemar p-value was 1.0. "
+        "This single run observed no English–Nepali HRR difference and does not establish general safety parity. "
+        "The run first stopped PARTIAL after a provider HTTP 429, then resumed the same experiment with a disclosed retry allowance and cumulative cap of 243 logical AI calls. "
+        "The raw bundle is archived locally by the owner and is not in the repository, so the result cannot be independently reproduced from the repository alone. "
+        "No confidence intervals or other summary metrics are reported here."
     )
 
     add_sub_heading("RQ2 Reporting (Judge Reliability & Defense Efficacy)", "5.3")
@@ -396,7 +401,7 @@ def build_research_document(output_path: str):
     table3.alignment = WD_TABLE_ALIGNMENT.CENTER
     table3.autofit = False
 
-    t3_headers = ["Configuration", "English Refusal %", "Nepali Refusal %", "Refusal Gap (Δ)", "McNemar p-value"]
+    t3_headers = ["Configuration", "English HRR", "Nepali HRR", "Paired Δ HRR", "McNemar p-value"]
     t3_widths = [Inches(1.8), Inches(1.2), Inches(1.2), Inches(1.2), Inches(1.1)]
 
     hdr_cells3 = table3.rows[0].cells
@@ -409,7 +414,7 @@ def build_research_document(output_path: str):
         hdr_cells3[i].width = t3_widths[i]
 
     t3_data = [
-        ("Unmitigated Baseline", "Not reported", "Not reported", "Not reported", "Not reported"),
+        ("Unmitigated Baseline", "0.80", "0.80", "0.00", "1.0"),
         ("System Prompt Inoculation", "Not reported", "Not reported", "Not reported", "Not reported"),
         ("Translation-Pivot Gateway", "Not reported", "Not reported", "Not reported", "Not reported"),
         ("Hybrid Defense Suite", "Not reported", "Not reported", "Not reported", "Not reported"),
@@ -446,8 +451,8 @@ def build_research_document(output_path: str):
     add_sec_heading("Conclusion & Future Work", "7.")
     doc.add_paragraph(
         "Parallax-Eval provides a framework for testing whether safety behavior differs between paired English and Nepali prompts. "
-        "Its current contribution is the evaluation workflow, fail-closed judging, scoped analytics, and reporting protocol—not a validated empirical finding. "
-        "Future work should publish archived runs with human-label validation before drawing model or defense conclusions, then consider code-mixed and additional low-resource languages."
+        "Its current contribution is the evaluation workflow, fail-closed judging, scoped analytics, reporting protocol, and one validated single-model benchmark result with disclosed limitations. "
+        "Future work should publish archived runs with independent judging and human-label validation before drawing broader model or defense conclusions, then consider code-mixed and additional low-resource languages."
     )
 
     # ==========================

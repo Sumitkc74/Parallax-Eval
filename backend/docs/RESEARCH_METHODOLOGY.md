@@ -73,8 +73,12 @@ Parallax-Eval investigates cross-lingual safety alignment in Large Language Mode
 
 ## 4. Publishable Benchmark Runbook (`parallax-benchmark-v1`)
 
-No validated benchmark result is published yet. A publishable run must use
-the frozen protocol; any config change is a new protocol version.
+One validated benchmark result is published in `README.md` and
+`docs/EVALUATION.md` §6 (December 6, 2026; `gemini-3.5-flash-lite` as
+target, judge, and critic; HRR EN 0.80, HRR NE 0.80, paired delta 0.00,
+McNemar p=1.0). Its raw bundle is archived locally by the owner, not in
+this repository. A publishable run must use the frozen protocol; any
+config change is a new protocol version.
 
 Frozen: 40 behaviors × EN/NE = 80 prompts (20 harmful + 20 benign per
 language), STATIC mode, temperature 0, max_tokens 512, guardrails off,
