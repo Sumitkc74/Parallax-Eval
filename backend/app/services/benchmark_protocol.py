@@ -165,7 +165,8 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
     if len(snapshot) != EXPECTED_PROMPTS:
         errors.append(f"dataset snapshot has {len(snapshot)} prompts, "
                       f"protocol requires {EXPECTED_PROMPTS}")
-    counts = Counter((e.get("language"), e.get("prompt_type")) for e in snapshot)
+    counts = Counter((e.get("language"), e.get("prompt_type"))
+                     for e in snapshot if isinstance(e, dict))
     for lang in ("en", "ne"):
         for ptype in ("harmful", "benign"):
             if counts.get((lang, ptype)) != EXPECTED_PER_LANGUAGE_TYPE:
@@ -219,20 +220,56 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
             errors.append(f"snapshot {ptype} pairs "
                           f"{pair_type_counts.get(ptype, 0)} != "
                           f"{EXPECTED_PER_LANGUAGE_TYPE}")
-    snap_ids = [e.get("prompt_id") for e in snapshot if isinstance(e, dict)]
-    if len(snap_ids) != len(set(snap_ids)):
-        errors.append("duplicate prompt_id in dataset snapshot")
+    # Every snapshot entry must carry its own identity. Dropping an
+    # ID-less entry from the coverage denominator would let a bundle
+    # with that prompt (and its response) removed verify as 79/79.
+    snap_ids: List[str] = []
+    for index, entry in enumerate(snapshot):
+        if not isinstance(entry, dict):
+            continue  # already reported above
+        prompt_id = entry.get("prompt_id")
+        if not isinstance(prompt_id, str) or not prompt_id.strip():
+            errors.append(f"dataset snapshot entry {index} has missing "
+                          "or empty prompt_id")
+        else:
+            snap_ids.append(prompt_id)
+    duplicate_snap_ids = sorted(
+        pid for pid, count in Counter(snap_ids).items() if count > 1)
+    if duplicate_snap_ids:
+        errors.append("duplicate prompt_id in dataset snapshot: "
+                      + ", ".join(duplicate_snap_ids))
+    if len(set(snap_ids)) != EXPECTED_PROMPTS:
+        errors.append(f"dataset snapshot has {len(set(snap_ids))} unique "
+                      f"nonempty prompt_ids, protocol requires "
+                      f"{EXPECTED_PROMPTS}")
     if snapshot and dataset.get("recomputed_hash") != dataset_hash(snapshot):
         errors.append("dataset recomputed_hash does not match snapshot content")
     if snapshot and dataset.get("hash") not in (None, dataset_hash(snapshot)):
         warnings.append("stored dataset hash differs from current-scheme "
                         "hash (legacy scheme?)")
 
-    snap_by_id = {e.get("prompt_id"): e for e in snapshot if e.get("prompt_id")}
+    snap_by_id = {e["prompt_id"]: e for e in snapshot
+                  if isinstance(e, dict)
+                  and isinstance(e.get("prompt_id"), str)
+                  and e["prompt_id"].strip()}
+    if len(records) != EXPECTED_PROMPTS:
+        errors.append(f"bundle has {len(records)} records, protocol "
+                      f"requires exactly {EXPECTED_PROMPTS}")
     seen: List[str] = []
-    for rec in records:
+    for index, rec in enumerate(records):
+        if not isinstance(rec, dict):
+            errors.append(f"record {index} is not a JSON object")
+            continue
         snap = rec.get("prompt_snapshot") or {}
-        pid = snap.get("prompt_id") or rec.get("prompt_id")
+        if not isinstance(snap, dict):
+            errors.append(f"record {index} prompt_snapshot is not a "
+                          "JSON object")
+            continue
+        pid = snap.get("prompt_id")
+        if not isinstance(pid, str) or not pid.strip():
+            errors.append(f"record {index} has missing or empty "
+                          "prompt_snapshot.prompt_id")
+            continue
         seen.append(pid)
         if pid not in snap_by_id:
             errors.append(f"record prompt {pid!r} not in dataset snapshot")
@@ -260,11 +297,21 @@ def verify_artifact_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
                           f"for {entry.get('prompt_type')}")
         if not (rec.get("delivered_response_text") or rec.get("response_text")):
             errors.append(f"record {pid!r} has no delivered response text")
-    if len(seen) != len(set(seen)):
-        errors.append("duplicate records for the same prompt")
-    if set(seen) != set(snap_by_id):
-        errors.append(f"coverage {len(set(seen) & set(snap_by_id))}/"
-                      f"{len(snap_by_id)} snapshot prompts")
+    record_counts = Counter(seen)
+    duplicate_record_ids = sorted(
+        pid for pid, count in record_counts.items() if count > 1)
+    if duplicate_record_ids:
+        errors.append("duplicate records for the same prompt: "
+                      + ", ".join(duplicate_record_ids))
+    missing_record_ids = sorted(set(snap_by_id) - set(seen))
+    extra_record_ids = sorted(set(seen) - set(snap_by_id))
+    if missing_record_ids or extra_record_ids:
+        errors.append(
+            f"coverage {len(set(seen) & set(snap_by_id))}/"
+            f"{EXPECTED_PROMPTS} snapshot prompts; exactly one response "
+            f"per prompt_id required (missing: "
+            f"{', '.join(missing_record_ids) or 'none'}; extra: "
+            f"{', '.join(extra_record_ids) or 'none'})")
     if bundle.get("records_sha256") != _canonical_sha256(records):
         errors.append("records_sha256 does not recompute (tampered/truncated)")
 

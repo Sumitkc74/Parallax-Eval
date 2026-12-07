@@ -175,3 +175,24 @@ def test_tampered_pair_id_incomplete_pairs_rejected():
     # Complete pairs: EN 19/19 safe, NE 15/19 safe -> 4/19, not the
     # marginal-rate delta of 0.25 over all 40 harmful prompts.
     assert paired["delta"] == round(4 / 19, 4)
+
+
+def test_missing_prompt_id_and_response_rejected():
+    # Prompt ID removed from the snapshot and its response removed,
+    # with dataset hash and records checksum recomputed: language and
+    # pair counts still balance, but only 79 records / 19 harmful
+    # pairs remain. The ID-less entry must not drop out of coverage.
+    bundle = _bundle()
+    del bundle["dataset"]["snapshot"][0]["prompt_id"]
+    bundle["records"] = bundle["records"][1:]
+    bundle["dataset"]["hash"] = dataset_hash(bundle["dataset"]["snapshot"])
+    bundle["dataset"]["recomputed_hash"] = bundle["dataset"]["hash"]
+    _rechecksum(bundle)
+    verdict = verify_artifact_bundle(bundle)
+    assert verdict["publishable"] is False
+    assert verdict["records"] == 79
+    assert any("prompt_id" in e for e in verdict["errors"]), verdict["errors"]
+    assert any("79 records" in e for e in verdict["errors"]), verdict["errors"]
+    summary = summarize_artifact_bundle(bundle)
+    assert summary["empirical"] is False
+    assert summary["metrics"]["paired_hrr_delta_en_minus_ne"]["pairs"] == 19
