@@ -83,19 +83,37 @@ AI calls** (80 target + 80 judge + 80 critic), capped via `max_ai_calls=240`.
 Retries can add provider attempts; a 429/budget stop ends PARTIAL and is
 not publishable.
 
-```bash
+One command runs the whole flow in-process (no server to start):
+validate key/config, create the frozen experiment, execute it
+(DB lease + cumulative `max_ai_calls=240` budget), export, verify,
+summarize, and archive `plan.json` + `bundle.json` +
+`verification.json` + `summary.json` + `state.json` under
+`backend/benchmark-runs/` (git-ignored; raw responses stay local).
+Interrupted? Re-run the exact same command: it resumes the same
+experiment. A PARTIAL/FAILED attempt is reported clearly and a
+re-run starts a fresh attempt (up to another 240 calls).
+
+Windows PowerShell (from the repo root):
+
+```powershell
+Copy-Item backend\.env.example backend\.env
+# Edit backend\.env: set GEMINI_API_KEY=<your key>  (or OPENAI_API_KEY
+# for gpt-*/o* models). Leave USE_MOCK_LLM=false and
+# PUBLIC_DEMO_MODE=false as in the template. Never commit backend\.env
+# (git-ignored) and never paste the key into chat/issues.
 cd backend
-# 1. Freeze + estimate (spends nothing)
-python -m app.cli benchmark-plan --target-model <exact-id> --judge-model <exact-id>
-# 2. Create the experiment with the printed experiment_payload (live provider,
-#    exact model ids; never mock), let it reach COMPLETED 80/80.
-# 3. Export raw artifacts
-python -m app.cli export-artifacts --experiment-id <id> --output bundle.json
-# 4. Verify completeness/provenance/integrity (exit 0 only if publishable)
-python -m app.cli verify-bundle --input bundle.json
-# 5. Recompute headline metrics from bundle records only
-python -m app.cli summarize-bundle --input bundle.json
+python -m app.cli run-benchmark --target-model <exact-id> --judge-model <exact-id> --dry-run
+python -m app.cli run-benchmark --target-model <exact-id> --judge-model <exact-id>
 ```
+
+`--dry-run` spends nothing, creates nothing, and validates the
+config/estimate (the key may still be missing; it says which env var
+to set). `--critic-model` defaults to the judge model. Mock/demo
+mode, mock/unknown model ids, and missing/placeholder keys are
+refused before any spend; the key value is never printed, logged, or
+stored in the archive. The individual `benchmark-plan` /
+`export-artifacts` / `verify-bundle` / `summarize-bundle` commands
+remain available for manual auditing.
 
 Publish only if `verify-bundle` passes: live provider, COMPLETED, 80/80
 coverage, valid labels, dataset + records hashes recompute, config matches

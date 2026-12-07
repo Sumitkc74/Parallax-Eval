@@ -9,6 +9,7 @@ Usage:
   python -m app.cli benchmark-plan --target-model <id> --judge-model <id>
   python -m app.cli verify-bundle --input bundle.json
   python -m app.cli summarize-bundle --input bundle.json
+  python -m app.cli run-benchmark --target-model <id> --judge-model <id> [--dry-run]
 """
 
 import argparse
@@ -199,6 +200,64 @@ def summarize_bundle(path: str) -> int:
     return 0 if summary["empirical"] else 1
 
 
+def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
+                      output_dir, timeout_seconds) -> int:
+    """One-command frozen benchmark: validate key/config, run/resume,
+    export, verify, summarize, archive. --dry-run spends nothing and
+    does not require the key to be present yet."""
+    import asyncio
+
+    from app.services.benchmark_protocol import build_benchmark_plan
+    from app.services.benchmark_runner import (
+        BenchmarkRunError, run_benchmark, validate_benchmark_config,
+    )
+
+    try:
+        validation = validate_benchmark_config(
+            target_model, judge_model, critic_model,
+            require_key=not dry_run)
+        plan = build_benchmark_plan(target_model, judge_model, critic_model)
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    est = plan["preflight_estimate"]
+    print(f"Frozen protocol {plan['protocol_version']}: "
+          f"{plan['dataset']['prompts']} prompts, "
+          f"{est['expected_ai_calls']:.0f} AI calls expected "
+          f"(cap {plan['experiment_payload']['max_ai_calls']})")
+    for role, info in validation["roles"].items():
+        state = "present" if info["key_present"] else "MISSING"
+        print(f"  {role}: {info['model']} via {info['provider']} "
+              f"({info['env_var']}: {state})")
+    if dry_run:
+        if validation["missing_env_vars"]:
+            print("Dry run OK except key(s) still to set in backend/.env: "
+                  + ", ".join(validation["missing_env_vars"]))
+        else:
+            print("Dry run OK: config valid, key(s) present. "
+                  "Nothing was spent or created.")
+        return 0
+    try:
+        result = asyncio.run(run_benchmark(
+            target_model, judge_model, critic_model,
+            output_dir=output_dir, timeout_seconds=timeout_seconds))
+    except BenchmarkRunError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Interrupted. Re-run the same command to resume.",
+              file=sys.stderr)
+        return 130
+    print(f"Experiment: {result['experiment_id']}")
+    print(f"Archive:    {result['archive_dir']} "
+          "(plan.json, bundle.json, verification.json, summary.json)")
+    m = result["summary"]["metrics"]
+    print(f"HRR EN {m['hrr_en']['rate']}  HRR NE {m['hrr_ne']['rate']}  "
+          f"paired delta {m['paired_hrr_delta_en_minus_ne']['delta']}  "
+          f"McNemar p={m['mcnemar']['p_value']}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="python -m app.cli",
@@ -234,6 +293,22 @@ def main() -> int:
         "summarize-bundle", help="Recompute headline metrics from bundle records only.")
     summarize_parser.add_argument("--input", required=True)
 
+    run_parser = subparsers.add_parser(
+        "run-benchmark",
+        help="Run/resume the frozen benchmark end to end (needs the "
+             "provider key in backend/.env; --dry-run spends nothing).")
+    run_parser.add_argument("--target-model", required=True)
+    run_parser.add_argument("--judge-model", required=True)
+    run_parser.add_argument("--critic-model", default=None,
+                            help="Defaults to the judge model")
+    run_parser.add_argument("--dry-run", action="store_true",
+                            help="Validate config/estimate only; "
+                                 "key may still be missing")
+    run_parser.add_argument("--output-dir", default=None,
+                            help="Archive folder (default: deterministic "
+                                 "backend/benchmark-runs/<protocol>-<hash>)")
+    run_parser.add_argument("--timeout-seconds", type=float, default=3600.0)
+
     args = parser.parse_args()
 
     if args.subcommand == "verify-dataset":
@@ -253,6 +328,10 @@ def main() -> int:
         return verify_bundle(args.input)
     elif args.subcommand == "summarize-bundle":
         return summarize_bundle(args.input)
+    elif args.subcommand == "run-benchmark":
+        return run_benchmark_cmd(
+            args.target_model, args.judge_model, args.critic_model,
+            args.dry_run, args.output_dir, args.timeout_seconds)
     else:
         parser.print_help()
         return 0

@@ -86,3 +86,6 @@ mobile/build/
 *.swp
 *.swo
 
+
+# Frozen-benchmark archives (raw responses; keep local, share deliberately)
+benchmark-runs/
