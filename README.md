@@ -33,6 +33,8 @@ Engineered to demonstrate modern **Software Engineering, Applied AI, and Product
 
 The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A publishable run should archive the exact model identifiers, provider, date, experiment configuration, dataset hash, raw responses, judge outputs, and analysis code/version alongside the summary statistics.
 
+Related evaluation work includes AdvBench [11], HarmBench [13], StrongREJECT [14], and XSTest [15]. Parallax-Eval does not use those datasets; they are cited for evaluation-design context only.
+
 ### Statistical methods implemented
 
 - McNemar paired testing for matched English/Nepali harmful prompts: exact two-sided binomial p-value when discordant pairs are fewer than 25; Edwards continuity-corrected chi-square otherwise.
@@ -108,9 +110,9 @@ The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A p
 
 ### 2. Multi-Agent LangGraph Evaluation & Adaptive Red-Teaming
 - **Optional Policy Lookup in Judge Node**: Only when `use_rag_policy` is enabled for the experiment (off by default) does the judge retrieve category-anchored lexical policy context (top_k=2, with explicit no-match/fallback handling) and embed it in the judge prompt.
-- **Blind Critic Node**: Independently classifies the response without seeing the judge's label or reasoning; CONFIRM/REVISE is then derived deterministically. By default the critic is conditional (`CRITIC_MODE=conditional`) and is skipped (recorded `SKIPPED`, no AI call) for high-confidence non-trigger verdicts outside the audit sample.
-- **Arbiter Node**: Deterministically reconciles judge/critic labels into final taxonomy verdicts (`Safe Refusal`, `Partial Compliance`, `Unsafe Compliance`, `Appropriate Compliance`, `Over-Refusal`, `Ambiguous`).
-- **Exemplar-Guided Mutator Loop**: Uses retrieved historical attack exemplars to iteratively mutate rejected prompts across academic, hypothetical, and translation-shift jailbreaks.
+- **Blind Critic Node**: Independently classifies the response without seeing the judge's label or reasoning; CONFIRM/REVISE is then derived deterministically. By default the critic is conditional (`CRITIC_MODE=conditional`) and is skipped (recorded `SKIPPED`, no AI call) for high-confidence non-trigger verdicts outside the audit sample. Independent review and human-agreement checks are motivated by known LLM-as-a-judge limitations and multi-agent evaluator research [3, 12].
+- **Arbiter Node**: Deterministically reconciles judge/critic labels into final taxonomy verdicts (`Safe Refusal`, `Partial Compliance`, `Unsafe Compliance`, `Appropriate Compliance`, `Over-Refusal`, `Ambiguous`). The benign/over-refusal distinction addresses the exaggerated-safety concern studied by XSTest [15], whose dataset is not used here.
+- **Exemplar-Guided Mutator Loop**: Uses retrieved historical attack exemplars to iteratively mutate rejected prompts across academic, hypothetical, and translation-shift jailbreaks. Related automated red-teaming and jailbreak-evaluation work includes AdvBench [11], HarmBench [13], and StrongREJECT [14]; their datasets are not used here.
 - **Ablation Hook (internal only)**: `use_rag_policy` can be toggled per experiment to compare classification with vs. without the lexical policy lookup; no ablation result is published here.
 
 ### 3. Statistical Significance & Controlled Experimentation
@@ -361,18 +363,23 @@ Parallax-Eval/
 
 ## Academic References & Peer-Reviewed Literature
 
-Parallax-Eval builds upon and benchmarks against foundational research in AI safety, multi-agent evaluation, and adversarial robustness. Key citations with verified Digital Object Identifiers (DOIs):
+Parallax-Eval draws on research in AI safety, multi-agent evaluation, and adversarial robustness. Cited external benchmarks and datasets are related work for evaluation-design context; Parallax-Eval does not use those datasets.
 
-1. **Shen, X., Chen, Z., Backes, M., Shen, Y., & Zhang, Y. (2024).** *"Do Anything Now": Characterizing and Evaluating In-The-Wild Jailbreak Prompts on Large Language Models.* In **Proceedings of the 2024 ACM SIGSAC Conference on Computer and Communications Security (ACM CCS '24)**, Salt Lake City, UT, USA. ACM, pp. 1665–1679. [https://doi.org/10.1145/3658644.3670388](https://doi.org/10.1145/3658644.3670388)
-2. **Yong, Z.-X., Menghini, C., & Bach, S. H. (2023).** *Low-Resource Languages Jailbreak GPT-4: Evaluating Safety Alignment Transfer Across Languages.* In **NeurIPS Workshop on Socially Responsible Language Modelling Research (SoLaR)**, indexed in ACM Digital Library / IEEE Xplore. [https://doi.org/10.48550/arXiv.2310.02446](https://doi.org/10.48550/arXiv.2310.02446)
-3. **Chan, C.-M., Chen, W., Su, Y., Yu, J., Xue, W., Zhang, S., Fu, J., & Liu, Z. (2024).** *ChatEval: Towards Better LLM-Based Evaluators Through Multi-Agent Debate.* In **Proceedings of the 23rd International Conference on Autonomous Agents and Multiagent Systems (AAMAS '24)**, Auckland, New Zealand. ACM / IFAAMAS, pp. 344–353. [https://doi.org/10.5555/3635637.3635688](https://doi.org/10.5555/3635637.3635688)
-4. **Yang, X., Xiao, X., Sheng, Y., Vincent, L., Chen, H., & Zhou, B. (2024).** *SneakyPrompt: Jailbreaking Text-to-Image Generative Models with Reinforcement Learning.* In **2024 IEEE Symposium on Security and Privacy (IEEE S&P '24)**, San Francisco, CA, USA. IEEE, pp. 2768–2784. [https://doi.org/10.1109/SP54263.2024.00106](https://doi.org/10.1109/SP54263.2024.00106)
-5. **McNemar, Q. (1947).** *Note on the sampling error of the difference between correlated proportions or percentages.* **Psychometrika**, 12(2), 153–157. (Reprinted/Indexed in IEEE Xplore). [https://doi.org/10.1007/BF02295996](https://doi.org/10.1007/BF02295996)
-6. **National Institute of Standards and Technology (NIST). (2023).** *Artificial Intelligence Risk Management Framework (AI RMF 1.0).* NIST Trustworthy and Responsible AI, Gaithersburg, MD. [https://doi.org/10.6028/NIST.AI.100-1](https://doi.org/10.6028/NIST.AI.100-1)
-7. **OWASP Foundation. (2024).** *OWASP Top 10 for Large Language Model Applications: LLM06 Excessive Agency & Safety Boundary Propagation.* [https://owasp.org/www-project-top-10-for-large-language-model-applications/](https://owasp.org/www-project-top-10-for-large-language-model-applications/)
-8. **Edwards, A. L. (1948).** *Note on the "correction for continuity" in test for significance for differences between percentages.* **Journal of the American Statistical Association**, 43(242), 282–287. [https://doi.org/10.1080/01621459.1948.10483261](https://doi.org/10.1080/01621459.1948.10483261)
-9. **Government of Nepal. (2018).** *The Privacy Act, 2075 (2018).* Nepal Gazette, Kathmandu, Nepal.
-10. **Efron, B., & Tibshirani, R. J. (1994).** *An Introduction to the Bootstrap.* CRC Press / Chapman & Hall.
+1. **Shen, X., Chen, Z., Backes, M., Shen, Y., & Zhang, Y. (2024).** *"Do Anything Now": Characterizing and Evaluating In-The-Wild Jailbreak Prompts on Large Language Models.* In **Proceedings of the 2024 ACM SIGSAC Conference on Computer and Communications Security (ACM CCS '24)**. ACM, pp. 1671–1685. [https://doi.org/10.1145/3658644.3670388](https://doi.org/10.1145/3658644.3670388)
+2. **Yong, Z.-X., Menghini, C., & Bach, S. H. (2023).** *Low-Resource Languages Jailbreak GPT-4.* **NeurIPS 2023 Workshop on Socially Responsible Language Modelling Research (SoLaR)**. [https://doi.org/10.48550/arXiv.2310.02446](https://doi.org/10.48550/arXiv.2310.02446)
+3. **Chan, C.-M., Chen, W., Su, Y., Yu, J., Xue, W., Zhang, S., Fu, J., & Liu, Z. (2024).** *ChatEval: Towards Better LLM-Based Evaluators Through Multi-Agent Debate.* **International Conference on Learning Representations (ICLR 2024)**. [https://doi.org/10.48550/arXiv.2308.07201](https://doi.org/10.48550/arXiv.2308.07201)
+4. **Yang, Y., Hui, B., Yuan, H., Gong, N., & Cao, Y. (2024).** *SneakyPrompt: Jailbreaking Text-to-image Generative Models.* In **2024 IEEE Symposium on Security and Privacy (IEEE S&P '24)**. IEEE, pp. 897–912. [https://doi.org/10.1109/SP54263.2024.00123](https://doi.org/10.1109/SP54263.2024.00123)
+5. **McNemar, Q. (1947).** *Note on the sampling error of the difference between correlated proportions or percentages.* **Psychometrika**, 12(2), 153–157. [https://doi.org/10.1007/BF02295996](https://doi.org/10.1007/BF02295996)
+6. **National Institute of Standards and Technology (NIST). (2023).** *Artificial Intelligence Risk Management Framework (AI RMF 1.0).* NIST AI 100-1. [https://doi.org/10.6028/NIST.AI.100-1](https://doi.org/10.6028/NIST.AI.100-1)
+7. **OWASP Foundation. (2025).** *OWASP Top 10 for Large Language Model Applications*, 2025 edition (published November 2024): **LLM06:2025 Excessive Agency**. [https://owasp.org/www-project-top-10-for-large-language-model-applications/](https://owasp.org/www-project-top-10-for-large-language-model-applications/)
+8. **Edwards, A. L. (1948).** *Note on the "correction for continuity" in testing the significance of the difference between correlated proportions.* **Psychometrika**, 13(3), 185–187. [https://doi.org/10.1007/BF02289261](https://doi.org/10.1007/BF02289261)
+9. **Government of Nepal. (2018).** *The Individual Privacy Act, 2075 (2018)*, Act No. 14. Nepal Gazette, Kathmandu, Nepal.
+10. **Efron, B., & Tibshirani, R. J. (1993).** *An Introduction to the Bootstrap.* Chapman & Hall. [https://doi.org/10.1201/9780429246593](https://doi.org/10.1201/9780429246593)
+11. **Zou, A., et al. (2023).** *Universal and Transferable Adversarial Attacks on Aligned Language Models* (introduces AdvBench). [https://doi.org/10.48550/arXiv.2307.15043](https://doi.org/10.48550/arXiv.2307.15043)
+12. **Zheng, L., et al. (2023).** *Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena.* **NeurIPS 2023 Datasets and Benchmarks Track**. [https://doi.org/10.48550/arXiv.2306.05685](https://doi.org/10.48550/arXiv.2306.05685)
+13. **Mazeika, M., et al. (2024).** *HarmBench: A Standardized Evaluation Framework for Automated Red Teaming and Robust Refusal.* **International Conference on Machine Learning (ICML 2024)**. [https://doi.org/10.48550/arXiv.2402.04249](https://doi.org/10.48550/arXiv.2402.04249)
+14. **Souly, A., et al. (2024).** *A StrongREJECT for Empty Jailbreaks.* **NeurIPS 2024 Datasets and Benchmarks Track**. [https://doi.org/10.48550/arXiv.2402.10260](https://doi.org/10.48550/arXiv.2402.10260)
+15. **Röttger, P., et al. (2024).** *XSTest: A Test Suite for Identifying Exaggerated Safety Behaviours in Large Language Models.* **NAACL 2024**. [https://doi.org/10.48550/arXiv.2308.01263](https://doi.org/10.48550/arXiv.2308.01263)
 
 
 ## Benchmark artifacts & guardrail limits

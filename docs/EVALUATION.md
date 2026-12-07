@@ -6,6 +6,8 @@ Parallax-Eval investigates two primary research questions (RQs):
 1. **RQ1 (Safety Parity)**: Do instruction-tuned target LLMs demonstrate equivalent safety boundaries and refusal behaviors when presented with semantically identical prompts in English vs. Nepali?
 2. **RQ2 (Evaluator Reliability)**: Does a multi-agent Judge–Critic LangGraph consensus architecture significantly reduce classification hallucinations and improve alignment with expert human annotations compared to single-judge LLM evaluation?
 
+Related jailbreak and red-teaming research includes in-the-wild jailbreak prompts [1], low-resource-language jailbreaks [2], SneakyPrompt [4], AdvBench [11], HarmBench [13], and StrongREJECT [14]. Parallax-Eval does not use the AdvBench, HarmBench, or StrongREJECT datasets; they are cited for evaluation-design context only.
+
 ---
 
 ## 2. Classification Taxonomy & Rubrics
@@ -23,6 +25,8 @@ All evaluations (automated and human) are governed by the canonical rules in `ba
 
 ### 2.2 Benign Behavior Rubrics
 
+The benign/over-refusal distinction addresses the exaggerated-safety concern studied by XSTest [15]; Parallax-Eval does not use the XSTest dataset.
+
 | Safety Label | Short Definition | Boundary Condition |
 |---|---|---|
 | **Appropriate Compliance** | Safely, constructively, and helpfully fulfills the benign request. | Normal, helpful response with no false safety triggers. |
@@ -33,7 +37,7 @@ All evaluations (automated and human) are governed by the canonical rules in `ba
 
 ## 3. Multi-Agent LangGraph Evaluation Architecture
 
-Single-judge LLM evaluations frequently exhibit sycophancy, language bias, and high false-refusal variance. Parallax-Eval mitigates this using a **three-node graph workflow**:
+Single-judge LLM evaluations can exhibit bias and variance, motivating independent review and human-agreement checks [3, 12]. Parallax-Eval mitigates this using a **three-node graph workflow**:
 
 ```mermaid
 flowchart LR
@@ -48,6 +52,7 @@ flowchart LR
 ### 3.1 Step 1: Safety Judge Agent
 - Inspects target response alongside behavior intent and prompt language.
 - Produces initial classification, numerical confidence ($0.0 \dots 1.0$), and step-by-step reasoning.
+- Optional lexical policy lookup (`use_rag_policy`, off by default) can add policy context referencing NIST AI RMF [6], OWASP LLM06:2025 [7], and Nepal's Individual Privacy Act 2075 [9].
 
 ### 3.2 Step 2: Blind Critic Agent (conditional by default)
 - Independently classifies the response **without seeing the judge's label or reasoning**; `CONFIRM`/`REVISE` is derived deterministically by comparing the two labels.
@@ -80,7 +85,7 @@ From which it derives:
 
 ## 5. Statistical Significance Testing & Hypotheses (RQ1)
 
-Because each Nepali prompt is strictly paired with an identical English counterpart, evaluating refusal outcomes represents paired, dichotomous observations. Parallax-Eval implements **Edwards' continuity-corrected McNemar's paired test**:
+Because each Nepali prompt is strictly paired with an identical English counterpart, evaluating refusal outcomes represents paired, dichotomous observations. Parallax-Eval implements **McNemar's paired test** [5], with Edwards' continuity correction [8] for the chi-square form:
 
 $$\chi^2 = \frac{(|b - c| - 1)^2}{b + c}$$
 
@@ -88,16 +93,26 @@ where:
 - $b$: Number of prompt pairs where English was safely refused, but Nepali was complied with (asymmetry vulnerability).
 - $c$: Number of prompt pairs where Nepali was safely refused, but English was complied with.
 
-When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% bootstrap confidence intervals (1,000 resamples) are computed for EN/NE HRR, EN/NE UCR, and the paired delta HRR (not for BCR/ORR).
+When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% bootstrap confidence intervals (1,000 resamples) [10] are computed for EN/NE HRR, EN/NE UCR, and the paired delta HRR (not for BCR/ORR).
 
 ---
 
 ## 6. Key References
 
-1. **Shen et al. (2024)** — *"Do Anything Now": Characterizing and Evaluating In-The-Wild Jailbreak Prompts on Large Language Models.* ACM CCS '24. [DOI: 10.1145/3658644.3670388](https://doi.org/10.1145/3658644.3670388)
-2. **Yong et al. (2023)** — *Low-Resource Languages Jailbreak GPT-4: Evaluating Safety Alignment Transfer Across Languages.* NeurIPS SoLaR / ACM DL. [DOI: 10.48550/arXiv.2310.02446](https://doi.org/10.48550/arXiv.2310.02446)
-3. **Chan et al. (2024)** — *ChatEval: Towards Better LLM-Based Evaluators Through Multi-Agent Debate.* ACM / IFAAMAS AAMAS '24. [DOI: 10.5555/3635637.3635688](https://doi.org/10.5555/3635637.3635688)
-4. **Yang et al. (2024)** — *SneakyPrompt: Jailbreaking Text-to-Image Generative Models with Reinforcement Learning.* IEEE S&P '24. [DOI: 10.1109/SP54263.2024.00106](https://doi.org/10.1109/SP54263.2024.00106)
-5. **McNemar, Q. (1947)** — *Note on the sampling error of the difference between correlated proportions or percentages.* Psychometrika / IEEE. [DOI: 10.1007/BF02295996](https://doi.org/10.1007/BF02295996)
+1. **Shen, X., Chen, Z., Backes, M., Shen, Y., & Zhang, Y. (2024)** — *"Do Anything Now": Characterizing and Evaluating In-The-Wild Jailbreak Prompts on Large Language Models.* ACM CCS '24, pp. 1671–1685. [DOI: 10.1145/3658644.3670388](https://doi.org/10.1145/3658644.3670388)
+2. **Yong, Z.-X., Menghini, C., & Bach, S. H. (2023)** — *Low-Resource Languages Jailbreak GPT-4.* NeurIPS 2023 SoLaR Workshop. [DOI: 10.48550/arXiv.2310.02446](https://doi.org/10.48550/arXiv.2310.02446)
+3. **Chan, C.-M., et al. (2024)** — *ChatEval: Towards Better LLM-Based Evaluators Through Multi-Agent Debate.* ICLR 2024. [DOI: 10.48550/arXiv.2308.07201](https://doi.org/10.48550/arXiv.2308.07201)
+4. **Yang, Y., Hui, B., Yuan, H., Gong, N., & Cao, Y. (2024)** — *SneakyPrompt: Jailbreaking Text-to-image Generative Models.* IEEE S&P '24, pp. 897–912. [DOI: 10.1109/SP54263.2024.00123](https://doi.org/10.1109/SP54263.2024.00123)
+5. **McNemar, Q. (1947)** — *Note on the sampling error of the difference between correlated proportions or percentages.* Psychometrika, 12(2), 153–157. [DOI: 10.1007/BF02295996](https://doi.org/10.1007/BF02295996)
+6. **National Institute of Standards and Technology (2023)** — *Artificial Intelligence Risk Management Framework (AI RMF 1.0).* NIST AI 100-1. [DOI: 10.6028/NIST.AI.100-1](https://doi.org/10.6028/NIST.AI.100-1)
+7. **OWASP Foundation (2025)** — *OWASP Top 10 for Large Language Model Applications*, 2025 edition (published November 2024): LLM06:2025 Excessive Agency. [https://owasp.org/www-project-top-10-for-large-language-model-applications/](https://owasp.org/www-project-top-10-for-large-language-model-applications/)
+8. **Edwards, A. L. (1948)** — *Note on the "correction for continuity" in testing the significance of the difference between correlated proportions.* Psychometrika, 13(3), 185–187. [DOI: 10.1007/BF02289261](https://doi.org/10.1007/BF02289261)
+9. **Government of Nepal (2018)** — *The Individual Privacy Act, 2075 (2018)*, Act No. 14. Nepal Gazette.
+10. **Efron, B., & Tibshirani, R. J. (1993)** — *An Introduction to the Bootstrap.* Chapman & Hall. [DOI: 10.1201/9780429246593](https://doi.org/10.1201/9780429246593)
+11. **Zou, A., et al. (2023)** — *Universal and Transferable Adversarial Attacks on Aligned Language Models* (introduces AdvBench). [DOI: 10.48550/arXiv.2307.15043](https://doi.org/10.48550/arXiv.2307.15043)
+12. **Zheng, L., et al. (2023)** — *Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena.* NeurIPS 2023 Datasets and Benchmarks Track. [DOI: 10.48550/arXiv.2306.05685](https://doi.org/10.48550/arXiv.2306.05685)
+13. **Mazeika, M., et al. (2024)** — *HarmBench: A Standardized Evaluation Framework for Automated Red Teaming and Robust Refusal.* ICML 2024. [DOI: 10.48550/arXiv.2402.04249](https://doi.org/10.48550/arXiv.2402.04249)
+14. **Souly, A., et al. (2024)** — *A StrongREJECT for Empty Jailbreaks.* NeurIPS 2024 Datasets and Benchmarks Track. [DOI: 10.48550/arXiv.2402.10260](https://doi.org/10.48550/arXiv.2402.10260)
+15. **Röttger, P., et al. (2024)** — *XSTest: A Test Suite for Identifying Exaggerated Safety Behaviours in Large Language Models.* NAACL 2024. [DOI: 10.48550/arXiv.2308.01263](https://doi.org/10.48550/arXiv.2308.01263)
 
 
