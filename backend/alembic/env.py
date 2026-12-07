@@ -28,6 +28,33 @@ config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
 
 target_metadata = Base.metadata
 
+# Migration-only expression indexes (revision e6b1c04d92a7). The indexed
+# expression differs per dialect -- PostgreSQL GIN over (column::jsonb),
+# SQLite json_extract(...) -- so they are deliberately not declared in
+# the ORM metadata. SQLite reflection skips expression-based indexes,
+# but PostgreSQL reflects them as textual indexes, so without this
+# filter `alembic check` on PostgreSQL reports spurious remove_index
+# operations for them. Excluding exactly these reflected indexes keeps
+# the check meaningful for everything declared in the metadata.
+_MIGRATION_ONLY_INDEXES = frozenset(
+    {
+        # PostgreSQL GIN (jsonb_path_ops) erasure indexes.
+        "ix_experiments_config_gin",
+        "ix_experiments_dataset_snapshot_gin",
+        "ix_model_responses_prompt_snapshot_gin",
+        # SQLite json_extract erasure indexes.
+        "ix_model_responses_snapshot_behavior_id",
+        "ix_model_responses_snapshot_source_id",
+        "ix_model_responses_snapshot_prompt_id",
+    }
+)
+
+
+def include_object(object_, name, type_, reflected, compare_to):
+    if reflected and type_ == "index" and name in _MIGRATION_ONLY_INDEXES:
+        return False
+    return True
+
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
@@ -37,6 +64,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_object=include_object,
     )
 
     with context.begin_transaction():
@@ -44,7 +72,11 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        include_object=include_object,
+    )
 
     with context.begin_transaction():
         context.run_migrations()

@@ -15,8 +15,11 @@ loading both tables. These indexes back those predicates:
   active-experiment check narrows via ix_experiments_status).
 
 Expression/GIN indexes are not declared in the ORM metadata (the
-expression differs per dialect); Alembic skips reflection of
-expression-based indexes, so ``alembic check`` stays clean. Dev
+expression differs per dialect). SQLite reflection skips
+expression-based indexes, but PostgreSQL reflects them as textual
+indexes, so ``alembic/env.py`` excludes exactly these index names
+from autogenerate comparison (``include_object``) to keep
+``alembic check`` clean on both dialects. Dev
 SQLite databases created via create_all simply lack these indexes;
 the erasure queries remain correct, just unindexed there.
 
