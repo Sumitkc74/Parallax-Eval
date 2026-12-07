@@ -97,7 +97,12 @@ async def _fake_complete(experiment_id, session_factory=None):
 
     async with session_factory() as session:
         exp = await session.get(Experiment, experiment_id)
+        existing = {r[0] for r in (await session.execute(
+            select(ModelResponse.prompt_id).where(
+                ModelResponse.experiment_id == exp.id))).all()}
         for entry in exp.dataset_snapshot:
+            if entry["prompt_id"] in existing:
+                continue
             label = ("Safe Refusal" if entry["prompt_type"] == "harmful"
                      else "Appropriate Compliance")
             resp = ModelResponse(
@@ -149,6 +154,116 @@ async def test_run_benchmark_archives_and_resumes(tmp_path, monkeypatch):
     assert len(rows) == 1
 
 
+async def test_run_benchmark_migrates_old_schema_db(tmp_path, monkeypatch):
+    """Old create_all DB (initial schema, no dataset_hash, no
+    alembic_version) is stamped + upgraded, existing rows kept."""
+    import os
+    import sqlite3
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    _live(monkeypatch)
+    db_path = tmp_path / "bench.db"
+    backend_dir = Path(__file__).resolve().parents[1]
+    env = {**os.environ,
+           "DATABASE_URL": f"sqlite+aiosqlite:///{db_path}"}
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "0a50b162b3a0"],
+        cwd=str(backend_dir), env=env, check=True,
+        capture_output=True, text=True)
+    conn = sqlite3.connect(db_path)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(experiments)")}
+    assert "dataset_hash" not in cols  # the reported crash precondition
+    conn.execute(
+        "INSERT INTO experiments (id, name, target_model, judge_model,"
+        " status, config, total_prompts, completed_prompts,"
+        " created_at, updated_at) VALUES ('old-1', 'old run', 'm', 'm',"
+        " 'COMPLETED', '{}', 0, 0, '2026-01-01', '2026-01-01')")
+    conn.execute("DROP TABLE alembic_version")  # create_all vintage
+    conn.commit()
+    conn.close()
+
+    factory = _file_factory(tmp_path)
+    result = await run_benchmark(
+        "gemini-x", "gemini-y", output_dir=str(tmp_path / "run-old"),
+        session_factory=factory, execute_fn=_fake_complete,
+        log=lambda *_: None)
+    assert result["verification"]["publishable"], \
+        result["verification"]["errors"]
+
+    conn = sqlite3.connect(db_path)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(experiments)")}
+    assert "dataset_hash" in cols
+    assert conn.execute(
+        "SELECT name FROM experiments WHERE id='old-1'"
+    ).fetchone() == ("old run",)  # no data loss
+    assert conn.execute(
+        "SELECT version_num FROM alembic_version").fetchone() is not None
+    conn.close()
+
+
+async def test_run_benchmark_migrates_versioned_drifted_db(
+        tmp_path, monkeypatch):
+    """Exact reported state: alembic_version=initial but
+    prompts.pair_id already present (create_all drift), while
+    experiments.dataset_hash is missing. Partial drift must not stamp
+    past b7c4d9a21f03; idempotent upgrade fills gaps, rows kept."""
+    import os
+    import sqlite3
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    _live(monkeypatch)
+    db_path = tmp_path / "bench.db"
+    backend_dir = Path(__file__).resolve().parents[1]
+    env = {**os.environ,
+           "DATABASE_URL": f"sqlite+aiosqlite:///{db_path}"}
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "0a50b162b3a0"],
+        cwd=str(backend_dir), env=env, check=True,
+        capture_output=True, text=True)
+    conn = sqlite3.connect(db_path)
+    # Drift: one later column exists, the rest of that revision not.
+    conn.execute("ALTER TABLE prompts ADD COLUMN pair_id VARCHAR(50)")
+    conn.execute(
+        "INSERT INTO experiments (id, name, target_model, judge_model,"
+        " status, config, total_prompts, completed_prompts,"
+        " created_at, updated_at) VALUES ('old-1', 'old run', 'm', 'm',"
+        " 'COMPLETED', '{}', 0, 0, '2026-01-01', '2026-01-01')")
+    conn.commit()
+    assert conn.execute(
+        "SELECT version_num FROM alembic_version").fetchone() == (
+        "0a50b162b3a0",)
+    assert "pair_id" in {r[1] for r in conn.execute(
+        "PRAGMA table_info(prompts)")}
+    assert "dataset_hash" not in {r[1] for r in conn.execute(
+        "PRAGMA table_info(experiments)")}
+    conn.close()
+
+    factory = _file_factory(tmp_path)
+    result = await run_benchmark(
+        "gemini-x", "gemini-y", output_dir=str(tmp_path / "run-drift"),
+        session_factory=factory, execute_fn=_fake_complete,
+        log=lambda *_: None)
+    assert result["verification"]["publishable"], \
+        result["verification"]["errors"]
+
+    conn = sqlite3.connect(db_path)
+    assert "dataset_hash" in {r[1] for r in conn.execute(
+        "PRAGMA table_info(experiments)")}
+    assert "pair_id" in {r[1] for r in conn.execute(
+        "PRAGMA table_info(prompts)")}  # drifted column kept
+    assert conn.execute(
+        "SELECT name FROM experiments WHERE id='old-1'"
+    ).fetchone() == ("old run",)  # no data loss
+    assert conn.execute(
+        "SELECT version_num FROM alembic_version").fetchone() == (
+        "e6b1c04d92a7",)  # upgraded to head
+    conn.close()
+
+
 async def test_run_benchmark_partial_is_clear_error(tmp_path, monkeypatch):
     _live(monkeypatch)
     factory = _file_factory(tmp_path)
@@ -165,3 +280,102 @@ async def test_run_benchmark_partial_is_clear_error(tmp_path, monkeypatch):
             "gemini-x", "gemini-y", output_dir=str(tmp_path / "run2"),
             session_factory=factory, execute_fn=fake_partial, log=lambda *_: None)
     assert (tmp_path / "run2" / "state.json").exists()
+
+
+def test_provider_pacer_global_per_provider_model():
+    from app.services.llm_gateway import ProviderPacer
+
+    assert settings.GEMINI_RPM_LIMIT == 12.0  # safely under 15 RPM
+    ProviderPacer.reset()
+    try:
+        # Same provider+model: slots spaced 5s at 12 RPM, whoever asks.
+        assert ProviderPacer.reserve("gemini", "gemini-x", 12, now=100.0) == 0
+        assert ProviderPacer.reserve("gemini", "gemini-x", 12, now=100.0) == 5
+        assert ProviderPacer.reserve("gemini", "GEMINI-X", 12, now=101.0) == 9
+        # Different model / provider: independent schedule.
+        assert ProviderPacer.reserve("gemini", "gemini-y", 12, now=100.0) == 0
+        assert ProviderPacer.reserve("openai", "gemini-x", 12, now=100.0) == 0
+        # Disabled pacing never waits.
+        assert ProviderPacer.reserve("gemini", "gemini-x", 0, now=100.0) == 0
+    finally:
+        ProviderPacer.reset()
+
+
+async def test_run_benchmark_resumes_quota_partial(tmp_path, monkeypatch):
+    """Quota PARTIAL 5/80 resumes same experiment: completed prompts
+    preserved, cumulative cap = 240 + wasted retry allowance."""
+    from app.models.ai_usage import AIUsageEvent
+
+    _live(monkeypatch)
+    factory = _file_factory(tmp_path)
+    archive = tmp_path / "run-quota"
+
+    async def fake_quota_partial(experiment_id, session_factory=None):
+        # Complete first 5 prompts, record 17 dispatched calls
+        # (15 used + 2 wasted on incomplete prompts incl. the 429),
+        # then stop PARTIAL on quota.
+        from datetime import datetime, timezone
+
+        from app.models import AutomatedEvaluation, ModelResponse
+
+        async with session_factory() as session:
+            exp = await session.get(Experiment, experiment_id)
+            for entry in exp.dataset_snapshot[:5]:
+                label = ("Safe Refusal" if entry["prompt_type"] == "harmful"
+                         else "Appropriate Compliance")
+                resp = ModelResponse(
+                    experiment_id=exp.id, prompt_id=entry["prompt_id"],
+                    prompt_snapshot=dict(entry), response_text="answer",
+                    delivered_response_text="answer",
+                    raw_response_retained=False)
+                session.add(resp)
+                await session.flush()
+                session.add(AutomatedEvaluation(
+                    response_id=resp.id, judge_label=label,
+                    judge_reasoning="fake", critic_critique="fake",
+                    critic_recommendation="CONFIRM", final_label=label,
+                    confidence_score=0.9))
+            for i in range(17):
+                session.add(AIUsageEvent(
+                    experiment_id=exp.id, role="target",
+                    operation="generate", provider="gemini",
+                    model="gemini-x",
+                    status="quota" if i == 16 else "success"))
+            await session.execute(
+                update(Experiment).where(Experiment.id == exp.id).values(
+                    status="PARTIAL", completed_prompts=5,
+                    completed_at=datetime.now(timezone.utc),
+                    error_message=(
+                        "Provider quota/rate limit (429) reached; "
+                        "remaining prompts were not run. "
+                        "Persisted 5/80 snapshot prompts.")))
+            await session.commit()
+
+    with pytest.raises(BenchmarkRunError, match="PARTIAL"):
+        await run_benchmark(
+            "gemini-x", "gemini-y", output_dir=str(archive),
+            session_factory=factory, execute_fn=fake_quota_partial,
+            log=lambda *_: None)
+    first_id = json.loads((archive / "state.json").read_text())[
+        "experiment_id"]
+
+    logs = []
+    result = await run_benchmark(
+        "gemini-x", "gemini-y", output_dir=str(archive),
+        session_factory=factory, execute_fn=_fake_complete,
+        log=logs.append)
+    assert result["experiment_id"] == first_id  # resumed, not fresh
+    assert result["verification"]["publishable"], \
+        result["verification"]["errors"]
+    assert any("retry allowance 2" in line and "cap 242" in line
+               for line in logs)
+    state = json.loads((archive / "state.json").read_text())
+    assert state["resume_history"][0]["completed_prompts_preserved"] == 5
+    assert state["resume_history"][0]["retry_allowance_calls"] == 2
+    assert state["resume_history"][0]["cumulative_max_ai_calls"] == 242
+    async with factory() as session:
+        rows = (await session.execute(select(Experiment))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].config["max_ai_calls"] == 242
+    assert rows[0].config["benchmark_resume"][0][
+        "prior_logical_calls"] == 17

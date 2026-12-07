@@ -113,7 +113,15 @@ mode, mock/unknown model ids, and missing/placeholder keys are
 refused before any spend; the key value is never printed, logged, or
 stored in the archive. The individual `benchmark-plan` /
 `export-artifacts` / `verify-bundle` / `summarize-bundle` commands
-remain available for manual auditing.
+remain available for manual auditing. Gemini requests are paced
+globally per model at `GEMINI_RPM_LIMIT` (default 12 RPM, safely
+under the 15 RPM free tier; ~20 minutes for 240 calls), shared
+across target/judge/critic. If a run still stops PARTIAL on a
+provider 429, re-running the same command resumes that experiment:
+completed prompts are preserved, only missing prompts run, the
+budget stays cumulative from the usage ledger, and the cap grows
+only by the disclosed wasted-call retry allowance (logged, in
+`state.json`, and in experiment config `benchmark_resume`).
 
 Publish only if `verify-bundle` passes: live provider, COMPLETED, 80/80
 coverage, valid labels, dataset + records hashes recompute, config matches

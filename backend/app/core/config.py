@@ -62,6 +62,14 @@ class Settings(BaseSettings):
     AZURE_OPENAI_ENDPOINT: str = ""
     AZURE_OPENAI_API_VERSION: str = "2024-02-15-preview"
     AZURE_OPENAI_DEPLOYMENT_NAME: str = ""
+    # Global per-provider/model request pacing (requests/minute,
+    # process-wide across all provider instances/roles). Gemini
+    # defaults to 12 RPM, safely under the 15 RPM free tier; a full
+    # 240-call benchmark then takes ~20 minutes of pacing. 0 disables
+    # pacing for that provider (paid tiers may raise it).
+    GEMINI_RPM_LIMIT: float = 12.0
+    OPENAI_RPM_LIMIT: float = 0.0
+    AZURE_OPENAI_RPM_LIMIT: float = 0.0
     # Tri-state: None (default) = mock only outside production/staging;
     # explicit True = deliberate mock (refused in production/staging by
     # the LLM gateway); explicit False = live provider required.
@@ -336,6 +344,16 @@ class Settings(BaseSettings):
         if int(value) < 0:
             raise ValueError("rate limit must be >= 0 (0 disables it)")
         return int(value)
+
+    @field_validator(
+        "GEMINI_RPM_LIMIT", "OPENAI_RPM_LIMIT", "AZURE_OPENAI_RPM_LIMIT")
+    @classmethod
+    def _validate_rpm_limits(cls, value: float) -> float:
+        import math
+
+        if not math.isfinite(value) or not 0 <= value <= 10000:
+            raise ValueError("provider RPM limits must be finite, 0..10000")
+        return value
 
     @field_validator("LLM_TIMEOUT_SECONDS")
     @classmethod

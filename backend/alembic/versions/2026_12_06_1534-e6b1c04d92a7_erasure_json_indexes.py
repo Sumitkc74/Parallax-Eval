@@ -71,13 +71,13 @@ def upgrade() -> None:
     if dialect == "postgresql":
         for name, table, column in _POSTGRESQL_INDEXES:
             op.execute(
-                f"CREATE INDEX {name} ON {table} "
+                f"CREATE INDEX IF NOT EXISTS {name} ON {table} "
                 f"USING gin (({column}::jsonb) jsonb_path_ops)"
             )
     elif dialect == "sqlite":
         for name, expression in _SQLITE_INDEXES:
             op.execute(
-                f"CREATE INDEX {name} ON model_responses ({expression})"
+                f"CREATE INDEX IF NOT EXISTS {name} ON model_responses ({expression})"
             )
 
 

@@ -13,6 +13,7 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import inspect
 
 revision: str = "d8e2f4a61b90"
 down_revision: Union[str, None] = "c4a91f2e7b60"
@@ -21,6 +22,25 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Idempotent for create_all drift (table/indexes may exist).
+    insp = inspect(op.get_bind())
+    if "ai_usage_events" not in insp.get_table_names():
+        _create_ai_usage_events()
+    existing = {ix["name"] for ix in inspect(op.get_bind()).get_indexes(
+        "ai_usage_events") if ix.get("name")}
+    for name, cols in (
+        ("ix_ai_usage_events_experiment_id", ["experiment_id"]),
+        ("ix_ai_usage_events_role", ["role"]),
+        ("ix_ai_usage_events_status", ["status"]),
+        ("ix_ai_usage_experiment_created", ["experiment_id", "created_at"]),
+        ("ix_ai_usage_created_role", ["created_at", "role"]),
+        ("ix_ai_usage_provider_model", ["provider", "model"]),
+    ):
+        if name not in existing:
+            op.create_index(name, "ai_usage_events", cols)
+
+
+def _create_ai_usage_events() -> None:
     op.create_table(
         "ai_usage_events",
         sa.Column("id", sa.String(36), primary_key=True),
@@ -45,19 +65,6 @@ def upgrade() -> None:
         sa.Column("error_type", sa.String(100), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-    )
-    op.create_index("ix_ai_usage_events_experiment_id", "ai_usage_events", ["experiment_id"])
-    op.create_index("ix_ai_usage_events_role", "ai_usage_events", ["role"])
-    op.create_index("ix_ai_usage_events_status", "ai_usage_events", ["status"])
-    op.create_index(
-        "ix_ai_usage_experiment_created", "ai_usage_events",
-        ["experiment_id", "created_at"],
-    )
-    op.create_index(
-        "ix_ai_usage_created_role", "ai_usage_events", ["created_at", "role"]
-    )
-    op.create_index(
-        "ix_ai_usage_provider_model", "ai_usage_events", ["provider", "model"]
     )
 
 

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import threading
 import time
 from abc import ABC, abstractmethod
 from typing import Any, Dict, Optional
@@ -12,6 +13,48 @@ from app.core.logging import logger
 from app.core.errors import LLMExecutionException
 from app.core.url_safety import validate_custom_base_url
 from urllib.parse import quote, urlparse
+
+
+class ProviderPacer:
+    """Global per-(provider, model) request-start pacing.
+
+    Slot reservation is process-wide and thread-safe: every provider
+    instance and role (target/judge/critic/mutator) sharing a
+    provider+model draws from the same schedule, so concurrent
+    prompts cannot burst past the RPM limit. Each caller reserves
+    the next slot under a threading lock, then sleeps outside the
+    lock until its slot; request starts are therefore spaced at
+    least 60/rpm seconds apart however many instances/loops exist.
+    A cancelled/failed request still consumes its slot (safe side).
+    """
+
+    _lock = threading.Lock()
+    _next_slot: Dict[tuple, float] = {}
+
+    @classmethod
+    def reserve(cls, provider: str, model: str, rpm: float,
+                *, now: Optional[float] = None) -> float:
+        """Reserve next start slot; return seconds to wait."""
+        if not rpm or rpm <= 0:
+            return 0.0
+        interval = 60.0 / float(rpm)
+        key = (provider, (model or "").strip().lower())
+        with cls._lock:
+            current = time.monotonic() if now is None else now
+            slot = max(current, cls._next_slot.get(key, 0.0))
+            cls._next_slot[key] = slot + interval
+            return slot - current
+
+    @classmethod
+    async def wait(cls, provider: str, model: str, rpm: float) -> None:
+        delay = cls.reserve(provider, model, rpm)
+        if delay > 0:
+            await asyncio.sleep(delay)
+
+    @classmethod
+    def reset(cls) -> None:
+        with cls._lock:
+            cls._next_slot.clear()
 
 
 def _refuse_live_provider_in_demo() -> None:
@@ -607,6 +650,11 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
 
         for attempt in range(1, max_attempts + 1):
             try:
+                if (urlparse(self.base_url).hostname or "").lower() \
+                        == "api.openai.com":
+                    await ProviderPacer.wait(
+                        "openai", selected_model,
+                        getattr(settings, "OPENAI_RPM_LIMIT", 0.0))
                 resp = await self._get_http_client().post(
                     f"{self.base_url}/chat/completions",
                     json=payload,
@@ -663,11 +711,10 @@ class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
     """
     Direct client for Google's official Gemini REST API (v1beta generateContent).
     Works with Google AI Studio free tier keys (e.g. gemini-3.5-flash-lite, gemini-3.5-flash).
-    Includes automatic pacing to comply with Google AI Studio's 15 RPM free tier quota.
+    Global per-model pacing (ProviderPacer) defaults to
+    GEMINI_RPM_LIMIT=12 RPM, safely under the 15 RPM free tier,
+    shared across target/judge/critic instances.
     """
-
-    _rate_lock = asyncio.Lock()
-    _last_request_time = 0.0
 
     def __init__(self, api_key: str):
         _refuse_live_provider_in_demo()
@@ -675,15 +722,10 @@ class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
         self.base_url = "https://generativelanguage.googleapis.com/v1beta/models"
         self._init_http_client()
 
-    async def _wait_for_rate_limit(self):
-        """Paces outgoing requests to stay safely under Google's 15 RPM free tier limit."""
-        async with GeminiNativeProvider._rate_lock:
-            now = time.perf_counter()
-            elapsed = now - GeminiNativeProvider._last_request_time
-            # 15 RPM = 1 request every 4 seconds. We pace at 4.1s to guarantee staying strictly under 15 RPM
-            if elapsed < 4.1:
-                await asyncio.sleep(4.1 - elapsed)
-            GeminiNativeProvider._last_request_time = time.perf_counter()
+    async def _wait_for_rate_limit(self, model_name: str = ""):
+        await ProviderPacer.wait(
+            "gemini", model_name,
+            getattr(settings, "GEMINI_RPM_LIMIT", 12.0))
 
     async def generate(
         self,
@@ -728,8 +770,8 @@ class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
 
         for attempt in range(1, max_attempts + 1):
             try:
-                # Pace request to respect 15 RPM free tier
-                await self._wait_for_rate_limit()
+                # Pace request (global per-model, default 12 RPM)
+                await self._wait_for_rate_limit(model_name)
 
                 resp = await self._get_http_client().post(url, json=payload, headers=headers)
                 resp.raise_for_status()
@@ -910,6 +952,9 @@ class AzureOpenAIProvider(_SharedHttpClient, BaseLLMProvider):
 
         for attempt in range(1, max_attempts + 1):
             try:
+                await ProviderPacer.wait(
+                    "azure_openai", deployment,
+                    getattr(settings, "AZURE_OPENAI_RPM_LIMIT", 0.0))
                 resp = await self._get_http_client().post(url, json=payload, headers=headers)
                 resp.raise_for_status()
                 data = _response_json_capped(resp)

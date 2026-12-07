@@ -26,6 +26,7 @@ from app.services.llm_gateway import (
     LLMResponse,
     OpenAILikeProvider,
     ProviderBlockedError,
+    ProviderPacer,
     ProviderQuotaError,
     get_llm_provider,
 )
@@ -395,7 +396,8 @@ async def test_usage_and_cost_estimation_flags(monkeypatch, no_sleep):
 
 @pytest.mark.asyncio
 async def test_gemini_blocked_empty_multipart_and_system_instruction(monkeypatch, no_sleep):
-    monkeypatch.setattr(GeminiNativeProvider, "_last_request_time", 0.0)
+    ProviderPacer.reset()
+    monkeypatch.setattr(settings, "GEMINI_RPM_LIMIT", 0.0)
     provider = GeminiNativeProvider(api_key="k")
     calls = []
     _mock_post(monkeypatch, [

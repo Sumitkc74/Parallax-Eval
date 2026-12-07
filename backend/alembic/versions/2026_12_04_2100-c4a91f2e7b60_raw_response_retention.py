@@ -13,6 +13,7 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import inspect
 
 revision: str = "c4a91f2e7b60"
 down_revision: Union[str, None] = "b7c4d9a21f03"
@@ -21,16 +22,21 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column("model_responses", sa.Column("raw_response_text", sa.Text(), nullable=True))
-    op.add_column(
-        "model_responses",
-        sa.Column(
-            "raw_response_retained",
-            sa.Boolean(),
-            nullable=False,
-            server_default=sa.false(),
-        ),
-    )
+    # Idempotent for create_all drift (column may already exist).
+    cols = {c["name"] for c in inspect(op.get_bind()).get_columns(
+        "model_responses")}
+    if "raw_response_text" not in cols:
+        op.add_column("model_responses", sa.Column("raw_response_text", sa.Text(), nullable=True))
+    if "raw_response_retained" not in cols:
+        op.add_column(
+            "model_responses",
+            sa.Column(
+                "raw_response_retained",
+                sa.Boolean(),
+                nullable=False,
+                server_default=sa.false(),
+            ),
+        )
 
 
 def downgrade() -> None:

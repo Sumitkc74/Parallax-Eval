@@ -16,6 +16,7 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import inspect
 
 revision: str = "a7d3e91c4b02"
 down_revision: Union[str, None] = "d8e2f4a61b90"
@@ -24,6 +25,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Idempotent for create_all drift (table may already exist).
+    if "ai_usage_daily_counters" in inspect(
+            op.get_bind()).get_table_names():
+        return
     op.create_table(
         "ai_usage_daily_counters",
         sa.Column("day", sa.String(10), primary_key=True),

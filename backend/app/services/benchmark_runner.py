@@ -13,8 +13,14 @@ command after an interruption resumes the same PENDING/RUNNING
 experiment (lease claim prevents double execution; already-recorded
 prompts are skipped by the runner and the AI budget is seeded from
 the persisted usage ledger, so ``max_ai_calls=240`` is cumulative).
-A terminal PARTIAL/FAILED attempt is kept in state history and a
-fresh attempt is created on re-run (that can spend up to another
+A quota-stopped PARTIAL attempt is resumed on re-run: completed
+prompts are preserved, only missing prompts run, and the budget
+stays cumulative from the usage ledger. Because calls wasted on
+incomplete prompts (incl. the 429) would otherwise make completion
+mathematically impossible under the 240 cap, the cap grows by
+exactly that wasted-call retry allowance -- disclosed in the log,
+state.json, and experiment config (benchmark_resume). Other
+terminal PARTIAL/FAILED attempts start a fresh attempt (another
 240 calls -- the CLI says so explicitly).
 """
 from __future__ import annotations
@@ -22,7 +28,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+import subprocess
+import sys
 import time
+import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
@@ -148,12 +158,168 @@ def _load_state(archive: Path) -> Dict[str, Any]:
     return {}
 
 
+# Revision markers: the FULL schema each revision adds. Used to stamp
+# a DB whose schema is ahead of its alembic_version (create_all drift:
+# e.g. stamped at the initial revision but a later column already
+# exists), or a pre-Alembic DB with no version row, at the newest
+# revision whose schema is provably already present, before upgrading.
+# Sequential: a revision only counts if every earlier one is fully
+# present. Partial drift (some markers of the next revision, e.g.
+# prompts.pair_id without experiments.dataset_hash) must NOT stamp
+# past that revision -- the migrations themselves are idempotent, so
+# upgrade fills in only the missing pieces and keeps existing rows.
+def _cols(columns, table, *names):
+    return set(names) <= columns.get(table, set())
+
+
+_STAMP_MARKERS = (
+    ("b7c4d9a21f03", lambda t, c, i:
+        _cols(c, "prompts", "pair_id")
+        and _cols(c, "experiments", "dataset_hash", "dataset_snapshot",
+                  "lease_owner", "lease_expires_at", "attempt_count")
+        and _cols(c, "model_responses", "guardrail_intervened",
+                  "guardrail_details", "prompt_snapshot")
+        and "red_team_attempts" in t),
+    ("c4a91f2e7b60", lambda t, c, i:
+        _cols(c, "model_responses", "raw_response_text",
+              "raw_response_retained")),
+    ("d8e2f4a61b90", lambda t, c, i:
+        _cols(c, "ai_usage_events", "id", "experiment_id", "role",
+              "operation", "provider", "model", "status", "attempts",
+              "prompt_tokens", "completion_tokens", "total_tokens",
+              "cost_usd", "latency_ms", "created_at")),
+    ("a7d3e91c4b02", lambda t, c, i:
+        _cols(c, "ai_usage_daily_counters", "day", "calls", "tokens",
+              "cost_micro_usd", "created_at", "updated_at")),
+    ("e6b1c04d92a7", lambda t, c, i: bool(
+        {"ix_model_responses_snapshot_behavior_id",
+         "ix_model_responses_snapshot_source_id",
+         "ix_model_responses_snapshot_prompt_id"} <= i
+        or {"ix_model_responses_prompt_snapshot_gin",
+            "ix_experiments_dataset_snapshot_gin",
+            "ix_experiments_config_gin"} <= i)),
+)
+_INITIAL_REVISION = "0a50b162b3a0"
+_REVISION_ORDER = (_INITIAL_REVISION,) + tuple(
+    rev for rev, _ in _STAMP_MARKERS)
+
+
+def _proven_revision(tables, columns, indexes):
+    """Newest revision whose full schema is present (sequential)."""
+    proven = _INITIAL_REVISION
+    for revision, present in _STAMP_MARKERS:
+        if not present(tables, columns, indexes):
+            break
+        proven = revision
+    return proven
+
+
+def _run_alembic(args, database_url: str) -> None:
+    backend_dir = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "DATABASE_URL": database_url}
+    proc = subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=str(backend_dir), env=env,
+        capture_output=True, text=True, timeout=600)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        detail = detail.replace(database_url, "<DATABASE_URL>")[-2000:]
+        raise BenchmarkRunError(
+            "database migration failed (alembic "
+            + " ".join(args) + "); no experiment was created and no "
+            "AI calls were spent, and existing data was not deleted. "
+            "Fix the database, or run `python -m alembic upgrade head` "
+            "from backend/ to see the error, then re-run run-benchmark. "
+            f"Details: {detail}")
+
+
+async def _migrate_db(session_factory) -> None:
+    """Alembic upgrade head before creating the experiment.
+
+    Handles a fresh DB (migrations create everything), a versioned DB
+    (plain upgrade), an old create_all DB with tables but no
+    alembic_version row, and a versioned-but-drifted DB whose schema
+    is ahead of its stamped revision (create_all added later columns
+    without stamping). The latter two are stamped at the newest
+    revision whose full schema is provably present -- never past a
+    partially-present revision -- then upgraded; the idempotent
+    migrations add only what is missing, preserving existing rows.
+    In-memory SQLite is skipped: a subprocess cannot see it, and
+    create_all covers it.
+    """
+    from sqlalchemy import inspect, text
+
+    async with session_factory() as session:
+        bind = session.get_bind()
+        url = bind.url
+        if url.get_dialect().name == "sqlite" and url.database in (
+                None, "", ":memory:"):
+            return
+        conn = await session.connection()
+
+        def _schema(sync_conn):
+            insp = inspect(sync_conn)
+            tables = set(insp.get_table_names())
+            columns = {t: {c["name"] for c in insp.get_columns(t)}
+                       for t in tables}
+            indexes = set()
+            for t in tables:
+                try:
+                    with warnings.catch_warnings():
+                        # Expression indexes may not reflect (SQLite);
+                        # e6 then just re-runs its IF NOT EXISTS DDL.
+                        warnings.simplefilter("ignore")
+                        indexes.update(
+                            ix["name"] for ix in insp.get_indexes(t)
+                            if ix.get("name"))
+                except Exception:
+                    pass
+            current = None
+            if "alembic_version" in tables:
+                rows = sync_conn.execute(
+                    text("SELECT version_num FROM alembic_version")
+                ).scalars().all()
+                current = rows[0] if len(rows) == 1 else None
+            return tables, columns, indexes, current
+
+        tables, columns, indexes, current = await conn.run_sync(_schema)
+        await session.rollback()
+
+    database_url = url.render_as_string(hide_password=False)
+    if url.get_dialect().name == "sqlite" and url.database \
+            and not Path(url.database).is_absolute():
+        # Resolve against this process's cwd; the Alembic subprocess
+        # runs from backend/ and must open the same file.
+        database_url = "sqlite+aiosqlite:///" + str(
+            (Path.cwd() / url.database).resolve())
+
+    stamp = None
+    if tables - {"alembic_version"}:
+        proven = _proven_revision(tables, columns, indexes)
+        if current is None:
+            # No (or ambiguous) version row: stamp what is proven.
+            stamp = proven
+        elif current in _REVISION_ORDER and \
+                _REVISION_ORDER.index(proven) > \
+                _REVISION_ORDER.index(current):
+            # Schema provably ahead of the stamped revision.
+            stamp = proven
+        # Partial drift ahead of `current` (proven == current but
+        # some next-revision markers present) is left unstamped:
+        # idempotent migrations fill the gaps without data loss.
+    if stamp:
+        await asyncio.to_thread(_run_alembic, ["stamp", stamp], database_url)
+    await asyncio.to_thread(
+        _run_alembic, ["upgrade", "head"], database_url)
+
+
 async def _init_db(session_factory) -> None:
-    """Create tables (SQLite/dev) + seed dataset, like app startup."""
+    """Migrate DB to head, create tables (SQLite/dev), seed dataset."""
     from app.core.database import Base
     import app.models  # noqa: F401  (register all tables)
     from app.seed.seed_db import seed_benchmark_dataset
 
+    await _migrate_db(session_factory)
     if settings.DATABASE_URL.startswith("sqlite") or \
             settings.ENVIRONMENT.strip().lower() in (
                 "development", "dev", "local", "test"):
@@ -210,6 +376,74 @@ async def _create_experiment(session_factory, plan: Dict[str, Any]) -> str:
         return experiment.id
 
 
+def _is_quota_partial(experiment) -> bool:
+    if experiment is None or experiment.status != "PARTIAL":
+        return False
+    msg = (experiment.error_message or "").lower()
+    return any(h in msg for h in ("quota", "429", "rate limit"))
+
+
+async def _resume_quota_partial(session_factory, experiment, log):
+    """Requeue a quota-PARTIAL experiment, preserving completed
+    prompts. Returns disclosure dict. Cumulative cap: prior ledger
+    calls count; cap = prior + 3*remaining (240 + wasted retries)."""
+    from sqlalchemy import func as sa_func, update
+
+    from app.models import Experiment
+    from app.models.ai_usage import AIUsageEvent
+
+    completed = int(experiment.completed_prompts or 0)
+    total = int(experiment.total_prompts or EXPECTED_PROMPTS)
+    remaining = max(0, total - completed)
+    async with session_factory() as session:
+        prior_calls = (await session.execute(
+            select(sa_func.count(AIUsageEvent.id)).where(
+                AIUsageEvent.experiment_id == experiment.id,
+                AIUsageEvent.status.notin_(
+                    ["budget_blocked", "limit_blocked"]),
+            ))).scalar() or 0
+        config = dict(experiment.config or {})
+        base_cap = int(config.get("max_ai_calls") or 240)
+        # Calls already dispatched beyond the 3/completed prompt are
+        # wasted retries (incomplete prompts + the 429 itself).
+        wasted = max(0, int(prior_calls) - 3 * completed)
+        new_cap = base_cap + wasted
+        disclosure = {
+            "reason": "provider quota/rate limit (429)",
+            "resumed_at": datetime.now(timezone.utc).isoformat(),
+            "completed_prompts_preserved": completed,
+            "remaining_prompts": remaining,
+            "prior_logical_calls": int(prior_calls),
+            "retry_allowance_calls": wasted,
+            "base_max_ai_calls": base_cap,
+            "cumulative_max_ai_calls": new_cap,
+        }
+        config["max_ai_calls"] = new_cap
+        history = list(config.get("benchmark_resume") or [])
+        history.append(disclosure)
+        config["benchmark_resume"] = history
+        await session.execute(
+            update(Experiment)
+            .where(Experiment.id == experiment.id,
+                   Experiment.status == "PARTIAL")
+            .values(status="PENDING", lease_owner=None,
+                    lease_expires_at=None, completed_at=None,
+                    config=config,
+                    error_message=(
+                        "Resumed after provider quota/rate limit; "
+                        f"{completed}/{total} prompts preserved, "
+                        f"retry allowance {wasted} call(s), cumulative "
+                        f"cap {new_cap} logical calls."),
+                    updated_at=datetime.now(timezone.utc)),
+            execution_options={"synchronize_session": False})
+        await session.commit()
+    log(f"Resuming quota-stopped experiment {experiment.id}: "
+        f"{completed}/{total} prompts preserved, {remaining} to run; "
+        f"prior logical calls {prior_calls}, retry allowance "
+        f"{wasted}, cumulative cap {new_cap} (not a fresh 240).")
+    return disclosure
+
+
 async def run_benchmark(
     target_model: str,
     judge_model: str,
@@ -256,7 +490,13 @@ async def run_benchmark(
     experiment_id = state.get("experiment_id")
     experiment = (await _get_experiment(session_factory, experiment_id)
                   if experiment_id else None)
-    if experiment is not None and experiment.status in (
+    if _is_quota_partial(experiment):
+        disclosure = await _resume_quota_partial(
+            session_factory, experiment, log)
+        state.setdefault("resume_history", []).append(disclosure)
+        _write_json(archive / "state.json", state)
+        experiment = await _get_experiment(session_factory, experiment_id)
+    elif experiment is not None and experiment.status in (
             "PARTIAL", "FAILED", "CANCELLED"):
         log(f"Previous attempt {experiment_id} ended "
             f"{experiment.status}; starting a fresh attempt "
@@ -322,7 +562,8 @@ async def run_benchmark(
             + (f": {experiment.error_message}" if experiment.error_message
                else "")
             + f". Not publishable. Plan/state archived in {archive}; "
-              "re-running the same command starts a fresh attempt.")
+              "re-running the same command resumes it if quota-"
+              "stopped, otherwise starts a fresh attempt.")
 
     from app.services.benchmark_artifacts import export_experiment_artifacts
 
