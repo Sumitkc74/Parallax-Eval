@@ -342,14 +342,24 @@ async def test_erasure_sql_is_filtered_and_limited(client, test_db):
     assert selects
     # No unbounded full-table select of either table.
     assert all("WHERE" in s.upper() for s in selects), selects
+    # Snapshot matching is dialect-specific: SQLite json_extract/json_each,
+    # PostgreSQL JSONB containment (@>). Assert the form for the live dialect.
+    dialect = test_engine.dialect.name
+    if dialect == "postgresql":
+        response_marker = "CAST(model_responses.prompt_snapshot AS JSONB) @>"
+        experiment_marker = "CAST(experiments.dataset_snapshot AS JSONB) @>"
+    else:
+        response_marker = (
+            "json_extract(model_responses.prompt_snapshot, '$.behavior_id')"
+        )
+        experiment_marker = "json_each"
     response_selects = [s for s in selects if "FROM model_responses" in s]
     assert any(
-        "json_extract(model_responses.prompt_snapshot, '$.behavior_id')" in s
-        and "LIMIT" in s.upper()
+        response_marker in s and "LIMIT" in s.upper()
         for s in response_selects
     ), response_selects
     experiment_selects = [s for s in selects if "FROM experiments" in s]
-    assert any("json_each" in s and "LIMIT" in s.upper()
+    assert any(experiment_marker in s and "LIMIT" in s.upper()
                for s in experiment_selects), experiment_selects
 
 
