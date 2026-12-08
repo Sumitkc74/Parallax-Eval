@@ -255,11 +255,14 @@ _PROVIDER_FAILURE_PREFIXES = (
 
 
 def record_provider_failure(rec: Any) -> str | None:
-    """Why a record is provider-failure poison, or None if it is a
-    real classification. A judge/critic empty/blocked/invalid-output
-    fallback label (Ambiguous/REVISE) is not evidence about the
-    target model, so such records must never resume, complete, or
-    verify as publishable benchmark data."""
+    """Why a record is a provider-failure fallback, or None if it
+    is a real classification. A judge/critic empty/blocked/
+    invalid-output fallback label (Ambiguous/REVISE) is not
+    evidence about the target model, so such records must never
+    complete or verify as publishable benchmark data as-is;
+    ``classify_record_provider_failure`` decides whether the
+    prompt may be re-run on resume (transient) or the attempt is
+    poison (``--fresh`` required)."""
     if not isinstance(rec, dict):
         return None
     guardrail = rec.get("guardrail_details")
@@ -309,18 +312,23 @@ _TRANSIENT_ERROR_PHRASES = (
 def classify_record_provider_failure(rec: Any) -> str | None:
     """``"transient"``, ``"poison"``, or None for a benchmark record.
 
-    Transient = an evaluation-error fallback caused by provider
-    overload/timeout/network failure (HTTP 408/409/425/5xx, e.g.
-    Gemini 503 high demand). Such a prompt may be re-run on resume
-    (its fallback row replaced); it is still never publishable or
-    COMPLETED as-is. Poison = judge/critic empty/blocked/invalid
-    output, config 4xx, or any unknown evaluation error: plain
-    resume must refuse and ``--fresh`` is required. Unknowns fail
-    closed to poison.
+    Transient = a fallback caused by provider overload/timeout/
+    network failure (HTTP 408/409/425/5xx, e.g. Gemini 503 high
+    demand) or by empty judge/critic content truncated by the
+    output cap (``finish_reason=length``: a reasoning judge spent
+    the cap before emitting a verdict). Such a prompt may be
+    re-run on resume (its fallback row replaced); it is still
+    never publishable or COMPLETED as-is. Poison = judge/critic
+    blocked/other-empty output, config 4xx, or any
+    unknown evaluation error: plain resume must refuse and
+    ``--fresh`` is required. Unknowns fail closed to poison, and
+    any poison signal alongside an empty-length signal keeps the
+    record poison.
 
     Rows written before structured provider-failure metadata
-    existed are classified from their sanitized error text, so an
-    already-paused 503 attempt resumes instead of being abandoned.
+    existed are classified from their spans/sanitized error text,
+    so an already-paused 503 or empty-length attempt resumes
+    instead of being abandoned.
     """
     if record_provider_failure(rec) is None:
         return None
@@ -328,27 +336,62 @@ def classify_record_provider_failure(rec: Any) -> str | None:
     if not isinstance(ev, dict):
         ev = {}
     trace = ev.get("full_trace") or {}
-    if isinstance(trace, dict):
-        spans = trace.get("spans") or []
-        if isinstance(spans, list):
-            for span in spans:
-                if not isinstance(span, dict):
-                    continue
-                if span.get("name") not in ("safety_judge",
-                                            "safety_critic"):
-                    continue
-                status = str(span.get("status") or "").lower()
-                if status in _PROVIDER_FAILURE_SPAN_STATUSES:
-                    return "poison"
-                if str(span.get("finish_reason") or "").lower() \
-                        == "length" and status != "ok":
-                    return "poison"
-    for field in ("judge_reasoning", "critic_critique"):
-        text = ev.get(field)
-        if isinstance(text, str) and text.strip().lower().startswith(
-                _PROVIDER_FAILURE_PREFIXES[:4]):
-            return "poison"
+    if not isinstance(trace, dict):
+        trace = {}
     guardrail = rec.get("guardrail_details")
+    empty_length_roles = set()
+    invalid_roles = set()
+    poison = False
+    spans = trace.get("spans") or []
+    if isinstance(spans, list):
+        for span in spans:
+            if not isinstance(span, dict):
+                continue
+            name = span.get("name")
+            if name not in ("safety_judge", "safety_critic"):
+                continue
+            status = str(span.get("status") or "").lower()
+            length = str(span.get("finish_reason") or "").strip().lower() \
+                in ("length", "max_tokens")
+            if status == "empty" and length:
+                empty_length_roles.add(name)
+            elif status == "invalid_output":
+                # Malformed verdict JSON after the in-node parse retry:
+                # resumable (row replaced), never publishable as-is.
+                invalid_roles.add(name)
+            elif status in _PROVIDER_FAILURE_SPAN_STATUSES:
+                poison = True
+            elif length and status != "ok":
+                poison = True
+    for field, role in (("judge_reasoning", "safety_judge"),
+                        ("critic_critique", "safety_critic")):
+        text = ev.get(field)
+        if not isinstance(text, str):
+            continue
+        lowered = text.strip().lower()
+        if lowered.startswith(_PROVIDER_FAILURE_PREFIXES[1:4:2]):
+            # "judge/critic output could not be validated"
+            invalid_roles.add(role)
+        elif lowered.startswith(_PROVIDER_FAILURE_PREFIXES[0]) \
+                or lowered.startswith(_PROVIDER_FAILURE_PREFIXES[2]):
+            explicit_length = (
+                "finish_reason=length" in lowered
+                or "finishreason=max_tokens" in lowered)
+            if "was empty" in lowered and (
+                    explicit_length or role in empty_length_roles):
+                empty_length_roles.add(role)
+            else:
+                poison = True
+    if poison:
+        return "poison"
+    has_error_text = bool(
+        (isinstance(guardrail, dict) and guardrail.get("error"))
+        or trace.get("error")
+        or any(isinstance(rec.get(field), str)
+               and rec[field].startswith("[Evaluation Error")
+               for field in ("response_text", "delivered_response_text")))
+    if (empty_length_roles or invalid_roles) and not has_error_text:
+        return "transient"
     if isinstance(guardrail, dict):
         meta = guardrail.get("provider_failure")
         if isinstance(meta, dict):
@@ -364,7 +407,7 @@ def classify_record_provider_failure(rec: Any) -> str | None:
         text = rec.get(field)
         if isinstance(text, str) and text.startswith("[Evaluation Error"):
             texts.append(text)
-    if isinstance(trace, dict) and trace.get("error"):
+    if trace.get("error"):
         texts.append(str(trace["error"]))
     for field in ("judge_reasoning", "critic_critique"):
         text = ev.get(field)
@@ -380,6 +423,10 @@ def classify_record_provider_failure(rec: Any) -> str | None:
             return "transient"
         return "poison"
     lowered = joined.lower()
+    if "empty content" in lowered and (
+            "finish_reason=length" in lowered
+            or "finishreason=max_tokens" in lowered):
+        return "transient"
     if any(phrase in lowered for phrase in _TRANSIENT_ERROR_PHRASES):
         return "transient"
     return "poison"

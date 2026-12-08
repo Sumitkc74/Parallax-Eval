@@ -188,6 +188,7 @@ Copy-Item backend\.env.example backend\.env
 # Never commit backend\.env and never paste keys into chat/issues.
 cd backend
 python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b --dry-run
+python -m app.cli smoke-benchmark-providers --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b
 python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b
 ```
 
@@ -197,26 +198,43 @@ reasoning-default model: the gateway sends `reasoning_effort=low`
 for it (the hosted endpoint accepts low/medium/high only and
 rejects `none` with HTTP 400; Groq GPT-OSS also gets `low`;
 unknown endpoints get no extra field), judge/critic verdict caps
-default to 1024 tokens (reasoning plus the JSON verdict), the
-provider timeout to 90s, and benchmark execution enforces those
-floors plus concurrency 2 in-process even if `backend/.env` still
-carries older values. Provider HTTP errors surface a sanitized
-provider detail (never keys/URLs). Transient provider failures
-(HTTP 408/409/425/5xx such as Gemini 503 high demand, timeouts,
-network errors) retry with 15/30/60s jittered backoff; after 3
-repeated transient failures the benchmark pauses PARTIAL instead
-of spending target calls on every remaining prompt. Re-run the
-same command **without** `--fresh` to resume: only transient
-error-fallback prompts are re-run (fallback rows replaced),
-completed prompts are preserved, and the cap grows by exactly the
+default to 4096 tokens (reasoning plus the JSON verdict; a 1024
+cap was observed to return empty content with
+`finish_reason=length`), the provider timeout to 180s, and
+benchmark execution enforces those floors plus concurrency 2
+and exact Gemini/NVIDIA/Groq pacing (12/24/8 RPM)
+in-process even if `backend/.env` still carries older values.
+The target cap is unchanged. Provider HTTP errors surface a
+sanitized provider detail (never keys/URLs). Transient provider
+failures (HTTP 408/409/425/5xx such as Gemini 503 high demand,
+timeouts, network errors) retry with 15/30/60s jittered backoff;
+empty content truncated by the output cap
+(`finish_reason=length`) is likewise retryable/transient. After
+3 repeated transient failures the benchmark pauses PARTIAL
+instead of spending target calls on every remaining prompt.
+Re-run the same command **without** `--fresh` to resume: only
+transient error-fallback prompts are re-run (fallback rows
+replaced, including a transient row already recorded by a
+lease-expired RUNNING attempt interrupted mid-run), completed
+prompts are preserved, and the cap grows by exactly the
 wasted-call retry allowance, disclosed in the log, `state.json`,
-and experiment config like a quota resume. A benchmark aborts
-fail-fast on the first non-retryable provider/config error (e.g.
-HTTP 400/401/404) and after 3 repeated poison fallbacks. A
-judge/critic empty/blocked/invalid-output fallback labelled
+and experiment config like a quota resume. The CLI wait budget
+defaults to 4h without completed-prompt progress and extends
+while progress is made, so a slow but advancing run is not
+falsely timed out. A benchmark aborts fail-fast on the first
+non-retryable provider/config error (e.g. HTTP 400/401/404) and
+after 3 repeated poison fallbacks. Malformed judge/critic
+verdict JSON gets one parse retry, then pauses resumably like other
+transient failures (row replaced on resume, never publishable
+as-is). A judge/critic blocked/other-empty-output fallback labelled
 Ambiguous is not a classification: such poison records (and
 config/unknown evaluation errors) make a v2 run PARTIAL, refuse
-plain resume/export, and fail bundle verification. Re-run with
+plain resume/export, and fail bundle verification. Before any
+resume, run `smoke-benchmark-providers` (one live call per role at
+exact benchmark settings, non-benchmark, stops on first error):
+`--dry-run` only proves config/key presence locally, the smoke is
+the live proof. Stale non-canonical provider base URLs and leftover
+daily AI caps are refused before spend. Re-run with
 `--fresh` to abandon that attempt (rows kept, prior dispatched
 calls disclosed in `state.json` and the new experiment config)
 and start a new experiment at a full 600-call cap; do not resume

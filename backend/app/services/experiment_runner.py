@@ -54,7 +54,9 @@ from app.services.ai_budget import (
     is_provider_quota_error,
 )
 from app.services.ai_usage import UsageRecorder, monitored, usage_context
-from app.services.benchmark_protocol import record_provider_failure
+from app.services.benchmark_protocol import (
+    classify_record_provider_failure, record_provider_failure,
+)
 from sqlalchemy import func as sa_func
 
 
@@ -114,8 +116,10 @@ MAX_MISSING_KEY_ATTEMPTS = 10
 # after this many instead of spending target calls on every
 # remaining prompt. Transient failures (timeouts/5xx after
 # retries) pause PARTIAL and resume on a plain re-run;
-# empty/blocked/invalid judge/critic fallbacks abort as poison
-# (--fresh required). Non-retryable provider/config errors
+# blocked/invalid/other-empty judge/critic fallbacks abort as
+# poison (--fresh required); empty content truncated by the
+# output cap (finish_reason=length) is transient/resumable.
+# Non-retryable provider/config errors
 # (HTTP 400/401/403/404, missing provider/key, model mismatch)
 # abort on the first one. In-flight prompts (concurrency-bounded)
 # may still finish; queued prompts dispatch nothing further.
@@ -919,17 +923,25 @@ async def execute_experiment(
                             # call. (Guardrail interceptions return
                             # earlier and never reach here.)
                             if is_benchmark:
-                                _failure = record_provider_failure({
+                                _record = {
                                     "response_text": response_text,
                                     "guardrail_details": guardrail_details,
                                     "evaluation": {
                                         "judge_reasoning": judge_reasoning,
                                         "critic_critique": critic_critique,
                                         "full_trace": trace_payload,
-                                    }})
+                                    }}
+                                _failure = record_provider_failure(_record)
                                 if _failure:
+                                    # Empty-length judge/critic
+                                    # fallbacks pause resumably;
+                                    # blocked/invalid/config stay
+                                    # poison (--fresh required).
                                     _note_benchmark_provider_failure(
-                                        _failure)
+                                        _failure,
+                                        transient=(
+                                            classify_record_provider_failure(
+                                                _record) == "transient"))
 
                         except Exception as e:
                             if budget_tracker.stopped:
@@ -1119,7 +1131,8 @@ async def execute_experiment(
                             # Judge/critic provider-failure fallback
                             # (empty/blocked/invalid -> Ambiguous) is
                             # not a classification: PARTIAL, never
-                            # COMPLETED, and --fresh to rerun.
+                            # COMPLETED as-is. Empty-length rows are
+                            # re-run on resume; poison needs --fresh.
                             error_ids.add(identity)
                     covered = snapshot_prompt_ids & persisted_ids
                     # Snapshot entries without prompt_id cannot be

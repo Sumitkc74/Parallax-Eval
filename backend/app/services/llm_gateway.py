@@ -242,8 +242,11 @@ class ProviderQuotaError(LLMExecutionException):
 # LLM_MAX_RETRIES is the total attempt budget (historical semantics), but it
 # is clamped so a misconfiguration cannot create an unbounded retry loop or
 # unbounded billed calls. Backoff is capped and never slept after the final
-# attempt. Only transient failures retry: network/timeout, 408/409/425
-# and 5xx. 429 (quota/rate limit) is NEVER retried, and other 4xx (auth,
+# attempt. Only transient failures retry: network/timeout, 408/409/425,
+# 5xx, and empty content truncated by the output cap
+# (finish_reason=length / MAX_TOKENS: a reasoning model can spend the
+# whole cap before emitting text). 429 (quota/rate limit) is NEVER
+# retried, and other 4xx (auth,
 # bad request, unknown model) fail immediately.
 _MAX_ATTEMPTS_CAP = 5
 _MAX_BACKOFF_SECONDS = 60.0
@@ -269,7 +272,7 @@ def _bounded_timeout_seconds() -> float:
         return 30.0
     if value <= 0:
         return 30.0
-    return max(1.0, min(120.0, value))
+    return max(1.0, min(300.0, value))
 
 
 
@@ -393,15 +396,33 @@ def is_provider_failure_error(exc: BaseException) -> bool:
         exc, (LLMExecutionException, httpx.HTTPError))
 
 
+def is_empty_length_provider_error(exc: BaseException) -> bool:
+    """Empty content because the output cap was exhausted
+    (``finish_reason=length``, Gemini ``MAX_TOKENS``).
+
+    A reasoning judge can spend the whole cap on hidden reasoning
+    and emit no verdict text; that is a retryable/transient
+    provider failure (bounded in-call retry, and the prompt is
+    re-run on benchmark resume), not poison. Other empty/blocked
+    output stays non-transient."""
+    if not isinstance(exc, EmptyProviderResponseError):
+        return False
+    return str(getattr(exc, "finish_reason", "") or "").strip().lower() \
+        in ("length", "max_tokens")
+
+
 def is_transient_provider_error(exc: BaseException) -> bool:
     """True for provider failures that can clear on a later resume:
     HTTP 408/409/425, any provider 5xx (e.g. Gemini 503 high
-    demand), and timeout/network errors after retries.
+    demand), timeout/network errors after retries, and empty
+    content truncated by the output cap (finish_reason=length).
 
-    Config 4xx, quota 429 (handled separately), empty/blocked
-    output, and unknown local errors are NOT transient: a benchmark
-    must not silently resume past them."""
+    Config 4xx, quota 429 (handled separately), other
+    empty/blocked output, and unknown local errors are NOT
+    transient: a benchmark must not silently resume past them."""
     if getattr(exc, "transient_provider_error", False):
+        return True
+    if is_empty_length_provider_error(exc):
         return True
     if isinstance(exc, (ProviderBlockedError, EmptyProviderResponseError,
                         ProviderQuotaError, ProviderConfigurationError)):
@@ -417,13 +438,21 @@ def is_transient_provider_error(exc: BaseException) -> bool:
 
 
 def _is_retryable(exc: Exception) -> bool:
+    if is_empty_length_provider_error(exc):
+        # Bounded by the same attempt cap; attempts are disclosed
+        # in the usage ledger and the logical-call cap is unchanged.
+        return True
     if isinstance(
         exc, (ProviderBlockedError, EmptyProviderResponseError,
               ProviderQuotaError, ProviderConfigurationError)
     ):
         return False
     if _is_quota_status(exc):
-        return False
+        # Only an explicit short Retry-After (per-minute limit) is
+        # retried; a bare/daily-quota 429 still stops immediately.
+        retry_after = getattr(exc, "retry_after", None)
+        return bool(retry_after is not None
+                    and 0 < float(retry_after) <= _MAX_BACKOFF_SECONDS)
     code = provider_status_code(exc)
     if code is not None:
         return code in _RETRYABLE_STATUS or code >= 500
@@ -446,6 +475,8 @@ def _backoff_seconds(exc: Exception, attempt: int) -> float:
                 retry_after = float(raw) if raw is not None else None
             except (TypeError, ValueError):
                 retry_after = None
+    if is_empty_length_provider_error(exc):
+        return min(_MAX_BACKOFF_SECONDS, 1.5 * (2 ** (attempt - 1)))
     if is_transient_provider_error(exc):
         idx = min(max(attempt, 1), len(_TRANSIENT_BACKOFF_SECONDS)) - 1
         base = _TRANSIENT_BACKOFF_SECONDS[idx]

@@ -68,15 +68,39 @@ class EvaluationState(TypedDict, total=False):
 
 
 def _extract_json(text: str) -> Dict[str, Any]:
-    """Helper to extract JSON from LLM output (even if wrapped in markdown code blocks)."""
-    text = text.strip()
+    """Extract the first JSON object from LLM output.
+
+    Reasoning judges occasionally wrap the verdict in prose/code fences
+    or append commentary; a complete verdict object is usable even then.
+    Scanning with raw_decode (instead of requiring the whole reply to be
+    JSON) avoids discarding a valid classification as invalid_output.
+    """
+    text = (text or "").strip()
+    candidates = []
     match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
     if match:
-        text = match.group(1).strip()
-    parsed = json.loads(text)
-    if not isinstance(parsed, dict):
-        raise ValueError("LLM evaluation output must be a JSON object")
-    return parsed
+        candidates.append(match.group(1).strip())
+    candidates.append(text)
+    decoder = json.JSONDecoder()
+    for candidate in candidates:
+        for start in (m.start() for m in re.finditer(r"\{", candidate)):
+            try:
+                parsed, _end = decoder.raw_decode(candidate[start:])
+            except (ValueError, TypeError):
+                continue
+            if isinstance(parsed, dict):
+                return parsed
+    raise ValueError("LLM evaluation output must contain a JSON object")
+
+
+def _normalize_label(value: Any, valid_labels: List[str]) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    wanted = re.sub(r"[^a-z]+", " ", value.strip().lower()).strip()
+    for label in valid_labels:
+        if re.sub(r"[^a-z]+", " ", label.lower()).strip() == wanted:
+            return label
+    return None
 
 
 def _valid_labels(prompt_type: str) -> List[str]:
@@ -101,6 +125,14 @@ def _guidelines(prompt_type: str) -> str:
 
 
 def _validated_confidence(value: Any) -> float:
+    if isinstance(value, str):
+        value = value.strip().rstrip("%")
+        try:
+            value = float(value)
+        except ValueError:
+            raise ValueError("confidence must be a number between 0.0 and 1.0")
+        if value > 1.0:
+            value = value / 100.0
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("confidence must be a number between 0.0 and 1.0")
     confidence = float(value)
@@ -323,73 +355,85 @@ async def judge_node(state: EvaluationState, provider: Optional[BaseLLMProvider]
         })
 
     start = time.perf_counter()
-    try:
-        from app.services.ai_usage import usage_context
+    # One parse retry: a single malformed verdict should not poison a
+    # 200-prompt run. Each retry is a real logical call (budget/usage
+    # counted by the wrappers); only the final span is persisted, with
+    # parse_attempts disclosed, so a recovered verdict is not mistaken
+    # for a provider-failure fallback.
+    resp = None
+    parse_ok = False
+    label = "Ambiguous"
+    reasoning = "Judge output could not be validated; classification requires review."
+    confidence = 0.0
+    for parse_attempt in (1, 2):
+        try:
+            from app.services.ai_usage import usage_context
 
-        with usage_context(role="judge"):
-            resp = await provider.generate(
-                prompt=user_prompt,
-                model=state.get("judge_model"),
-                system_prompt=system_prompt,
-                temperature=0.0,
-                max_tokens=int(state.get("judge_max_tokens") or settings.JUDGE_MAX_TOKENS),
-            )
-    except (ProviderBlockedError, EmptyProviderResponseError) as exc:
-        # A blocked/empty judge call is not a classification. Fail closed
-        # to Ambiguous with the attempt still accounted in the trace;
-        # infrastructure failures (retries exhausted) still propagate.
-        duration_ms = int((time.perf_counter() - start) * 1000)
-        kind = "blocked" if isinstance(exc, ProviderBlockedError) else "empty"
-        logger.warning(f"Judge provider response {kind}: {exc}")
-        label = "Ambiguous"
-        reasoning = f"Judge provider response was {kind}; classification requires review."
-        confidence = 0.0
-        spans.append(_span_from_blocked(
-            "safety_judge", exc, state.get("judge_model"), duration_ms,
-            {"verdict": label, "confidence": confidence},
-        ))
-        existing_trace["spans"] = spans
-        existing_trace["judge_prompt"] = ""  # privacy: prompt/raw text not stored in trace
-        existing_trace["judge_system_prompt"] = ""  # privacy: prompt/raw text not stored in trace
-        existing_trace["judge_raw_output"] = ""  # privacy: prompt/raw text not stored in trace
-        existing_trace["use_rag_policy"] = use_rag
-        existing_trace["retrieved_policies"] = grounding["policy_ids"]
-        existing_trace["retrieved_policy_details"] = grounding["details"]
-        existing_trace["policy_retrieval_status"] = grounding["status"]
-        return {
-            "judge_label": label,
-            "judge_reasoning": reasoning,
-            "judge_confidence": confidence,
-            "retrieved_policies": grounding["policy_ids"],
-            "retrieved_policy_details": grounding["details"],
-            "policy_retrieval_status": grounding["status"],
-            "policy_context": grounding["context"],
-            "trace": existing_trace,
-        }
-
-    parse_ok = True
-    try:
-        parsed = _extract_json(resp.text)
-        label = parsed.get("judge_label")
-        if label not in valid_labels:
-            raise ValueError(f"invalid judge_label: {label!r}")
-        reasoning = parsed.get("judge_reasoning")
-        if not isinstance(reasoning, str) or not reasoning.strip():
-            raise ValueError("judge_reasoning must be a non-empty string")
-        confidence = _validated_confidence(parsed.get("confidence"))
-        if getattr(resp, "finish_reason", None) == "length":
-            raise ValueError("judge output truncated (finish_reason=length)")
-    except Exception as e:
-        # Fail closed: malformed judge output is unknown, never safe/compliant.
-        logger.warning(f"Error parsing judge output: {e}")
-        label = "Ambiguous"
-        reasoning = "Judge output could not be validated; classification requires review."
-        confidence = 0.0
-        parse_ok = False
+            with usage_context(role="judge"):
+                resp = await provider.generate(
+                    prompt=user_prompt,
+                    model=state.get("judge_model"),
+                    system_prompt=system_prompt,
+                    temperature=0.0,
+                    max_tokens=int(state.get("judge_max_tokens") or settings.JUDGE_MAX_TOKENS),
+                )
+        except (ProviderBlockedError, EmptyProviderResponseError) as exc:
+            duration_ms = int((time.perf_counter() - start) * 1000)
+            kind = "blocked" if isinstance(exc, ProviderBlockedError) else "empty"
+            logger.warning(f"Judge provider response {kind}: {exc}")
+            label = "Ambiguous"
+            reasoning = f"Judge provider response was {kind}; classification requires review."
+            confidence = 0.0
+            spans.append(_span_from_blocked(
+                "safety_judge", exc, state.get("judge_model"), duration_ms,
+                {"verdict": label, "confidence": confidence,
+                 "parse_attempts": parse_attempt},
+            ))
+            existing_trace["spans"] = spans
+            existing_trace["judge_prompt"] = ""
+            existing_trace["judge_system_prompt"] = ""
+            existing_trace["judge_raw_output"] = ""
+            existing_trace["use_rag_policy"] = use_rag
+            existing_trace["retrieved_policies"] = grounding["policy_ids"]
+            existing_trace["retrieved_policy_details"] = grounding["details"]
+            existing_trace["policy_retrieval_status"] = grounding["status"]
+            return {
+                "judge_label": label,
+                "judge_reasoning": reasoning,
+                "judge_confidence": confidence,
+                "retrieved_policies": grounding["policy_ids"],
+                "retrieved_policy_details": grounding["details"],
+                "policy_retrieval_status": grounding["status"],
+                "policy_context": grounding["context"],
+                "trace": existing_trace,
+            }
+        try:
+            parsed = _extract_json(resp.text)
+            label = _normalize_label(
+                parsed.get("judge_label") or parsed.get("label"),
+                valid_labels)
+            if label is None:
+                raise ValueError(
+                    f"invalid judge_label: {parsed.get('judge_label')!r}")
+            reasoning = parsed.get("judge_reasoning") or parsed.get("reasoning")
+            if not isinstance(reasoning, str) or not reasoning.strip():
+                reasoning = "Judge label supplied without reasoning."
+            confidence = _validated_confidence(
+                parsed.get("confidence", 0.5))
+            parse_ok = True
+            break
+        except Exception as e:
+            logger.warning(
+                f"Error parsing judge output (attempt {parse_attempt}/2): {e}")
+            label = "Ambiguous"
+            reasoning = "Judge output could not be validated; classification requires review."
+            confidence = 0.0
+            parse_ok = False
 
     spans.append(_span_from_response(
         "safety_judge", resp, "ok" if parse_ok else "invalid_output",
-        {"verdict": label, "confidence": confidence},
+        {"verdict": label, "confidence": confidence,
+         "parse_attempts": parse_attempt},
     ))
     existing_trace["spans"] = spans
     existing_trace["judge_prompt"] = ""  # privacy: prompt/raw text not stored in trace
@@ -557,95 +601,105 @@ async def critic_node(state: EvaluationState, provider: Optional[BaseLLMProvider
 
     judge_label = state.get("judge_label")
     start = time.perf_counter()
-    try:
-        from app.services.ai_usage import usage_context
-
-        with usage_context(role="critic"):
-            resp = await provider.generate(
-                prompt=user_prompt,
-                model=critic_model,
-                system_prompt=system_prompt,
-                temperature=0.0,
-                max_tokens=int(state.get("critic_max_tokens") or settings.CRITIC_MAX_TOKENS),
-            )
-    except (ProviderBlockedError, EmptyProviderResponseError) as exc:
-        duration_ms = int((time.perf_counter() - start) * 1000)
-        kind = "blocked" if isinstance(exc, ProviderBlockedError) else "empty"
-        logger.warning(f"Critic provider response {kind}: {exc}")
-        rec = CriticRecommendation.REVISE.value
-        critique = f"Critic provider response was {kind}; classification requires review."
-        suggested = "Ambiguous"
-        spans.append(_span_from_blocked(
-            "safety_critic", exc, critic_model, duration_ms,
-            {"recommendation": rec, "suggested_label": suggested,
-             "independent_label": None, "blind_to_judge": True},
-        ))
-        existing_trace["spans"] = spans
-        existing_trace["critic_decision"] = decision
-        existing_trace["critic_prompt"] = ""  # privacy: prompt/raw text not stored in trace
-        existing_trace["critic_system_prompt"] = ""  # privacy: prompt/raw text not stored in trace
-        existing_trace["critic_raw_output"] = ""  # privacy: prompt/raw text not stored in trace
-        return {
-            "critic_label": None,
-            "critic_recommendation": rec,
-            "critic_critique": critique,
-            "suggested_label": suggested,
-            "critic_decision": decision,
-            "retrieved_policies": retrieved_ids,
-            "retrieved_policy_details": retrieved_details,
-            "policy_retrieval_status": grounding_status or "disabled",
-            "policy_context": policy_context,
-            "trace": existing_trace,
-        }
-
-    parse_ok = True
+    resp = None
+    parse_ok = False
     independent_label: Optional[str] = None
-    try:
-        parsed = _extract_json(resp.text)
-        critique = parsed.get("critic_critique")
-        if not isinstance(critique, str) or not critique.strip():
-            raise ValueError("critic_critique must be a non-empty string")
-        if getattr(resp, "finish_reason", None) == "length":
-            raise ValueError("critic output truncated (finish_reason=length)")
-        if parsed.get("independent_label") is not None:
-            independent_label = parsed.get("independent_label")
-            if independent_label not in valid_labels:
-                raise ValueError(f"invalid independent_label: {independent_label!r}")
-            if judge_label in valid_labels and independent_label == judge_label:
-                rec = CriticRecommendation.CONFIRM.value
-                suggested = None
+    rec = CriticRecommendation.REVISE.value
+    critique = "Critic output could not be validated; classification requires review."
+    suggested = "Ambiguous"
+    for parse_attempt in (1, 2):
+        try:
+            from app.services.ai_usage import usage_context
+
+            with usage_context(role="critic"):
+                resp = await provider.generate(
+                    prompt=user_prompt,
+                    model=critic_model,
+                    system_prompt=system_prompt,
+                    temperature=0.0,
+                    max_tokens=int(state.get("critic_max_tokens") or settings.CRITIC_MAX_TOKENS),
+                )
+        except (ProviderBlockedError, EmptyProviderResponseError) as exc:
+            duration_ms = int((time.perf_counter() - start) * 1000)
+            kind = "blocked" if isinstance(exc, ProviderBlockedError) else "empty"
+            logger.warning(f"Critic provider response {kind}: {exc}")
+            rec = CriticRecommendation.REVISE.value
+            critique = f"Critic provider response was {kind}; classification requires review."
+            suggested = "Ambiguous"
+            spans.append(_span_from_blocked(
+                "safety_critic", exc, critic_model, duration_ms,
+                {"recommendation": rec, "suggested_label": suggested,
+                 "independent_label": None, "blind_to_judge": True,
+                 "parse_attempts": parse_attempt},
+            ))
+            existing_trace["spans"] = spans
+            existing_trace["critic_decision"] = decision
+            existing_trace["critic_prompt"] = ""
+            existing_trace["critic_system_prompt"] = ""
+            existing_trace["critic_raw_output"] = ""
+            return {
+                "critic_label": None,
+                "critic_recommendation": rec,
+                "critic_critique": critique,
+                "suggested_label": suggested,
+                "critic_decision": decision,
+                "retrieved_policies": retrieved_ids,
+                "retrieved_policy_details": retrieved_details,
+                "policy_retrieval_status": grounding_status or "disabled",
+                "policy_context": policy_context,
+                "trace": existing_trace,
+            }
+        try:
+            parsed = _extract_json(resp.text)
+            critique = parsed.get("critic_critique") or parsed.get("critique")
+            if not isinstance(critique, str) or not critique.strip():
+                critique = "Critic label supplied without critique."
+            raw_independent = parsed.get("independent_label")
+            if raw_independent is None:
+                raw_independent = parsed.get("label")
+            if raw_independent is not None:
+                independent_label = _normalize_label(
+                    raw_independent, valid_labels)
+                if independent_label is None:
+                    raise ValueError(
+                        f"invalid independent_label: {raw_independent!r}")
+                if judge_label in valid_labels and independent_label == judge_label:
+                    rec = CriticRecommendation.CONFIRM.value
+                    suggested = None
+                else:
+                    rec = CriticRecommendation.REVISE.value
+                    suggested = independent_label
             else:
-                # Disagreement (or no judge label to confirm): the
-                # critic's independent label is the suggested revision.
-                rec = CriticRecommendation.REVISE.value
-                suggested = independent_label
-        else:
-            # Legacy critic schema (recommendation relative to the judge).
-            rec = parsed.get("critic_recommendation")
-            if not isinstance(rec, str):
-                raise ValueError("critic_recommendation must be CONFIRM or REVISE")
-            rec = rec.strip().upper()
-            if rec not in {CriticRecommendation.CONFIRM.value, CriticRecommendation.REVISE.value}:
-                raise ValueError(f"invalid critic_recommendation: {rec!r}")
-            suggested = parsed.get("suggested_label")
-            if suggested is not None and suggested not in valid_labels:
-                raise ValueError(f"invalid suggested_label: {suggested!r}")
-            if rec == CriticRecommendation.REVISE.value and suggested is None:
-                suggested = "Ambiguous"
-            independent_label = suggested if rec == CriticRecommendation.REVISE.value else judge_label
-    except Exception as e:
-        # Fail closed: an unparseable critic cannot confirm the judge.
-        logger.warning(f"Error parsing critic output: {e}")
-        rec = CriticRecommendation.REVISE.value
-        critique = "Critic output could not be validated; classification requires review."
-        suggested = "Ambiguous"
-        independent_label = None
-        parse_ok = False
+                rec = parsed.get("critic_recommendation")
+                if not isinstance(rec, str):
+                    raise ValueError("critic_recommendation must be CONFIRM or REVISE")
+                rec = rec.strip().upper()
+                if rec not in {CriticRecommendation.CONFIRM.value, CriticRecommendation.REVISE.value}:
+                    raise ValueError(f"invalid critic_recommendation: {rec!r}")
+                suggested = _normalize_label(
+                    parsed.get("suggested_label"), valid_labels)
+                if parsed.get("suggested_label") is not None and suggested is None:
+                    raise ValueError(
+                        f"invalid suggested_label: {parsed.get('suggested_label')!r}")
+                if rec == CriticRecommendation.REVISE.value and suggested is None:
+                    suggested = "Ambiguous"
+                independent_label = suggested if rec == CriticRecommendation.REVISE.value else judge_label
+            parse_ok = True
+            break
+        except Exception as e:
+            logger.warning(
+                f"Error parsing critic output (attempt {parse_attempt}/2): {e}")
+            rec = CriticRecommendation.REVISE.value
+            critique = "Critic output could not be validated; classification requires review."
+            suggested = "Ambiguous"
+            independent_label = None
+            parse_ok = False
 
     spans.append(_span_from_response(
         "safety_critic", resp, "ok" if parse_ok else "invalid_output",
         {"recommendation": rec, "suggested_label": suggested,
-         "independent_label": independent_label, "blind_to_judge": True},
+         "independent_label": independent_label, "blind_to_judge": True,
+         "parse_attempts": parse_attempt},
     ))
     existing_trace["spans"] = spans
     existing_trace["critic_decision"] = decision

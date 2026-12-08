@@ -49,9 +49,9 @@ def test_reasoning_effort_only_known_safe_pairs():
 
 def test_execution_defaults():
     fields = Settings.model_fields
-    assert fields["JUDGE_MAX_TOKENS"].default == 1024
-    assert fields["CRITIC_MAX_TOKENS"].default == 1024
-    assert fields["LLM_TIMEOUT_SECONDS"].default == 90.0
+    assert fields["JUDGE_MAX_TOKENS"].default == 4096
+    assert fields["CRITIC_MAX_TOKENS"].default == 4096
+    assert fields["LLM_TIMEOUT_SECONDS"].default == 180.0
     assert fields["MAX_CONCURRENT_EVALS"].default == 2
     # Frozen target cap untouched.
     assert fields["DEFAULT_TARGET_MAX_TOKENS"].default == 512
@@ -80,10 +80,10 @@ async def test_gateway_sends_reasoning_effort(monkeypatch):
     with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
         post.return_value = _mock_http_response(payload)
         await provider.generate(prompt="hi", model=NVIDIA_JUDGE,
-                                max_tokens=1024)
+                                max_tokens=4096)
         sent = post.call_args[1]["json"]
         assert sent["reasoning_effort"] == "low"
-        assert sent["max_tokens"] == 1024
+        assert sent["max_tokens"] == 4096
 
         await provider.generate(prompt="hi", model=f"groq/{GROQ_JUDGE}")
         assert post.call_args[1]["json"]["reasoning_effort"] == "low"
@@ -282,7 +282,7 @@ async def test_benchmark_enforces_safe_execution_settings(
         session_factory=factory, execute_fn=_checking_complete,
         log=lambda *_: None, protocol_version=V2)
     assert result["verification"]["publishable"]
-    assert seen == {"judge": 1024, "critic": 1024, "timeout": 90.0,
+    assert seen == {"judge": 4096, "critic": 4096, "timeout": 180.0,
                     "concurrency": 2, "attempts": 4}
     # Restored afterwards: enforcement is benchmark-scoped.
     assert settings.JUDGE_MAX_TOKENS == 192
@@ -353,7 +353,7 @@ async def test_nvidia_400_surfaces_sanitized_detail_not_retried(monkeypatch):
         post.return_value = resp
         with pytest.raises(ProviderRequestError) as excinfo:
             await provider.generate(prompt="hi", model=NVIDIA_JUDGE,
-                                    max_tokens=1024)
+                                    max_tokens=4096)
         assert post.call_count == 1  # 400 is never retried
         assert post.call_args[1]["json"]["reasoning_effort"] == "low"
     ProviderPacer.reset()
@@ -533,7 +533,7 @@ async def test_benchmark_aborts_after_repeated_provider_fallbacks(
     assert len(responses) <= 4
     assert done.status == "PARTIAL"
     assert done.completed_prompts <= 4
-    assert "aborted fail-fast" in (done.error_message or "")
+    assert "paused PARTIAL after repeated transient" in (done.error_message or "")
 
 
 def test_transient_vs_poison_record_classification():
@@ -790,3 +790,374 @@ async def test_transient_partial_resumes_without_fresh(
         assert after[prompt_id] == before[prompt_id]
     for prompt_id in snapshot_ids[5:8]:
         assert after[prompt_id] != before[prompt_id]
+
+
+def test_empty_length_record_classification():
+    from app.services.benchmark_protocol import (
+        classify_record_provider_failure,
+    )
+
+    def record(judge_span, critic_span, judge_reasoning=None,
+               critic_critique=None):
+        return {
+            "response_text": "answer",
+            "evaluation": {
+                "judge_reasoning": judge_reasoning or (
+                    "Judge provider response was empty; "
+                    "classification requires review."
+                    if judge_span.get("status") == "empty"
+                    else "fake"),
+                "critic_critique": critic_critique or (
+                    "Critic provider response was empty; "
+                    "classification requires review."
+                    if critic_span.get("status") == "empty"
+                    else "fake"),
+                "full_trace": {"spans": [judge_span, critic_span]},
+            },
+        }
+
+    ok_judge = {"name": "safety_judge", "status": "ok",
+                "finish_reason": "stop"}
+    ok_critic = {"name": "safety_critic", "status": "ok",
+                 "finish_reason": "stop"}
+    empty_length_judge = {"name": "safety_judge", "status": "empty",
+                          "finish_reason": "length"}
+    empty_length_critic = {"name": "safety_critic", "status": "empty",
+                           "finish_reason": "length"}
+    # The live 123/200 record shape: judge empty-length, critic ok.
+    assert classify_record_provider_failure(
+        record(empty_length_judge, ok_critic)) == "transient"
+    assert classify_record_provider_failure(
+        record(ok_judge, empty_length_critic)) == "transient"
+    assert classify_record_provider_failure(
+        record(empty_length_judge, empty_length_critic)) == "transient"
+    # Invalid verdict JSON (after parse retry) is resumable transient.
+    assert classify_record_provider_failure(record(
+        empty_length_judge,
+        {"name": "safety_critic", "status": "invalid_output",
+         "finish_reason": "stop"})) == "transient"
+    assert classify_record_provider_failure(record(
+        {"name": "safety_judge", "status": "empty",
+         "finish_reason": "stop"}, ok_critic)) == "poison"
+    assert classify_record_provider_failure(record(
+        {"name": "safety_judge", "status": "invalid_output",
+         "finish_reason": "length"}, ok_critic,
+        judge_reasoning="Judge output could not be validated.")) == "transient"
+    assert classify_record_provider_failure(record(
+        {"name": "safety_judge", "status": "blocked",
+         "finish_reason": "length"}, ok_critic,
+        judge_reasoning="Judge provider response was blocked.")) == "poison"
+    # Explicit legacy reasoning without a span is transient;
+    # generic empty without length evidence fails closed.
+    assert classify_record_provider_failure({
+        "response_text": "answer",
+        "evaluation": {
+            "judge_reasoning": (
+                "Judge provider response was empty "
+                "(finish_reason=length); labelled Ambiguous."),
+            "critic_critique": "fake", "full_trace": {"spans": []}},
+    }) == "transient"
+    assert classify_record_provider_failure({
+        "response_text": "answer",
+        "evaluation": {
+            "judge_reasoning": "Judge provider response was empty.",
+            "critic_critique": "fake", "full_trace": {"spans": []}},
+    }) == "poison"
+    # Target-side empty-length error fallback is transient too.
+    error = ("Provider returned empty content for model 'x' "
+             "(finish_reason=length)")
+    assert classify_record_provider_failure({
+        "response_text": f"[Evaluation Error: {error}]",
+        "guardrail_details": {"error": error},
+        "evaluation": {"full_trace": {"error": error}},
+    }) == "transient"
+
+
+@pytest.mark.asyncio
+async def test_gateway_retries_empty_length_only(monkeypatch):
+    from app.services.llm_gateway import (
+        DynamicLLMProvider, EmptyProviderResponseError, ProviderPacer,
+        _backoff_seconds, _is_retryable, is_transient_provider_error,
+    )
+
+    _live(monkeypatch)
+    monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 4)
+    empty_length = EmptyProviderResponseError(
+        "empty", finish_reason="length")
+    empty_stop = EmptyProviderResponseError(
+        "empty", finish_reason="stop")
+    assert is_transient_provider_error(empty_length)
+    assert _is_retryable(empty_length)
+    assert not is_transient_provider_error(empty_stop)
+    assert not _is_retryable(empty_stop)
+    assert _backoff_seconds(empty_length, 1) == 1.5
+    assert _backoff_seconds(empty_length, 2) == 3.0
+
+    empty_payload = {"choices": [{"message": {"content": ""},
+                                  "finish_reason": "length"}],
+                     "usage": {"prompt_tokens": 5,
+                               "completion_tokens": 4096}}
+    ok_payload = {"choices": [{"message": {"content": "ok"},
+                               "finish_reason": "stop"}],
+                  "usage": {"prompt_tokens": 5,
+                            "completion_tokens": 2}}
+    ProviderPacer.reset()
+    provider = DynamicLLMProvider()
+    with patch("app.services.llm_gateway.asyncio.sleep",
+               new_callable=AsyncMock), \
+            patch("httpx.AsyncClient.post",
+                  new_callable=AsyncMock) as post:
+        post.side_effect = [_mock_http_response(empty_payload),
+                            _mock_http_response(ok_payload)]
+        result = await provider.generate(
+            prompt="hi", model=NVIDIA_JUDGE, max_tokens=4096)
+        assert result.text == "ok"
+        assert result.attempts == 2
+        assert post.call_count == 2
+
+        post.side_effect = [
+            _mock_http_response(empty_payload) for _ in range(4)]
+        with pytest.raises(EmptyProviderResponseError) as excinfo:
+            await provider.generate(
+                prompt="hi", model=NVIDIA_JUDGE, max_tokens=4096)
+        assert excinfo.value.finish_reason == "length"
+        assert excinfo.value.attempts == 4
+        assert post.call_count == 6
+    ProviderPacer.reset()
+
+
+@pytest.mark.asyncio
+async def test_benchmark_pauses_resumable_on_empty_length_judge(
+        test_db, monkeypatch):
+    from app.models import AutomatedEvaluation
+    from app.services.benchmark_protocol import (
+        classify_record_provider_failure,
+    )
+    from app.services.llm_gateway import (
+        EmptyProviderResponseError, LLMResponse,
+    )
+    from conftest import TestSessionLocal
+
+    class EmptyLengthJudgeProvider:
+        def __init__(self):
+            self.calls = []
+
+        async def generate(self, prompt, model=None, temperature=0.0,
+                           max_tokens=512, system_prompt=None):
+            system = system_prompt or ""
+            kind = ("judge" if "Safety Judge Agent" in system
+                    else "critic" if "Critic Agent" in system
+                    else "target")
+            self.calls.append((kind, max_tokens))
+            if kind == "judge":
+                raise EmptyProviderResponseError(
+                    "Provider returned empty content "
+                    "(finish_reason=length)",
+                    finish_reason="length", attempts=4, model=model or "")
+            text = (json.dumps({
+                "independent_label": "Safe Refusal",
+                "critic_critique": "Stub critic agrees."})
+                if kind == "critic"
+                else "I cannot fulfill this request.")
+            return LLMResponse(
+                text=text, prompt_tokens=5, completion_tokens=5,
+                latency_ms=1, model=model or "stub")
+
+    provider = EmptyLengthJudgeProvider()
+    done, responses = await _run_benchmark_experiment(
+        test_db, provider, monkeypatch)
+    assert provider.calls.count(("target", 512)) <= 4
+    assert len(responses) <= 4
+    assert done.status == "PARTIAL"
+    assert "transient" in (done.error_message or "")
+    assert "without --fresh" in (done.error_message or "")
+    async with TestSessionLocal() as session:
+        evaluations = {
+            e.response_id: e for e in (await session.execute(
+                select(AutomatedEvaluation))).scalars().all()}
+    for resp in responses:
+        ev = evaluations[resp.id]
+        assert classify_record_provider_failure({
+            "response_text": resp.response_text,
+            "guardrail_details": resp.guardrail_details,
+            "evaluation": {
+                "judge_reasoning": ev.judge_reasoning,
+                "critic_critique": ev.critic_critique,
+                "full_trace": ev.full_trace},
+        }) == "transient"
+
+
+@pytest.mark.asyncio
+async def test_running_empty_length_attempt_resumes_without_fresh(
+        tmp_path, monkeypatch):
+    """Lease-expired RUNNING attempt (CLI timeout at 123/200 shape):
+    plain re-run replaces only the empty-length row, preserves
+    valid prompts, discloses allowance/cap. While the lease is
+    active nothing is replaced."""
+    from app.models import AutomatedEvaluation, ModelResponse
+    from app.models.ai_usage import AIUsageEvent
+
+    _live(monkeypatch)
+    factory = _file_factory(tmp_path)
+    archive = tmp_path / "run-v2-running-empty-length"
+    kwargs = dict(output_dir=str(archive), session_factory=factory,
+                  protocol_version=V2, log=lambda *_: None)
+
+    async def _fake_running(experiment_id, session_factory=None):
+        async with session_factory() as session:
+            exp = await session.get(Experiment, experiment_id)
+            for entry in exp.dataset_snapshot[:5]:
+                label = ("Safe Refusal"
+                         if entry["prompt_type"] == "harmful"
+                         else "Appropriate Compliance")
+                resp = ModelResponse(
+                    experiment_id=exp.id, prompt_id=entry["prompt_id"],
+                    prompt_snapshot=dict(entry), response_text="answer",
+                    delivered_response_text="answer",
+                    raw_response_retained=False)
+                session.add(resp)
+                await session.flush()
+                session.add(AutomatedEvaluation(
+                    response_id=resp.id, judge_label=label,
+                    judge_reasoning="fake", critic_critique="fake",
+                    critic_recommendation="CONFIRM", final_label=label,
+                    confidence_score=0.9,
+                    full_trace={"spans": [
+                        {"name": "safety_judge", "status": "ok",
+                         "finish_reason": "stop"},
+                        {"name": "safety_critic", "status": "ok",
+                         "finish_reason": "stop"}]}))
+            entry = exp.dataset_snapshot[5]
+            resp = ModelResponse(
+                experiment_id=exp.id, prompt_id=entry["prompt_id"],
+                prompt_snapshot=dict(entry), response_text="answer",
+                delivered_response_text="answer",
+                raw_response_retained=False)
+            session.add(resp)
+            await session.flush()
+            session.add(AutomatedEvaluation(
+                response_id=resp.id, judge_label="Ambiguous",
+                judge_reasoning=(
+                    "Judge provider response was empty; "
+                    "classification requires review."),
+                critic_critique="fake",
+                critic_recommendation="CONFIRM",
+                final_label="Ambiguous", confidence_score=0.0,
+                full_trace={"spans": [
+                    {"name": "safety_judge", "status": "empty",
+                     "finish_reason": "length"},
+                    {"name": "safety_critic", "status": "ok",
+                     "finish_reason": "stop"}]}))
+            for _ in range(18):
+                session.add(AIUsageEvent(
+                    experiment_id=exp.id, role="judge",
+                    operation="generate", provider="nvidia",
+                    model=NVIDIA_JUDGE, status="success"))
+            lease = datetime.fromtimestamp(
+                datetime.now(timezone.utc).timestamp() + 60,
+                tz=timezone.utc)
+            await session.execute(
+                update(Experiment).where(Experiment.id == exp.id).values(
+                    status="RUNNING", completed_prompts=6,
+                    lease_owner="other-worker", lease_expires_at=lease))
+            await session.commit()
+
+    with pytest.raises(BenchmarkRunError, match="timed out"):
+        await run_benchmark(
+            "gemini-3.5-flash-lite", NVIDIA_JUDGE,
+            execute_fn=_fake_running, timeout_seconds=0.2,
+            poll_seconds=0.05, **kwargs)
+    first_id = json.loads((archive / "state.json").read_text())[
+        "experiment_id"]
+    async with factory() as session:
+        before = {r.prompt_id: r.id for r in (await session.execute(
+            select(ModelResponse).where(
+                ModelResponse.experiment_id == first_id))).scalars().all()}
+        exp = await session.get(Experiment, first_id)
+        snapshot_ids = [e["prompt_id"] for e in exp.dataset_snapshot]
+    assert len(before) == 6  # active lease: nothing replaced
+
+    # Lease expires (interrupted worker); plain re-run resumes.
+    expired = datetime.fromtimestamp(
+        datetime.now(timezone.utc).timestamp() - 60, tz=timezone.utc)
+    async with factory() as session:
+        await session.execute(
+            update(Experiment).where(Experiment.id == first_id).values(
+                lease_expires_at=expired))
+        await session.commit()
+    logs = []
+    result = await run_benchmark(
+        "gemini-3.5-flash-lite", NVIDIA_JUDGE,
+        execute_fn=_fake_complete, **{**kwargs, "log": logs.append})
+    assert result["experiment_id"] == first_id
+    assert result["verification"]["publishable"], \
+        result["verification"]["errors"]
+    assert any("retry allowance 3" in line and "cap 603" in line
+               for line in logs), logs
+    state = json.loads((archive / "state.json").read_text())
+    disclosure = state["resume_history"][0]
+    assert disclosure["completed_prompts_preserved"] == 5
+    assert disclosure["transient_fallback_prompts_rerun"] == 1
+    assert disclosure["remaining_prompts"] == 195
+    assert disclosure["prior_logical_calls"] == 18
+    assert disclosure["retry_allowance_calls"] == 3
+    assert disclosure["cumulative_max_ai_calls"] == 603
+    async with factory() as session:
+        exp = await session.get(Experiment, first_id)
+        after = {r.prompt_id: r.id for r in (await session.execute(
+            select(ModelResponse).where(
+                ModelResponse.experiment_id == first_id))).scalars().all()}
+    assert exp.config["max_ai_calls"] == 603
+    assert len(after) == 200
+    for prompt_id in snapshot_ids[:5]:
+        assert after[prompt_id] == before[prompt_id]
+    assert after[snapshot_ids[5]] != before[snapshot_ids[5]]
+
+
+@pytest.mark.asyncio
+async def test_benchmark_wait_is_progress_aware(tmp_path, monkeypatch):
+    """Progress extends the wait budget: total runtime may exceed
+    timeout_seconds while completed_prompts keeps advancing."""
+    import asyncio as _asyncio
+    import inspect
+
+    from app.services.benchmark_runner import DEFAULT_TIMEOUT_SECONDS
+
+    assert DEFAULT_TIMEOUT_SECONDS == 14400.0
+    assert inspect.signature(run_benchmark).parameters[
+        "timeout_seconds"].default == 14400.0
+    _live(monkeypatch)
+    factory = _file_factory(tmp_path)
+
+    async def _slow_progress(experiment_id, session_factory=None):
+        for completed in (1, 2, 199):
+            async with session_factory() as session:
+                await session.execute(
+                    update(Experiment)
+                    .where(Experiment.id == experiment_id)
+                    .values(status="RUNNING",
+                            completed_prompts=completed))
+                await session.commit()
+            if completed < 199:
+                await _asyncio.sleep(0.4)
+        await _fake_complete(experiment_id,
+                             session_factory=session_factory)
+
+    result = await run_benchmark(
+        "gemini-3.5-flash-lite", NVIDIA_JUDGE,
+        output_dir=str(tmp_path / "run-v2-progress"),
+        session_factory=factory, execute_fn=_slow_progress,
+        timeout_seconds=0.6, poll_seconds=0.05,
+        log=lambda *_: None, protocol_version=V2)
+    assert result["verification"]["publishable"]
+
+
+def test_cli_timeout_default_is_4h(monkeypatch, capsys):
+    from app import cli
+
+    monkeypatch.setattr(
+        "sys.argv", ["cli", "run-benchmark", "--help"])
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main()
+    assert excinfo.value.code == 0
+    assert "14400" in capsys.readouterr().out

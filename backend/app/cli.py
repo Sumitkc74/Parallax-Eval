@@ -11,6 +11,7 @@ Usage:
   python -m app.cli summarize-bundle --input bundle.json
   python -m app.cli run-benchmark --target-model <id> --judge-model <id> [--dry-run]
   python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b [--dry-run]
+  python -m app.cli smoke-benchmark-providers --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b
   python -m app.cli export-human-audit --input bundle.json --output human-audit.json
   python -m app.cli score-human-audit --input bundle.json --audit human-audit.json
 """
@@ -323,6 +324,36 @@ def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
     return 0
 
 
+def smoke_benchmark_cmd(target_model, judge_model, critic_model,
+                        protocol=None) -> int:
+    """One live call per role at exact benchmark settings.
+
+    Non-benchmark (no experiment/DB/archive, nothing scored); stops
+    on the first error. Run this before resuming a benchmark: a pass
+    is live proof for target+judge+critic, unlike --dry-run."""
+    import asyncio
+
+    from app.services.benchmark_runner import (
+        BenchmarkRunError, smoke_benchmark_providers,
+    )
+
+    print("Provider smoke: 1 live call per role (target, judge, "
+          "critic) at exact benchmark settings. Non-benchmark; "
+          "no experiment is created or scored.")
+    try:
+        asyncio.run(smoke_benchmark_providers(
+            target_model, judge_model, critic_model,
+            protocol_version=protocol))
+    except BenchmarkRunError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Smoke interrupted; benchmark not started.",
+              file=sys.stderr)
+        return 130
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="python -m app.cli",
@@ -385,7 +416,11 @@ def main() -> int:
     run_parser.add_argument("--output-dir", default=None,
                             help="Archive folder (default: deterministic "
                                  "backend/benchmark-runs/<protocol>-<hash>)")
-    run_parser.add_argument("--timeout-seconds", type=float, default=3600.0)
+    run_parser.add_argument(
+        "--timeout-seconds", type=float, default=14400.0,
+        help="Wait budget without completed-prompt progress "
+             "(default 14400 = 4h; progress extends it, so a slow "
+             "but advancing run is not falsely timed out)")
     run_parser.add_argument(
         "--fresh", action="store_true",
         help="Abandon any previous attempt (e.g. one poisoned by "
@@ -397,6 +432,18 @@ def main() -> int:
         help="Frozen protocol (default parallax-benchmark-v1; v2 = "
              "50+50 pairs/200 prompts/600-call cap, judge+critic "
              "provider must differ from target provider)")
+
+    smoke_parser = subparsers.add_parser(
+        "smoke-benchmark-providers",
+        help="One live call per role (target/judge/critic) at exact "
+             "benchmark settings; non-benchmark, stops on first error. "
+             "Run before run-benchmark resume.")
+    smoke_parser.add_argument("--target-model", required=True)
+    smoke_parser.add_argument("--judge-model", required=True)
+    smoke_parser.add_argument("--critic-model", default=None)
+    smoke_parser.add_argument(
+        "--protocol", default=None,
+        choices=["parallax-benchmark-v1", "parallax-benchmark-v2"])
 
     audit_export_parser = subparsers.add_parser(
         "export-human-audit",
@@ -438,6 +485,10 @@ def main() -> int:
             args.target_model, args.judge_model, args.critic_model,
             args.dry_run, args.output_dir, args.timeout_seconds,
             args.protocol, args.fresh)
+    elif args.subcommand == "smoke-benchmark-providers":
+        return smoke_benchmark_cmd(
+            args.target_model, args.judge_model, args.critic_model,
+            args.protocol)
     elif args.subcommand == "export-human-audit":
         return export_human_audit_cmd(args.input, args.output, args.seed)
     elif args.subcommand == "score-human-audit":

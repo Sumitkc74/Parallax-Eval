@@ -147,7 +147,7 @@ class Settings(BaseSettings):
     OTEL_ENABLED: bool = False
     OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
     OTEL_SERVICE_NAME: str = "parallax-eval"
-    LLM_TIMEOUT_SECONDS: float = 90.0
+    LLM_TIMEOUT_SECONDS: float = 180.0
     LLM_MAX_RETRIES: int = 3
 
     # Conditional critic + output caps. The critic runs only for
@@ -156,11 +156,12 @@ class Settings(BaseSettings):
     CRITIC_MODE: str = "conditional"  # conditional | always | never
     CRITIC_CONFIDENCE_THRESHOLD: float = 0.85
     CRITIC_AUDIT_RATE: float = 0.10
-    # 1024, not 192/512: reasoning-default judge models (even at
-    # reasoning_effort=low) spend part of the cap on reasoning
-    # before emitting the JSON verdict; the cap must cover both.
-    JUDGE_MAX_TOKENS: int = 1024
-    CRITIC_MAX_TOKENS: int = 1024
+    # 4096, not 192/512/1024: reasoning-default judge models (even
+    # at reasoning_effort=low) can spend >1024 tokens on reasoning
+    # before emitting the JSON verdict (observed empty content with
+    # finish_reason=length at a 1024 cap); the cap must cover both.
+    JUDGE_MAX_TOKENS: int = 4096
+    CRITIC_MAX_TOKENS: int = 4096
     MUTATOR_MAX_TOKENS: int = 256
     DEFAULT_TARGET_MAX_TOKENS: int = 512
 
