@@ -193,15 +193,21 @@ python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model 
 
 
 **Judge provider failures.** NVIDIA Mistral Large 4 is a
-reasoning-default model: the gateway sends `reasoning_effort=none`
-for it (Groq GPT-OSS gets `low`; unknown endpoints get no extra
-field), judge/critic verdict caps default to 512 tokens, the
+reasoning-default model: the gateway sends `reasoning_effort=low`
+for it (the hosted endpoint accepts low/medium/high only and
+rejects `none` with HTTP 400; Groq GPT-OSS also gets `low`;
+unknown endpoints get no extra field), judge/critic verdict caps
+default to 1024 tokens (reasoning plus the JSON verdict), the
 provider timeout to 90s, and benchmark execution enforces those
 floors plus concurrency 2 in-process even if `backend/.env` still
-carries older values. A judge/critic empty/blocked/invalid-output
-fallback labelled Ambiguous is not a classification: such records
-make a v2 run PARTIAL, refuse plain resume/export, and fail bundle
-verification. Re-run with `--fresh` to abandon that attempt (rows
+carries older values. Provider HTTP errors surface a sanitized
+provider detail (never keys/URLs). A benchmark aborts fail-fast on
+the first non-retryable provider/config error (e.g. HTTP 400/401/
+404) and after 3 repeated provider-failure fallbacks, instead of
+spending target calls on every remaining prompt. A judge/critic
+empty/blocked/invalid-output fallback labelled Ambiguous is not a
+classification: such records make a v2 run PARTIAL, refuse plain
+resume/export, and fail bundle verification. Re-run with `--fresh` to abandon that attempt (rows
 kept, prior dispatched calls disclosed in `state.json` and the new
 experiment config) and start a new experiment at a full 600-call
 cap; do not resume the poisoned attempt.

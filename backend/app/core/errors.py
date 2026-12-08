@@ -39,6 +39,21 @@ _SECRET_RE = re.compile(
 )
 
 
+def sanitize_error_text(text: object, limit: int = 300) -> str:
+    """Bounded, redacted error detail safe to persist/return.
+
+    Provider error bodies can embed endpoint URLs (whose path/query
+    may carry tokens) and credential material; neither belongs in DB
+    rows or API payloads. Control characters are dropped and the
+    result is length-bounded.
+    """
+    message = _URL_RE.sub("[url]", str(text or ""))
+    message = _SECRET_RE.sub(r"\1=[redacted]", message)
+    message = "".join(
+        ch if ch.isprintable() or ch in "\t\n\r" else " " for ch in message)
+    return " ".join(message.split())[:limit]
+
+
 def safe_error_message(exc: BaseException, limit: int = 300) -> str:
     """Bounded, redacted error text safe to persist/return.
 
@@ -46,7 +61,5 @@ def safe_error_message(exc: BaseException, limit: int = 300) -> str:
     carry tokens) and credential material; neither belongs in DB rows
     or API payloads. Keep the exception class and a redacted summary.
     """
-    message = _URL_RE.sub("[url]", str(exc))
-    message = _SECRET_RE.sub(r"\1=[redacted]", message)
-    message = " ".join(message.split())[:limit]
+    message = sanitize_error_text(str(exc), limit=limit)
     return f"{type(exc).__name__}: {message}" if message else type(exc).__name__

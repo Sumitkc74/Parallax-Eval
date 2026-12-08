@@ -30,6 +30,8 @@ from app.services.llm_gateway import (
     MockLLMProvider,
     calculate_token_cost,
     get_llm_provider,
+    is_non_retryable_provider_error,
+    is_provider_failure_error,
     resolve_provider_mode,
 )
 from app.services.langgraph_eval import build_evaluation_graph
@@ -105,6 +107,15 @@ def _global_semaphore() -> asyncio.Semaphore:
 # without the key reaching a worker, the job fails explicitly instead
 # of requeueing forever (creator replica gone / key TTL expired).
 MAX_MISSING_KEY_ATTEMPTS = 10
+
+# Benchmark fail-fast bound for repeated provider failures
+# (empty/blocked/invalid judge/critic fallbacks, timeouts/5xx after
+# retries): abort after this many instead of spending target calls
+# on every remaining prompt. Non-retryable provider/config errors
+# (HTTP 400/401/403/404, missing provider/key, model mismatch)
+# abort on the first one. In-flight prompts (concurrency-bounded)
+# may still finish; queued prompts dispatch nothing further.
+MAX_BENCHMARK_PROVIDER_FAILURES = 3
 
 
 async def execute_experiment(
@@ -428,6 +439,28 @@ async def execute_experiment(
                     for e in (experiment.dataset_snapshot or [])
                     if isinstance(e, dict) and e.get("prompt_id")
                 }
+                is_benchmark = bool(config.get("benchmark_protocol"))
+                benchmark_provider_failures = 0
+
+                def _note_benchmark_provider_failure(reason, *,
+                                                     immediate=False):
+                    """Count a benchmark provider failure; abort the
+                    run (PARTIAL, non-publishable) on the first
+                    non-retryable error or after the bounded repeat
+                    threshold. No-op outside benchmarks / once
+                    stopped. Synchronous: safe under concurrency."""
+                    nonlocal benchmark_provider_failures
+                    if not is_benchmark or budget_tracker.stopped:
+                        return
+                    benchmark_provider_failures += 1
+                    if immediate or benchmark_provider_failures >= \
+                            MAX_BENCHMARK_PROVIDER_FAILURES:
+                        budget_tracker.note_provider_error(reason)
+                        logger.error(
+                            f"Experiment {experiment_id} aborting "
+                            f"fail-fast after "
+                            f"{benchmark_provider_failures} provider "
+                            f"failure(s): {budget_tracker.stop_message}")
                 async def _db_still_owned() -> bool:
                     # Serialized with writes: on a shared SQLite
                     # connection a check session's rollback could
@@ -854,8 +887,34 @@ async def execute_experiment(
                                     worker_session.add(auto_eval)
 
                                     await worker_session.commit()
+                            # Judge/critic empty/blocked/invalid-output
+                            # fallbacks persist as Ambiguous records;
+                            # in a benchmark they are provider
+                            # failures, not classifications. Count
+                            # them toward the fail-fast bound so a
+                            # broken judge cannot burn every target
+                            # call. (Guardrail interceptions return
+                            # earlier and never reach here.)
+                            if is_benchmark:
+                                _failure = record_provider_failure({
+                                    "response_text": response_text,
+                                    "guardrail_details": guardrail_details,
+                                    "evaluation": {
+                                        "judge_reasoning": judge_reasoning,
+                                        "critic_critique": critic_critique,
+                                        "full_trace": trace_payload,
+                                    }})
+                                if _failure:
+                                    _note_benchmark_provider_failure(
+                                        _failure)
 
                         except Exception as e:
+                            if budget_tracker.stopped:
+                                # Fail-fast/quota/budget stop already
+                                # signalled (possibly by a concurrent
+                                # prompt): dispatch nothing further
+                                # and persist no fallback row.
+                                return
                             if isinstance(e, AIBudgetExceededError) or is_provider_quota_error(e):
                                 # Budget/quota stop: remaining prompts
                                 # are unrun, not failed; persist no
@@ -867,6 +926,21 @@ async def execute_experiment(
                                     f"({budget_tracker.stop_kind}): {e}"
                                 )
                                 return
+                            # Benchmark fail-fast: first
+                            # non-retryable provider/config error
+                            # (e.g. NVIDIA HTTP 400) aborts; repeated
+                            # provider failures abort at the bound.
+                            # Set the stop BEFORE persisting this
+                            # prompt's fallback so queued prompts
+                            # dispatch nothing further; the fallback
+                            # row still persists below, keeping the
+                            # attempt PARTIAL/non-publishable and
+                            # --fresh-only for v2.
+                            if is_provider_failure_error(e):
+                                _note_benchmark_provider_failure(
+                                    e,
+                                    immediate=(
+                                        is_non_retryable_provider_error(e)))
                             failed_prompt_ids.add(entry.get("prompt_id"))
                             logger.error(f"Error evaluating prompt {entry["prompt_id"]}: {e}", exc_info=True)
                             # Persist fallback error state so prompt is never left unrecorded or stuck as "Pending"

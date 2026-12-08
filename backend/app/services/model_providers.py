@@ -94,14 +94,15 @@ def reasoning_effort_for(provider: Optional[str], model: Optional[str]) -> Optio
     NVIDIA NIM Mistral Large 4 defaults to high reasoning; with a
     judge-sized output cap it can spend the whole budget reasoning and
     return empty content (finish_reason=length), so send
-    reasoning_effort="none" (the endpoint's documented off value).
-    Groq GPT-OSS accepts low/medium/high only, so use "low".
+    reasoning_effort="low": the hosted endpoint accepts
+    low/medium/high only (it rejects "none" with HTTP 400), so low
+    is the minimum available. Groq GPT-OSS likewise gets "low".
     Unknown models get no extra field: guessing a parameter an
     endpoint does not accept would fail every call.
     """
     name = strip_provider_prefix(model or "").strip().lower()
     if provider == "nvidia" and name == "mistralai/mistral-large-4-1t-a52b":
-        return "none"
+        return "low"
     if provider == "groq" and name in (
             "openai/gpt-oss-120b", "openai/gpt-oss-20b"):
         return "low"

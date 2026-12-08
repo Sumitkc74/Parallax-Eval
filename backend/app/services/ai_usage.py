@@ -980,10 +980,13 @@ def _record_event(
 
 def _status_for_error(exc: BaseException) -> str:
     name = type(exc).__name__
-    if name == "ProviderQuotaError" or getattr(exc, "status_code", None) == 429:
+    if name == "ProviderQuotaError" \
+            or getattr(exc, "provider_status_code", None) == 429 \
+            or getattr(exc, "status_code", None) == 429:
         # Daily-cap blocks are not provider quota.
         return "limit_blocked" if isinstance(exc, AIUsageLimitError) else "quota"
-    if name == "AIBudgetExceededError":
+    if name == "AIBudgetExceededError" \
+            or getattr(exc, "budget_blocked", False):
         return "budget_blocked"
     if name == "ProviderBlockedError":
         return "blocked"

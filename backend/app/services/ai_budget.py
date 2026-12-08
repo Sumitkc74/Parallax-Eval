@@ -397,6 +397,8 @@ def is_provider_quota_error(exc: BaseException) -> bool:
 
     if isinstance(exc, ProviderQuotaError):
         return True
+    if getattr(exc, "provider_status_code", None) == 429:
+        return True
     status = getattr(exc, "status_code", None)
     if status == 429:
         return True
@@ -423,7 +425,7 @@ class BudgetTracker:
         # Seeded from the persisted usage ledger on resume so the
         # budget is cumulative across restarts, not per attempt.
         self.ai_calls_used = max(0, int(ai_calls_used or 0))
-        self.stop_kind: Optional[str] = None  # "budget" | "quota"
+        self.stop_kind: Optional[str] = None  # "budget"|"quota"|"provider_error"
         self.stop_message: Optional[str] = None
         # Threading lock: sync embedding calls acquire from worker
         # threads while async generate calls acquire on the loop.
@@ -434,6 +436,16 @@ class BudgetTracker:
         return self.stop_kind is not None
 
     def _stop_error(self) -> Exception:
+        if self.stop_kind == "provider_error":
+            from app.services.llm_gateway import ProviderConfigurationError
+
+            err = ProviderConfigurationError(
+                self.stop_message
+                or "Benchmark aborted after a provider error; "
+                   "remaining prompts were not run.")
+            # Raised pre-dispatch by acquire(): not a dispatched call.
+            err.budget_blocked = True  # type: ignore[attr-defined]
+            return err
         if self.stop_kind == "quota":
             from app.services.llm_gateway import ProviderQuotaError
 
@@ -468,6 +480,26 @@ class BudgetTracker:
         """Count one logical call, raising before the budget is exceeded
         or after a quota/budget stop has been signalled."""
         self.acquire_sync()
+
+    def note_provider_error(self, reason: object) -> None:
+        """Record a fail-fast provider-error stop (benchmark abort).
+
+        ``reason`` is an exception or pre-sanitized text; only a
+        bounded/redacted summary is kept for the experiment record.
+        Remaining prompts check ``stopped`` before dispatch, so no
+        further target/judge/critic calls are spent.
+        """
+        if self.stop_kind is None:
+            from app.core.errors import safe_error_message, sanitize_error_text
+
+            detail = (safe_error_message(reason, limit=500)
+                      if isinstance(reason, BaseException)
+                      else sanitize_error_text(reason, limit=500))
+            self.stop_kind = "provider_error"
+            self.stop_message = (
+                "Benchmark aborted fail-fast after a provider error; "
+                "remaining prompts were not run. "
+                f"Provider error: {detail}")
 
     def note_quota_error(self, exc: BaseException) -> Exception:
         """Record a quota stop and return the error to propagate."""

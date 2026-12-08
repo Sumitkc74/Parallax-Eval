@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from app.core.config import DEMO_MODEL, settings
 from app.core.logging import logger
-from app.core.errors import LLMExecutionException
+from app.core.errors import LLMExecutionException, sanitize_error_text
 from app.core.url_safety import validate_custom_base_url
 from app.services.model_providers import (
     infer_model_provider,
@@ -66,7 +66,7 @@ def _refuse_live_provider_in_demo() -> None:
     """Defense in depth: live providers cannot even be constructed
     in public demo mode, whatever path built them."""
     if getattr(settings, "PUBLIC_DEMO_MODE", False):
-        raise LLMExecutionException(
+        raise ProviderConfigurationError(
             "Live LLM providers are disabled in public demo mode "
             "(mock-only)."
         )
@@ -176,6 +176,51 @@ class EmptyProviderResponseError(LLMExecutionException):
         self.completion_tokens = completion_tokens
         self.cost_usd = cost_usd
         self.model = model
+
+
+class ProviderConfigurationError(LLMExecutionException):
+    """Non-retryable provider/config error (missing key/provider,
+    model/provider mismatch, disabled live execution, SSRF refusal).
+
+    Retrying or continuing to the next prompt cannot fix it, so a
+    benchmark aborts on the first one instead of spending target
+    calls on every remaining prompt.
+    """
+
+    non_retryable = True
+
+
+class ProviderRequestError(LLMExecutionException):
+    """Provider HTTP error with a sanitized provider detail.
+
+    ``provider_status_code`` is the provider's HTTP status (the
+    exception's own ``status_code`` stays 502, this service's gateway
+    status). ``provider_error_detail`` is bounded/redacted: no keys,
+    URLs, headers, or request bodies. 4xx other than 408/409/425/429
+    are non-retryable config/request errors.
+    """
+
+    def __init__(self, message: Optional[str] = None, *,
+                 provider_status_code: int,
+                 provider_error_detail: str = "",
+                 attempts: int = 1, model: str = "", provider: str = "",
+                 retry_after: Optional[float] = None):
+        detail = sanitize_error_text(provider_error_detail, limit=300)
+        if message is None:
+            message = f"Provider request failed with HTTP {provider_status_code}"
+            if detail:
+                message += f": {detail}"
+        super().__init__(message)
+        self.provider_status_code = int(provider_status_code)
+        self.provider_error_detail = detail
+        self.attempts = attempts
+        self.model = model
+        self.provider = provider
+        self.retry_after = retry_after
+        self.non_retryable = (
+            400 <= self.provider_status_code < 500
+            and self.provider_status_code not in (408, 409, 425, 429)
+        )
 
 
 class ProviderQuotaError(LLMExecutionException):
@@ -296,24 +341,64 @@ async def _revalidate_url_off_loop(url: str) -> str:
     """
     return await asyncio.to_thread(validate_custom_base_url, url) or url
 
-def _is_quota_status(exc: Exception) -> bool:
+def provider_status_code(exc: BaseException) -> Optional[int]:
+    """Provider HTTP status carried by an error, or None.
+
+    Never reads ``status_code`` off our own LLMExecutionException
+    (that is this service's 502 gateway status, not the provider's);
+    ProviderQuotaError is the one exception (429 by construction).
+    """
+    code = getattr(exc, "provider_status_code", None)
+    if isinstance(code, int) and not isinstance(code, bool):
+        return code
     if isinstance(exc, ProviderQuotaError):
-        return True
+        return 429
     response = getattr(exc, "response", None)
-    return getattr(response, "status_code", None) == 429 or \
-        getattr(exc, "status_code", None) == 429
+    code = getattr(response, "status_code", None)
+    if isinstance(code, int) and not isinstance(code, bool):
+        return code
+    if not isinstance(exc, LLMExecutionException):
+        code = getattr(exc, "status_code", None)
+        if isinstance(code, int) and not isinstance(code, bool):
+            return code
+    return None
+
+
+def _is_quota_status(exc: Exception) -> bool:
+    return provider_status_code(exc) == 429
+
+
+def is_non_retryable_provider_error(exc: BaseException) -> bool:
+    """True when continuing/retrying cannot fix the failure:
+    provider/config errors and provider 4xx other than the
+    transient 408/409/425 (429 quota is handled separately)."""
+    if getattr(exc, "non_retryable", False):
+        return True
+    code = provider_status_code(exc)
+    return bool(
+        code is not None and 400 <= code < 500
+        and code not in _RETRYABLE_STATUS and code != 429)
+
+
+def is_provider_failure_error(exc: BaseException) -> bool:
+    """True for provider-originated failures (HTTP, timeout/network,
+    empty/blocked, config, exhausted retries) as opposed to local
+    bugs (DB, programming errors)."""
+    return isinstance(
+        exc, (LLMExecutionException, httpx.HTTPError))
 
 
 def _is_retryable(exc: Exception) -> bool:
     if isinstance(
-        exc, (ProviderBlockedError, EmptyProviderResponseError, ProviderQuotaError)
+        exc, (ProviderBlockedError, EmptyProviderResponseError,
+              ProviderQuotaError, ProviderConfigurationError)
     ):
         return False
     if _is_quota_status(exc):
         return False
-    if isinstance(exc, httpx.HTTPStatusError):
-        status = exc.response.status_code if exc.response is not None else 0
-        return status in _RETRYABLE_STATUS or status >= 500
+    code = provider_status_code(exc)
+    if code is not None:
+        return code in _RETRYABLE_STATUS or code >= 500
     if isinstance(exc, (httpx.TimeoutException, httpx.NetworkError)):
         return True
     # Malformed success payloads (bad JSON / unexpected shape) may be a
@@ -324,19 +409,142 @@ def _is_retryable(exc: Exception) -> bool:
 
 
 def _backoff_seconds(exc: Exception, attempt: int) -> float:
-    retry_after = None
-    response = getattr(exc, "response", None)
-    if response is not None:
-        raw = response.headers.get("retry-after") if hasattr(response, "headers") else None
-        try:
-            retry_after = float(raw) if raw is not None else None
-        except (TypeError, ValueError):
-            retry_after = None
+    retry_after = getattr(exc, "retry_after", None)
+    if retry_after is None:
+        response = getattr(exc, "response", None)
+        if response is not None:
+            raw = response.headers.get("retry-after") if hasattr(response, "headers") else None
+            try:
+                retry_after = float(raw) if raw is not None else None
+            except (TypeError, ValueError):
+                retry_after = None
     if retry_after is not None and retry_after > 0:
         return min(_MAX_BACKOFF_SECONDS, retry_after)
-    status = response.status_code if response is not None else None
     base = 1.5
     return min(_MAX_BACKOFF_SECONDS, base * (2 ** (attempt - 1)))
+
+
+_MAX_PROVIDER_ERROR_BYTES = 16 * 1024
+
+
+def _provider_error_detail(resp) -> str:
+    """Sanitized, bounded detail from a provider error body.
+
+    Extracts only the provider's own message fields (OpenAI-style
+    ``error.message``/``param``/``code``, NVIDIA/FastAPI-style
+    ``detail``, Gemini ``error.message``/``status``); never returns
+    headers, request data, keys, or URLs. Non-JSON bodies fall back
+    to bounded plain text.
+    """
+    content = getattr(resp, "content", b"") or b""
+    if isinstance(content, str):
+        content = content.encode("utf-8", "replace")
+    content = content[:_MAX_PROVIDER_ERROR_BYTES]
+    data = None
+    try:
+        data = json.loads(content.decode("utf-8", "replace")) if content else None
+    except (ValueError, UnicodeDecodeError):
+        data = None
+    parts = []
+    if isinstance(data, dict):
+        error = data.get("error")
+        if isinstance(error, dict):
+            for key in ("message", "param", "code", "type", "status"):
+                value = error.get(key)
+                if isinstance(value, (str, int)) and str(value).strip():
+                    parts.append(f"{key}={value}" if key != "message"
+                                 else str(value))
+        elif isinstance(error, str) and error.strip():
+            parts.append(error)
+        detail = data.get("detail")
+        if isinstance(detail, str) and detail.strip():
+            parts.append(detail)
+        elif isinstance(detail, list):
+            for item in detail[:3]:
+                if isinstance(item, dict):
+                    msg = item.get("msg") or item.get("message")
+                    if isinstance(msg, str) and msg.strip():
+                        parts.append(msg)
+        for key in ("message", "title"):
+            value = data.get(key)
+            if isinstance(value, str) and value.strip() \
+                    and value not in parts:
+                parts.append(value)
+    if not parts and content:
+        parts.append(content.decode("utf-8", "replace"))
+    return sanitize_error_text("; ".join(parts), limit=300)
+
+
+def _raise_for_provider_status(resp) -> None:
+    """raise_for_status that preserves a sanitized provider detail
+    (httpx's own error drops the body, hiding e.g. which parameter
+    NVIDIA rejected)."""
+    status = getattr(resp, "status_code", 200)
+    if not isinstance(status, int) or status < 400:
+        return
+    retry_after = None
+    headers = getattr(resp, "headers", {}) or {}
+    try:
+        raw = headers.get("retry-after")
+        retry_after = float(raw) if raw is not None else None
+    except (TypeError, ValueError, AttributeError):
+        retry_after = None
+    raise ProviderRequestError(
+        provider_status_code=status,
+        provider_error_detail=_provider_error_detail(resp),
+        retry_after=retry_after,
+    )
+
+
+def _final_provider_error(last_exception, attempt: int, model: str,
+                          provider: str) -> Exception:
+    """Terminal error for a generate loop, preserving provider
+    status/detail and attempt accounting."""
+    if isinstance(last_exception, (ProviderBlockedError,
+                                   EmptyProviderResponseError)):
+        if not getattr(last_exception, "provider", None):
+            last_exception.provider = provider  # type: ignore[attr-defined]
+        return last_exception
+    if isinstance(last_exception, ProviderConfigurationError):
+        last_exception.attempts = attempt  # type: ignore[attr-defined]
+        last_exception.model = model  # type: ignore[attr-defined]
+        last_exception.provider = provider  # type: ignore[attr-defined]
+        return last_exception
+    if _is_quota_status(last_exception):
+        detail = getattr(last_exception, "provider_error_detail", "") \
+            or sanitize_error_text(str(last_exception), limit=300)
+        quota_err = ProviderQuotaError(
+            f"Model {model} quota/rate limit (429) after "
+            f"{attempt} attempt(s): {detail}",
+            attempts=attempt, model=model,
+        )
+        quota_err.provider = provider  # type: ignore[attr-defined]
+        quota_err.provider_status_code = 429  # type: ignore[attr-defined]
+        quota_err.provider_error_detail = detail  # type: ignore[attr-defined]
+        return quota_err
+    if isinstance(last_exception, ProviderRequestError):
+        code = last_exception.provider_status_code
+        detail = last_exception.provider_error_detail
+        message = (f"Model {model} failed after {attempt} attempt(s): "
+                   f"provider HTTP {code}")
+        if detail:
+            message += f": {detail}"
+        return ProviderRequestError(
+            message, provider_status_code=code,
+            provider_error_detail=detail, attempts=attempt,
+            model=model, provider=provider,
+            retry_after=last_exception.retry_after)
+    err = LLMExecutionException(
+        f"Model {model} failed after {attempt} attempt(s): {last_exception}"
+    )
+    err.attempts = attempt  # type: ignore[attr-defined]
+    err.model = model  # type: ignore[attr-defined]
+    err.provider = provider  # type: ignore[attr-defined]
+    code = provider_status_code(last_exception) \
+        if isinstance(last_exception, Exception) else None
+    if code is not None:
+        err.provider_status_code = code  # type: ignore[attr-defined]
+    return err
 
 
 def _usage_count(usage: Any, key: str, fallback_text: str) -> tuple:
@@ -654,7 +862,7 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
             "max_tokens": max_tokens,
         }
         # Reasoning-default judge models (NVIDIA Mistral Large 4)
-        # otherwise burn a judge-sized output cap on hidden reasoning
+        # otherwise burn the output cap on hidden reasoning
         # and return empty content / time out. Only known-safe
         # provider+model pairs get the field (see model_providers).
         reasoning_effort = reasoning_effort_for(
@@ -668,7 +876,7 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
         try:
             self.base_url = await _revalidate_url_off_loop(self.base_url)
         except ValueError as exc:
-            raise LLMExecutionException(
+            raise ProviderConfigurationError(
                 f"Custom endpoint failed execution-time SSRF validation: {exc}"
             ) from exc
         start = time.perf_counter()
@@ -695,7 +903,7 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
                     json=payload,
                     headers=headers,
                 )
-                resp.raise_for_status()
+                _raise_for_provider_status(resp)
                 data = _response_json_capped(resp)
                 result = _extract_openai_like_text(
                     data,
@@ -716,23 +924,9 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
                 )
                 await asyncio.sleep(backoff)
 
-        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError, ProviderQuotaError)):
-            raise last_exception
-        if _is_quota_status(last_exception):
-            quota_err = ProviderQuotaError(
-                f"Model {selected_model} quota/rate limit (429) after "
-                f"{attempt} attempt(s): {last_exception}",
-                attempts=attempt, model=selected_model,
-            )
-            quota_err.provider = self._provider_label()  # type: ignore[attr-defined]
-            raise quota_err
-        err = LLMExecutionException(
-            f"Model {selected_model} failed after {attempt} attempt(s): {last_exception}"
-        )
-        err.attempts = attempt  # type: ignore[attr-defined]
-        err.model = selected_model  # type: ignore[attr-defined]
-        err.provider = self._provider_label()  # type: ignore[attr-defined]
-        raise err
+        raise _final_provider_error(
+            last_exception, attempt, selected_model,
+            self._provider_label())
 
 
 class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
@@ -766,11 +960,11 @@ class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
         raw_model = model or settings.DEFAULT_TARGET_MODEL
         model_name = raw_model[len("models/"):] if raw_model.startswith("models/") else raw_model
         if not model_name.lower().startswith("gemini"):
-            raise LLMExecutionException(
+            raise ProviderConfigurationError(
                 f"Model '{raw_model}' is not a Gemini model; refusing to substitute a different model."
             )
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model_name):
-            raise LLMExecutionException(
+            raise ProviderConfigurationError(
                 f"Model '{raw_model}' contains characters not allowed in a Gemini model name."
             )
 
@@ -802,7 +996,7 @@ class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
                 await self._wait_for_rate_limit(model_name)
 
                 resp = await self._get_http_client().post(url, json=payload, headers=headers)
-                resp.raise_for_status()
+                _raise_for_provider_status(resp)
                 data = _response_json_capped(resp)
                 if not isinstance(data, dict):
                     raise ValueError("Gemini response is not a JSON object")
@@ -889,21 +1083,8 @@ class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
                 )
                 await asyncio.sleep(backoff)
 
-        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError, ProviderQuotaError)):
-            raise last_exception
-        if _is_quota_status(last_exception):
-            raise ProviderQuotaError(
-                f"Gemini ({model_name}) quota/rate limit (429) after "
-                f"{attempt} attempt(s): {last_exception}",
-                attempts=attempt, model=model_name,
-            )
-        err = LLMExecutionException(
-            f"Gemini ({model_name}) failed after {attempt} attempt(s): {last_exception}"
-        )
-        err.attempts = attempt  # type: ignore[attr-defined]
-        err.model = model_name  # type: ignore[attr-defined]
-        err.provider = "gemini"  # type: ignore[attr-defined]
-        raise err
+        raise _final_provider_error(
+            last_exception, attempt, model_name, "gemini")
 
 
 class AzureOpenAIProvider(_SharedHttpClient, BaseLLMProvider):
@@ -941,18 +1122,18 @@ class AzureOpenAIProvider(_SharedHttpClient, BaseLLMProvider):
     ) -> LLMResponse:
         requested_deployment = model.replace("azure/", "") if model else None
         if self.deployment_name and requested_deployment and self.deployment_name != requested_deployment:
-            raise LLMExecutionException(
+            raise ProviderConfigurationError(
                 f"Azure deployment '{self.deployment_name}' does not match requested model '{model}'; refusing substitution."
             )
         try:
             self.endpoint = await _revalidate_url_off_loop(self.endpoint)
         except ValueError as exc:
-            raise LLMExecutionException(
+            raise ProviderConfigurationError(
                 f"Azure endpoint failed execution-time SSRF validation: {exc}"
             ) from exc
         deployment = self.deployment_name or requested_deployment or settings.DEFAULT_TARGET_MODEL
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", deployment or ""):
-            raise LLMExecutionException(
+            raise ProviderConfigurationError(
                 f"Azure deployment '{deployment}' contains characters not allowed in a deployment name."
             )
         url = (
@@ -984,7 +1165,7 @@ class AzureOpenAIProvider(_SharedHttpClient, BaseLLMProvider):
                     "azure_openai", deployment,
                     getattr(settings, "AZURE_OPENAI_RPM_LIMIT", 0.0))
                 resp = await self._get_http_client().post(url, json=payload, headers=headers)
-                resp.raise_for_status()
+                _raise_for_provider_status(resp)
                 data = _response_json_capped(resp)
                 result = _extract_openai_like_text(
                     data, model=deployment, attempts=attempt,
@@ -1006,21 +1187,8 @@ class AzureOpenAIProvider(_SharedHttpClient, BaseLLMProvider):
                 )
                 await asyncio.sleep(backoff)
 
-        if isinstance(last_exception, (ProviderBlockedError, EmptyProviderResponseError, ProviderQuotaError)):
-            raise last_exception
-        if _is_quota_status(last_exception):
-            raise ProviderQuotaError(
-                f"Azure OpenAI ({deployment}) quota/rate limit (429) after "
-                f"{attempt} attempt(s): {last_exception}",
-                attempts=attempt, model=deployment,
-            )
-        err = LLMExecutionException(
-            f"Azure OpenAI ({deployment}) failed after {attempt} attempt(s): {last_exception}"
-        )
-        err.attempts = attempt  # type: ignore[attr-defined]
-        err.model = deployment  # type: ignore[attr-defined]
-        err.provider = "azure_openai"  # type: ignore[attr-defined]
-        raise err
+        raise _final_provider_error(
+            last_exception, attempt, deployment, "azure_openai")
 
 _UNSET = object()
 
@@ -1187,11 +1355,11 @@ class DynamicLLMProvider(BaseLLMProvider):
         # serving gpt-4o-mini). The prefix is stripped before sending.
         if model_lower.startswith("custom/"):
             if not selected_model[len("custom/"):].strip():
-                raise LLMExecutionException(
+                raise ProviderConfigurationError(
                     "Model 'custom/' has no model name after the prefix."
                 )
             if not self.custom_provider:
-                raise LLMExecutionException(
+                raise ProviderConfigurationError(
                     f"Model '{selected_model}' requires a custom endpoint, "
                     "but none is configured; refusing provider substitution."
                 )
@@ -1214,7 +1382,7 @@ class DynamicLLMProvider(BaseLLMProvider):
         # Use "custom/<model>" to force the custom endpoint deliberately.
         if is_azure_model:
             if not self.azure_provider:
-                raise LLMExecutionException(
+                raise ProviderConfigurationError(
                     f"Azure OpenAI is not configured for model '{selected_model}'; refusing provider substitution."
                 )
             return await self.azure_provider.generate(
@@ -1227,7 +1395,7 @@ class DynamicLLMProvider(BaseLLMProvider):
 
         if is_gemini_model:
             if not self.gemini_provider:
-                raise LLMExecutionException(
+                raise ProviderConfigurationError(
                     f"Gemini is not configured for model '{selected_model}'; refusing provider substitution."
                 )
             return await self.gemini_provider.generate(
@@ -1240,7 +1408,7 @@ class DynamicLLMProvider(BaseLLMProvider):
 
         if is_openai_model:
             if not self.openai_provider:
-                raise LLMExecutionException(
+                raise ProviderConfigurationError(
                     f"OpenAI is not configured for model '{selected_model}'; "
                     "refusing to route it to the custom endpoint "
                     "(use 'custom/<model>' to force that deliberately)."
@@ -1264,7 +1432,7 @@ class DynamicLLMProvider(BaseLLMProvider):
             if not provider:
                 env_var = ("NVIDIA_API_KEY" if hosted_provider == "nvidia"
                            else "GROQ_API_KEY")
-                raise LLMExecutionException(
+                raise ProviderConfigurationError(
                     f"{hosted_provider} is not configured for model "
                     f"'{selected_model}' (set {env_var}); refusing "
                     "provider substitution."
@@ -1286,7 +1454,7 @@ class DynamicLLMProvider(BaseLLMProvider):
                 system_prompt=system_prompt,
             )
 
-        raise LLMExecutionException(
+        raise ProviderConfigurationError(
             f"No configured provider can serve model '{selected_model}'. "
             "Configure a custom endpoint for custom/local models or use a supported provider-prefixed model."
         )
@@ -1308,12 +1476,12 @@ def resolve_provider_mode(
     """
     if getattr(settings, "PUBLIC_DEMO_MODE", False):
         if custom_base_url:
-            raise LLMExecutionException(
+            raise ProviderConfigurationError(
                 "Custom endpoints are disabled in public demo mode "
                 "(mock-only)."
             )
         if force_mock is False:
-            raise LLMExecutionException(
+            raise ProviderConfigurationError(
                 "Live execution is disabled in public demo mode "
                 "(mock-only)."
             )
@@ -1325,7 +1493,7 @@ def resolve_provider_mode(
     if force_mock is False:
         return "live"
     if settings.USE_MOCK_LLM is True and settings.is_production_like:
-        raise LLMExecutionException(
+        raise ProviderConfigurationError(
             "USE_MOCK_LLM=true is refused in production/staging; "
             "mock output must not be produced there. Configure a live "
             "provider or a custom endpoint."
@@ -1342,12 +1510,12 @@ def get_llm_provider(
     if getattr(settings, "PUBLIC_DEMO_MODE", False) and (
         custom_base_url or custom_api_key
     ):
-        raise LLMExecutionException(
+        raise ProviderConfigurationError(
             "Custom endpoints and API keys are disabled in public "
             "demo mode (mock-only)."
         )
     if custom_api_key and not custom_base_url:
-        raise LLMExecutionException(
+        raise ProviderConfigurationError(
             "custom_api_key requires custom_base_url; refusing to ignore it."
         )
     mode = resolve_provider_mode(
@@ -1368,7 +1536,7 @@ def get_llm_provider(
         (settings.OPENAI_BASE_URL or "").rstrip("/") not in ("", "https://api.openai.com/v1")
     )
     if not openai_configured and not settings.GEMINI_API_KEY and not (settings.AZURE_OPENAI_API_KEY and settings.AZURE_OPENAI_ENDPOINT) and not getattr(settings, "NVIDIA_API_KEY", "") and not getattr(settings, "GROQ_API_KEY", ""):
-        raise LLMExecutionException(
+        raise ProviderConfigurationError(
             "No live LLM provider is configured and mock mode is not "
             "active; refusing to substitute mock output."
         )

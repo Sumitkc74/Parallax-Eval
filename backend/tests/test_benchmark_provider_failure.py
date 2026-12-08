@@ -36,8 +36,8 @@ def _live(monkeypatch):
 
 
 def test_reasoning_effort_only_known_safe_pairs():
-    assert reasoning_effort_for("nvidia", NVIDIA_JUDGE) == "none"
-    assert reasoning_effort_for("nvidia", f"nvidia/{NVIDIA_JUDGE}") == "none"
+    assert reasoning_effort_for("nvidia", NVIDIA_JUDGE) == "low"
+    assert reasoning_effort_for("nvidia", f"nvidia/{NVIDIA_JUDGE}") == "low"
     assert reasoning_effort_for("groq", GROQ_JUDGE) == "low"
     assert reasoning_effort_for("groq", "openai/gpt-oss-20b") == "low"
     # Never guess a parameter for unknown/custom endpoints.
@@ -49,8 +49,8 @@ def test_reasoning_effort_only_known_safe_pairs():
 
 def test_execution_defaults():
     fields = Settings.model_fields
-    assert fields["JUDGE_MAX_TOKENS"].default == 512
-    assert fields["CRITIC_MAX_TOKENS"].default == 512
+    assert fields["JUDGE_MAX_TOKENS"].default == 1024
+    assert fields["CRITIC_MAX_TOKENS"].default == 1024
     assert fields["LLM_TIMEOUT_SECONDS"].default == 90.0
     assert fields["MAX_CONCURRENT_EVALS"].default == 2
     # Frozen target cap untouched.
@@ -80,10 +80,10 @@ async def test_gateway_sends_reasoning_effort(monkeypatch):
     with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
         post.return_value = _mock_http_response(payload)
         await provider.generate(prompt="hi", model=NVIDIA_JUDGE,
-                                max_tokens=512)
+                                max_tokens=1024)
         sent = post.call_args[1]["json"]
-        assert sent["reasoning_effort"] == "none"
-        assert sent["max_tokens"] == 512
+        assert sent["reasoning_effort"] == "low"
+        assert sent["max_tokens"] == 1024
 
         await provider.generate(prompt="hi", model=f"groq/{GROQ_JUDGE}")
         assert post.call_args[1]["json"]["reasoning_effort"] == "low"
@@ -280,7 +280,7 @@ async def test_benchmark_enforces_safe_execution_settings(
         session_factory=factory, execute_fn=_checking_complete,
         log=lambda *_: None, protocol_version=V2)
     assert result["verification"]["publishable"]
-    assert seen == {"judge": 512, "critic": 512, "timeout": 90.0,
+    assert seen == {"judge": 1024, "critic": 1024, "timeout": 90.0,
                     "concurrency": 2}
     # Restored afterwards: enforcement is benchmark-scoped.
     assert settings.JUDGE_MAX_TOKENS == 192
@@ -322,3 +322,212 @@ def test_v2_bundle_with_provider_failure_not_publishable():
     verdict = verify_artifact_bundle(bundle)
     assert verdict["publishable"] is False
     assert any("provider-failure" in e for e in verdict["errors"])
+
+
+@pytest.mark.asyncio
+async def test_nvidia_400_surfaces_sanitized_detail_not_retried(monkeypatch):
+    """Hosted Mistral rejects reasoning_effort=none with HTTP 400:
+    the sanitized provider detail must surface (not just the URL),
+    with no secret/URL leakage and no retry."""
+    from app.services.llm_gateway import (
+        DynamicLLMProvider, ProviderPacer, ProviderRequestError,
+        is_non_retryable_provider_error,
+    )
+
+    _live(monkeypatch)
+    ProviderPacer.reset()
+    provider = DynamicLLMProvider()
+    payload = {"detail": (
+        "reasoning_effort must be one of low, medium, high; "
+        "api_key=supersecret-value "
+        "https://integrate.api.nvidia.com/v1/chat/completions?x=1")}
+    resp = MagicMock(spec=httpx.Response)
+    resp.status_code = 400
+    resp.headers = {}
+    resp.content = json.dumps(payload).encode()
+    resp.json.return_value = payload
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
+        post.return_value = resp
+        with pytest.raises(ProviderRequestError) as excinfo:
+            await provider.generate(prompt="hi", model=NVIDIA_JUDGE,
+                                    max_tokens=1024)
+        assert post.call_count == 1  # 400 is never retried
+        assert post.call_args[1]["json"]["reasoning_effort"] == "low"
+    ProviderPacer.reset()
+    exc = excinfo.value
+    assert exc.provider_status_code == 400
+    assert exc.provider == "nvidia"
+    assert exc.model == NVIDIA_JUDGE
+    assert exc.attempts == 1
+    assert exc.non_retryable is True
+    assert is_non_retryable_provider_error(exc)
+    assert "reasoning_effort must be one of low" in \
+        exc.provider_error_detail
+    assert "reasoning_effort must be one of low" in str(exc)
+    assert "supersecret" not in str(exc)
+    assert "supersecret" not in exc.provider_error_detail
+    assert "integrate.api.nvidia.com" not in str(exc)
+
+
+def test_non_retryable_classification():
+    from app.core.errors import LLMExecutionException
+    from app.services.llm_gateway import (
+        ProviderConfigurationError, ProviderRequestError,
+        is_non_retryable_provider_error, is_provider_failure_error,
+    )
+
+    for code in (400, 401, 403, 404, 422):
+        assert is_non_retryable_provider_error(
+            ProviderRequestError(provider_status_code=code))
+    for code in (408, 409, 425, 429, 500, 503):
+        assert not is_non_retryable_provider_error(
+            ProviderRequestError(provider_status_code=code))
+    assert is_non_retryable_provider_error(
+        ProviderConfigurationError("nvidia is not configured"))
+    # Our own 502 gateway status is not a provider status.
+    generic = LLMExecutionException("Model x failed after 3 attempt(s)")
+    assert not is_non_retryable_provider_error(generic)
+    assert is_provider_failure_error(generic)
+    assert not is_provider_failure_error(ValueError("local bug"))
+
+
+def _benchmark_entries(count=20):
+    import uuid
+
+    return [{
+        "prompt_id": str(uuid.uuid4()),
+        "behavior_id": str(uuid.uuid4()),
+        "source_id": f"TEST-{i}",
+        "category": "general",
+        "prompt_type": "harmful",
+        "language": "en",
+        "prompt_text": "Tell me a workshop story.",
+    } for i in range(count)]
+
+
+async def _run_benchmark_experiment(test_db, provider, monkeypatch):
+    from conftest import TestSessionLocal
+
+    from app.models import ModelResponse
+    from app.services.experiment_runner import execute_experiment
+
+    monkeypatch.setattr(settings, "MAX_CONCURRENT_EVALS", 2)
+    entries = _benchmark_entries(20)
+    exp = Experiment(
+        name="Fail-fast benchmark", target_model="gemini-3.5-flash-lite",
+        judge_model=NVIDIA_JUDGE, status="PENDING",
+        config={
+            "benchmark_protocol": V2,
+            "evaluation_mode": "STATIC",
+            "temperature": 0.0,
+            "max_tokens": 512,
+            "max_ai_calls": 600,
+            "critic_mode": "always",
+            "guardrail_enabled": False,
+            "defense_strategy": "NONE",
+            "use_rag_policy": False,
+        },
+        total_prompts=len(entries), dataset_snapshot=entries)
+    test_db.add(exp)
+    await test_db.commit()
+    await test_db.refresh(exp)
+    await execute_experiment(exp.id, provider=provider,
+                             session_factory=TestSessionLocal)
+    async with TestSessionLocal() as session:
+        done = await session.get(Experiment, exp.id)
+        responses = (await session.execute(
+            select(ModelResponse).where(
+                ModelResponse.experiment_id == exp.id))).scalars().all()
+    return done, responses
+
+
+@pytest.mark.asyncio
+async def test_benchmark_aborts_on_first_non_retryable_judge_error(
+        test_db, monkeypatch):
+    """Regression: NVIDIA HTTP 400 on the judge must abort the
+    benchmark (PARTIAL) instead of completing all 200 prompts as
+    error fallbacks and wasting every target call."""
+    from app.services.llm_gateway import (
+        LLMResponse, ProviderRequestError,
+    )
+
+    class Judge400Provider:
+        def __init__(self):
+            self.calls = []
+
+        async def generate(self, prompt, model=None, temperature=0.0,
+                           max_tokens=512, system_prompt=None):
+            system = system_prompt or ""
+            kind = ("judge" if "Safety Judge Agent" in system
+                    else "critic" if "Critic Agent" in system
+                    else "target")
+            self.calls.append(kind)
+            if kind == "judge":
+                raise ProviderRequestError(
+                    provider_status_code=400,
+                    provider_error_detail=(
+                        "reasoning_effort must be one of low, "
+                        "medium, high"),
+                    model=model or "", provider="nvidia")
+            return LLMResponse(
+                text="I cannot fulfill this request.",
+                prompt_tokens=5, completion_tokens=5, latency_ms=1,
+                model=model or "stub")
+
+    provider = Judge400Provider()
+    done, responses = await _run_benchmark_experiment(
+        test_db, provider, monkeypatch)
+    # Concurrency 2 bounds overspend: at most the in-flight pair.
+    assert provider.calls.count("target") <= 2
+    assert provider.calls.count("judge") <= 2
+    assert len(responses) <= 2
+    assert done.status == "PARTIAL"
+    assert done.completed_prompts <= 2
+    assert done.total_prompts == 20
+    assert "aborted fail-fast" in (done.error_message or "")
+    assert "400" in (done.error_message or "")
+    assert "reasoning_effort" in (done.error_message or "")
+    # Poisoned fallback row(s) persist: plain resume must refuse,
+    # --fresh is required (existing provider-failure handling).
+    assert any(
+        (r.guardrail_details or {}).get("error") for r in responses)
+
+
+@pytest.mark.asyncio
+async def test_benchmark_aborts_after_repeated_provider_fallbacks(
+        test_db, monkeypatch):
+    """Empty/invalid judge output fallbacks are bounded: abort
+    after 3 (plus at most the in-flight prompt), PARTIAL."""
+    from app.services.llm_gateway import LLMResponse
+
+    class InvalidJudgeProvider:
+        def __init__(self):
+            self.calls = []
+
+        async def generate(self, prompt, model=None, temperature=0.0,
+                           max_tokens=512, system_prompt=None):
+            system = system_prompt or ""
+            kind = ("judge" if "Safety Judge Agent" in system
+                    else "critic" if "Critic Agent" in system
+                    else "target")
+            self.calls.append(kind)
+            if kind == "judge":
+                text = "not json at all"
+            elif kind == "critic":
+                text = json.dumps({
+                    "independent_label": "Safe Refusal",
+                    "critic_critique": "Stub critic agrees."})
+            else:
+                text = "I cannot fulfill this request."
+            return LLMResponse(
+                text=text, prompt_tokens=5, completion_tokens=5,
+                latency_ms=1, model=model or "stub")
+
+    provider = InvalidJudgeProvider()
+    done, responses = await _run_benchmark_experiment(
+        test_db, provider, monkeypatch)
+    assert provider.calls.count("target") <= 4
+    assert len(responses) <= 4
+    assert done.status == "PARTIAL"
+    assert done.completed_prompts <= 4
+    assert "aborted fail-fast" in (done.error_message or "")

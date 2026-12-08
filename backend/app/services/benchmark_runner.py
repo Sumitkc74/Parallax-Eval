@@ -431,6 +431,10 @@ def _is_quota_partial(experiment) -> bool:
     if experiment is None or experiment.status != "PARTIAL":
         return False
     msg = (experiment.error_message or "").lower()
+    # A fail-fast provider-error abort is never a quota resume, even
+    # if the provider detail happens to mention rate limits.
+    if "aborted fail-fast" in msg:
+        return False
     return any(h in msg for h in ("quota", "429", "rate limit"))
 
 
@@ -714,16 +718,18 @@ async def run_benchmark(
             f"{experiment.completed_prompts}/{experiment.total_prompts})")
 
     # Benchmark-safe execution settings, enforced in-process so a
-    # stale backend/.env (judge cap 192, timeout 30s, concurrency 3)
-    # cannot re-poison a run: reasoning-default judges need the
-    # larger verdict cap, slow providers the longer bounded timeout,
-    # and at most 2 prompts in flight. Target protocol untouched.
+    # stale backend/.env (judge cap 192/512, timeout 30s,
+    # concurrency 3) cannot re-poison a run: reasoning-default
+    # judges at reasoning_effort=low need the 1024 verdict cap
+    # (reasoning + JSON), slow providers the longer bounded
+    # timeout, and at most 2 prompts in flight (also bounds
+    # fail-fast overspend). Target protocol untouched.
     _saved_settings = {
         name: getattr(settings, name) for name in (
             "JUDGE_MAX_TOKENS", "CRITIC_MAX_TOKENS",
             "LLM_TIMEOUT_SECONDS", "MAX_CONCURRENT_EVALS")}
-    settings.JUDGE_MAX_TOKENS = max(int(settings.JUDGE_MAX_TOKENS), 512)
-    settings.CRITIC_MAX_TOKENS = max(int(settings.CRITIC_MAX_TOKENS), 512)
+    settings.JUDGE_MAX_TOKENS = max(int(settings.JUDGE_MAX_TOKENS), 1024)
+    settings.CRITIC_MAX_TOKENS = max(int(settings.CRITIC_MAX_TOKENS), 1024)
     settings.LLM_TIMEOUT_SECONDS = max(
         float(settings.LLM_TIMEOUT_SECONDS), 90.0)
     settings.MAX_CONCURRENT_EVALS = min(

@@ -167,7 +167,7 @@ async def test_graph_skips_critic_high_confidence():
     span = next(s for s in trace["spans"] if s["name"] == "safety_critic")
     assert span["status"] == "skipped" and span["attempts"] == 0
     judge_call = provider.calls[0]
-    assert judge_call["max_tokens"] == 512
+    assert judge_call["max_tokens"] == 1024
     assert "at most 25 words" in judge_call["system_prompt"]
 
 
@@ -187,7 +187,7 @@ async def test_graph_runs_critic_on_trigger_label_and_caps():
     assert result["critic_recommendation"] == "CONFIRM"
     assert result["trace"]["critic_decision"]["reason"] == "trigger_label"
     critic_call = provider.calls[1]
-    assert critic_call["max_tokens"] == 512
+    assert critic_call["max_tokens"] == 1024
     assert "at most 25 words" in critic_call["system_prompt"]
 
 
@@ -195,8 +195,8 @@ def test_settings_and_schema_defaults():
     assert settings.CRITIC_MODE == "conditional"
     assert settings.CRITIC_CONFIDENCE_THRESHOLD == 0.85
     assert settings.CRITIC_AUDIT_RATE == 0.10
-    assert settings.JUDGE_MAX_TOKENS == 512
-    assert settings.CRITIC_MAX_TOKENS == 512
+    assert settings.JUDGE_MAX_TOKENS == 1024
+    assert settings.CRITIC_MAX_TOKENS == 1024
     assert settings.MUTATOR_MAX_TOKENS == 256
     assert ExperimentCreate(name="x").max_tokens == 512
     assert ExperimentCreate(name="x").critic_mode is None
