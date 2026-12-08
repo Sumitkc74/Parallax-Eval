@@ -357,7 +357,10 @@ async def test_retry_only_transient_and_bounded(monkeypatch, no_sleep):
         await provider.generate(prompt="hi", model="gpt-4o-mini")
     assert len(calls) == 5
     assert len(no_sleep) == 4
-    assert all(d <= 30.0 for d in no_sleep)
+    # Transient 503 backoff: 15/30/60s schedule + bounded jitter.
+    assert 15.0 <= no_sleep[0] <= 18.0
+    assert 30.0 <= no_sleep[1] <= 35.0
+    assert all(d <= 60.0 for d in no_sleep)
 
     monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 0)
     calls.clear()

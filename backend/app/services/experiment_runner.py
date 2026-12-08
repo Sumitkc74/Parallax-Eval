@@ -32,6 +32,8 @@ from app.services.llm_gateway import (
     get_llm_provider,
     is_non_retryable_provider_error,
     is_provider_failure_error,
+    is_transient_provider_error,
+    provider_status_code,
     resolve_provider_mode,
 )
 from app.services.langgraph_eval import build_evaluation_graph
@@ -108,10 +110,12 @@ def _global_semaphore() -> asyncio.Semaphore:
 # of requeueing forever (creator replica gone / key TTL expired).
 MAX_MISSING_KEY_ATTEMPTS = 10
 
-# Benchmark fail-fast bound for repeated provider failures
-# (empty/blocked/invalid judge/critic fallbacks, timeouts/5xx after
-# retries): abort after this many instead of spending target calls
-# on every remaining prompt. Non-retryable provider/config errors
+# Benchmark bound for repeated provider failures: pause/abort
+# after this many instead of spending target calls on every
+# remaining prompt. Transient failures (timeouts/5xx after
+# retries) pause PARTIAL and resume on a plain re-run;
+# empty/blocked/invalid judge/critic fallbacks abort as poison
+# (--fresh required). Non-retryable provider/config errors
 # (HTTP 400/401/403/404, missing provider/key, model mismatch)
 # abort on the first one. In-flight prompts (concurrency-bounded)
 # may still finish; queued prompts dispatch nothing further.
@@ -441,26 +445,45 @@ async def execute_experiment(
                 }
                 is_benchmark = bool(config.get("benchmark_protocol"))
                 benchmark_provider_failures = 0
+                benchmark_transient_failures = 0
 
                 def _note_benchmark_provider_failure(reason, *,
-                                                     immediate=False):
-                    """Count a benchmark provider failure; abort the
+                                                     immediate=False,
+                                                     transient=False):
+                    """Count a benchmark provider failure; stop the
                     run (PARTIAL, non-publishable) on the first
                     non-retryable error or after the bounded repeat
-                    threshold. No-op outside benchmarks / once
-                    stopped. Synchronous: safe under concurrency."""
+                    threshold. Transient failures pause resumably;
+                    poison failures abort (--fresh required). No-op
+                    outside benchmarks / once stopped. Synchronous:
+                    safe under concurrency."""
                     nonlocal benchmark_provider_failures
+                    nonlocal benchmark_transient_failures
                     if not is_benchmark or budget_tracker.stopped:
                         return
-                    benchmark_provider_failures += 1
-                    if immediate or benchmark_provider_failures >= \
+                    if transient:
+                        benchmark_transient_failures += 1
+                        count = benchmark_transient_failures
+                    else:
+                        benchmark_provider_failures += 1
+                        count = benchmark_provider_failures
+                    if immediate or count >= \
                             MAX_BENCHMARK_PROVIDER_FAILURES:
-                        budget_tracker.note_provider_error(reason)
-                        logger.error(
-                            f"Experiment {experiment_id} aborting "
-                            f"fail-fast after "
-                            f"{benchmark_provider_failures} provider "
-                            f"failure(s): {budget_tracker.stop_message}")
+                        if transient and not immediate:
+                            budget_tracker.note_transient_provider_error(
+                                reason)
+                            logger.error(
+                                f"Experiment {experiment_id} pausing "
+                                f"PARTIAL after {count} transient "
+                                f"provider failure(s): "
+                                f"{budget_tracker.stop_message}")
+                        else:
+                            budget_tracker.note_provider_error(reason)
+                            logger.error(
+                                f"Experiment {experiment_id} aborting "
+                                f"fail-fast after {count} provider "
+                                f"failure(s): "
+                                f"{budget_tracker.stop_message}")
                 async def _db_still_owned() -> bool:
                     # Serialized with writes: on a shared SQLite
                     # connection a check session's rollback could
@@ -926,21 +949,27 @@ async def execute_experiment(
                                     f"({budget_tracker.stop_kind}): {e}"
                                 )
                                 return
-                            # Benchmark fail-fast: first
+                            # Benchmark stop bound: first
                             # non-retryable provider/config error
-                            # (e.g. NVIDIA HTTP 400) aborts; repeated
-                            # provider failures abort at the bound.
-                            # Set the stop BEFORE persisting this
-                            # prompt's fallback so queued prompts
-                            # dispatch nothing further; the fallback
-                            # row still persists below, keeping the
-                            # attempt PARTIAL/non-publishable and
-                            # --fresh-only for v2.
+                            # (e.g. NVIDIA HTTP 400) aborts as poison;
+                            # repeated transient failures (503/
+                            # timeout after retries) pause PARTIAL
+                            # resumably; other repeated provider
+                            # failures abort as poison. Set the stop
+                            # BEFORE persisting this prompt's fallback
+                            # so queued prompts dispatch nothing
+                            # further; the fallback row still persists
+                            # below, keeping the attempt
+                            # PARTIAL/non-publishable (never COMPLETED
+                            # with a judge/target transient failure).
+                            _transient_failure = \
+                                is_transient_provider_error(e)
                             if is_provider_failure_error(e):
                                 _note_benchmark_provider_failure(
                                     e,
                                     immediate=(
-                                        is_non_retryable_provider_error(e)))
+                                        is_non_retryable_provider_error(e)),
+                                    transient=_transient_failure)
                             failed_prompt_ids.add(entry.get("prompt_id"))
                             logger.error(f"Error evaluating prompt {entry["prompt_id"]}: {e}", exc_info=True)
                             # Persist fallback error state so prompt is never left unrecorded or stuck as "Pending"
@@ -982,7 +1011,21 @@ async def execute_experiment(
                                             completion_tokens=0,
                                             latency_ms=0,
                                             guardrail_intervened=False,
-                                            guardrail_details={"error": safe_error_message(e)},
+                                            guardrail_details={
+                                                "error": safe_error_message(e),
+                                                "provider_failure": {
+                                                    "kind": (
+                                                        "transient"
+                                                        if _transient_failure
+                                                        else "config"
+                                                        if is_non_retryable_provider_error(e)
+                                                        else "provider"),
+                                                    "provider_status_code":
+                                                        provider_status_code(e),
+                                                    "resumable":
+                                                        bool(_transient_failure),
+                                                },
+                                            },
                                         )
                                         worker_session.add(err_response)
                                         await worker_session.flush()

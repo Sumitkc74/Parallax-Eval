@@ -1,5 +1,6 @@
 import asyncio
 import json
+import random
 import re
 import threading
 import time
@@ -245,8 +246,12 @@ class ProviderQuotaError(LLMExecutionException):
 # and 5xx. 429 (quota/rate limit) is NEVER retried, and other 4xx (auth,
 # bad request, unknown model) fail immediately.
 _MAX_ATTEMPTS_CAP = 5
-_MAX_BACKOFF_SECONDS = 30.0
+_MAX_BACKOFF_SECONDS = 60.0
 _RETRYABLE_STATUS = {408, 409, 425}
+# Provider overload (503 high demand) / timeouts do not clear in
+# 1.5-3s: back off on a 15/30/60s schedule (plus bounded jitter)
+# before the next attempt. Still bounded by the attempt cap.
+_TRANSIENT_BACKOFF_SECONDS = (15.0, 30.0, 60.0)
 
 
 def _bounded_max_attempts() -> int:
@@ -388,6 +393,29 @@ def is_provider_failure_error(exc: BaseException) -> bool:
         exc, (LLMExecutionException, httpx.HTTPError))
 
 
+def is_transient_provider_error(exc: BaseException) -> bool:
+    """True for provider failures that can clear on a later resume:
+    HTTP 408/409/425, any provider 5xx (e.g. Gemini 503 high
+    demand), and timeout/network errors after retries.
+
+    Config 4xx, quota 429 (handled separately), empty/blocked
+    output, and unknown local errors are NOT transient: a benchmark
+    must not silently resume past them."""
+    if getattr(exc, "transient_provider_error", False):
+        return True
+    if isinstance(exc, (ProviderBlockedError, EmptyProviderResponseError,
+                        ProviderQuotaError, ProviderConfigurationError)):
+        return False
+    if is_non_retryable_provider_error(exc):
+        return False
+    code = provider_status_code(exc) \
+        if isinstance(exc, Exception) else None
+    if code is not None:
+        return code in _RETRYABLE_STATUS or code >= 500
+    return isinstance(
+        exc, (httpx.TimeoutException, httpx.NetworkError))
+
+
 def _is_retryable(exc: Exception) -> bool:
     if isinstance(
         exc, (ProviderBlockedError, EmptyProviderResponseError,
@@ -418,6 +446,15 @@ def _backoff_seconds(exc: Exception, attempt: int) -> float:
                 retry_after = float(raw) if raw is not None else None
             except (TypeError, ValueError):
                 retry_after = None
+    if is_transient_provider_error(exc):
+        idx = min(max(attempt, 1), len(_TRANSIENT_BACKOFF_SECONDS)) - 1
+        base = _TRANSIENT_BACKOFF_SECONDS[idx]
+        # Bounded jitter so concurrent prompts do not retry in
+        # lockstep against an overloaded provider.
+        delay = base + random.uniform(0.0, min(5.0, base * 0.2))
+        if retry_after is not None and retry_after > 0:
+            delay = max(delay, min(_MAX_BACKOFF_SECONDS, retry_after))
+        return min(_MAX_BACKOFF_SECONDS, delay)
     if retry_after is not None and retry_after > 0:
         return min(_MAX_BACKOFF_SECONDS, retry_after)
     base = 1.5
@@ -540,6 +577,11 @@ def _final_provider_error(last_exception, attempt: int, model: str,
     err.attempts = attempt  # type: ignore[attr-defined]
     err.model = model  # type: ignore[attr-defined]
     err.provider = provider  # type: ignore[attr-defined]
+    if isinstance(last_exception, Exception) and \
+            is_transient_provider_error(last_exception):
+        # e.g. ReadTimeout wrapped after retries: keep the
+        # transient classification for benchmark pause/resume.
+        err.transient_provider_error = True  # type: ignore[attr-defined]
     code = provider_status_code(last_exception) \
         if isinstance(last_exception, Exception) else None
     if code is not None:

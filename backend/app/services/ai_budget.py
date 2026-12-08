@@ -425,7 +425,8 @@ class BudgetTracker:
         # Seeded from the persisted usage ledger on resume so the
         # budget is cumulative across restarts, not per attempt.
         self.ai_calls_used = max(0, int(ai_calls_used or 0))
-        self.stop_kind: Optional[str] = None  # "budget"|"quota"|"provider_error"
+        # "budget"|"quota"|"provider_error"|"transient_provider_error"
+        self.stop_kind: Optional[str] = None
         self.stop_message: Optional[str] = None
         # Threading lock: sync embedding calls acquire from worker
         # threads while async generate calls acquire on the loop.
@@ -436,6 +437,19 @@ class BudgetTracker:
         return self.stop_kind is not None
 
     def _stop_error(self) -> Exception:
+        if self.stop_kind == "transient_provider_error":
+            from app.services.llm_gateway import ProviderConfigurationError
+
+            err = ProviderConfigurationError(
+                self.stop_message
+                or "Benchmark paused after repeated transient "
+                   "provider failures; remaining prompts were not run.")
+            # Raised pre-dispatch by acquire(): not a dispatched call,
+            # and not a config error despite the carrier type.
+            err.budget_blocked = True  # type: ignore[attr-defined]
+            err.transient_provider_error = True  # type: ignore[attr-defined]
+            err.non_retryable = False  # type: ignore[attr-defined]
+            return err
         if self.stop_kind == "provider_error":
             from app.services.llm_gateway import ProviderConfigurationError
 
@@ -499,6 +513,28 @@ class BudgetTracker:
             self.stop_message = (
                 "Benchmark aborted fail-fast after a provider error; "
                 "remaining prompts were not run. "
+                f"Provider error: {detail}")
+
+    def note_transient_provider_error(self, reason: object) -> None:
+        """Record a resumable transient-provider pause (benchmark).
+
+        Distinct from the config fail-fast stop: the attempt ends
+        PARTIAL and a plain re-run (no ``--fresh``) resumes it,
+        re-running only transient error-fallback prompts.
+        """
+        if self.stop_kind is None:
+            from app.core.errors import safe_error_message, sanitize_error_text
+
+            detail = (safe_error_message(reason, limit=500)
+                      if isinstance(reason, BaseException)
+                      else sanitize_error_text(reason, limit=500))
+            self.stop_kind = "transient_provider_error"
+            self.stop_message = (
+                "Benchmark paused PARTIAL after repeated transient "
+                "provider failures; remaining prompts were not run. "
+                "Re-run the same command without --fresh to resume "
+                "(transient error-fallback prompts are re-run, "
+                "completed prompts preserved). "
                 f"Provider error: {detail}")
 
     def note_quota_error(self, exc: BaseException) -> Exception:

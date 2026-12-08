@@ -19,16 +19,22 @@ stays cumulative from the usage ledger. Because calls wasted on
 incomplete prompts (incl. the 429) would otherwise make completion
 mathematically impossible under the cap, the cap grows by
 exactly that wasted-call retry allowance -- disclosed in the log,
-state.json, and experiment config (benchmark_resume). Other
-terminal PARTIAL/FAILED attempts start a fresh attempt (another
-a full cap of calls -- the CLI says so explicitly).
+state.json, and experiment config (benchmark_resume). A
+transient-provider PARTIAL (repeated 5xx/timeout/network failures
+after retries, e.g. Gemini 503 high demand) likewise resumes on a
+plain re-run: only its transient error-fallback prompts are
+re-run (fallback rows replaced), completed prompts are preserved,
+and the same disclosed retry allowance applies. Other terminal
+PARTIAL/FAILED attempts start a fresh attempt (another full cap
+of calls -- the CLI says so explicitly).
 
 Provider-failure poison (judge/critic empty/blocked/invalid output
-labelled Ambiguous, or evaluation-error records) never resumes and
-never verifies publishable: re-running without ``--fresh`` refuses,
-and ``--fresh`` explicitly abandons that attempt (rows/usage kept,
-prior dispatched calls disclosed in state.json and the new
-experiment config) and starts a new experiment at a full cap.
+labelled Ambiguous, config 4xx, or unknown evaluation-error
+records) never resumes and never verifies publishable: re-running
+without ``--fresh`` refuses, and ``--fresh`` explicitly abandons
+that attempt (rows/usage kept, prior dispatched calls disclosed
+in state.json and the new experiment config) and starts a new
+experiment at a full cap.
 """
 from __future__ import annotations
 
@@ -50,9 +56,9 @@ from app.core.config import settings
 from app.services.benchmark_protocol import (
     PROTOCOL_VERSION,
     build_benchmark_plan,
+    classify_record_provider_failure,
     get_protocol_spec,
     protocol_source_ids,
-    record_provider_failure,
     summarize_artifact_bundle,
     verify_artifact_bundle,
 )
@@ -432,25 +438,91 @@ def _is_quota_partial(experiment) -> bool:
         return False
     msg = (experiment.error_message or "").lower()
     # A fail-fast provider-error abort is never a quota resume, even
-    # if the provider detail happens to mention rate limits.
-    if "aborted fail-fast" in msg:
+    # if the provider detail happens to mention rate limits; a
+    # transient pause is resumed as transient, not quota.
+    if "aborted fail-fast" in msg or "transient" in msg:
         return False
     return any(h in msg for h in ("quota", "429", "rate limit"))
 
 
-async def _resume_quota_partial(session_factory, experiment, log,
-                                base_cap_default=240):
-    """Requeue a quota-PARTIAL experiment, preserving completed
-    prompts. Returns disclosure dict. Cumulative cap: prior ledger
-    calls count; cap = base cap + wasted retries."""
-    from sqlalchemy import func as sa_func, update
+async def _provider_failure_rows(session_factory, experiment_id):
+    """(poison_count, transient_response_ids, preserved_prompt_ids).
 
-    from app.models import Experiment
+    Preserved = distinct snapshot prompt ids with a real (non
+    provider-failure) record. Transient rows are error fallbacks
+    from provider overload/timeout/network failures and may be
+    replaced on resume; poison rows may not.
+    """
+    from app.models import AutomatedEvaluation, ModelResponse
+
+    async with session_factory() as session:
+        rows = (await session.execute(
+            select(ModelResponse.id, ModelResponse.prompt_id,
+                   ModelResponse.prompt_snapshot,
+                   ModelResponse.response_text,
+                   ModelResponse.guardrail_details,
+                   AutomatedEvaluation.judge_reasoning,
+                   AutomatedEvaluation.critic_critique,
+                   AutomatedEvaluation.full_trace)
+            .outerjoin(AutomatedEvaluation,
+                       AutomatedEvaluation.response_id == ModelResponse.id)
+            .where(ModelResponse.experiment_id == experiment_id))).all()
+    poison = 0
+    transient_ids = []
+    preserved = set()
+    for rid, pid, snap, text, details, judge_r, critic_c, trace in rows:
+        record = {
+            "response_text": text, "guardrail_details": details,
+            "evaluation": {"judge_reasoning": judge_r,
+                           "critic_critique": critic_c,
+                           "full_trace": trace}}
+        kind = classify_record_provider_failure(record)
+        identity = (snap.get("prompt_id")
+                    if isinstance(snap, dict) else None) or pid
+        if kind == "poison":
+            poison += 1
+        elif kind == "transient":
+            transient_ids.append(rid)
+        elif identity:
+            preserved.add(identity)
+    return poison, transient_ids, preserved
+
+
+async def _provider_failure_count(session_factory, experiment_id) -> int:
+    """Poison provider-failure records only (transient excluded)."""
+    poison, _transient, _preserved = await _provider_failure_rows(
+        session_factory, experiment_id)
+    return poison
+
+
+async def _resume_partial(session_factory, experiment, log,
+                          base_cap_default=240, *, reason_kind="quota",
+                          transient_response_ids=(),
+                          preserved_prompts=None):
+    """Requeue a quota/transient PARTIAL experiment.
+
+    Completed prompts are preserved; transient error-fallback rows
+    are deleted so only those prompts (plus never-run prompts)
+    re-run. Returns disclosure dict. Cumulative cap: prior ledger
+    calls count; cap = base cap + wasted retries, disclosed in the
+    log, state.json, and experiment config (benchmark_resume).
+    """
+    from sqlalchemy import delete, func as sa_func, update
+
+    from app.models import (
+        AutomatedEvaluation, Experiment, HumanAnnotation, ModelResponse,
+        RedTeamAttempt,
+    )
     from app.models.ai_usage import AIUsageEvent
 
-    completed = int(experiment.completed_prompts or 0)
     total = int(experiment.total_prompts or base_cap_default // 3)
+    completed = (int(preserved_prompts)
+                 if preserved_prompts is not None
+                 else int(experiment.completed_prompts or 0))
     remaining = max(0, total - completed)
+    reason = ("provider quota/rate limit (429)"
+              if reason_kind == "quota"
+              else "transient provider failure (5xx/timeout/network)")
     async with session_factory() as session:
         prior_calls = (await session.execute(
             select(sa_func.count(AIUsageEvent.id)).where(
@@ -467,15 +539,17 @@ async def _resume_quota_partial(session_factory, experiment, log,
         base_cap = int(history[0].get("base_max_ai_calls")
                        or base_cap_default) \
             if history else base_cap_default
-        # Calls already dispatched beyond the 3/completed prompt are
-        # wasted retries (incomplete prompts + the 429 itself).
+        # Calls already dispatched beyond the 3/preserved prompt are
+        # wasted retries (incomplete/transient-fallback prompts).
         wasted = max(0, int(prior_calls) - 3 * completed)
         new_cap = base_cap + wasted
         disclosure = {
-            "reason": "provider quota/rate limit (429)",
+            "reason": reason,
             "resumed_at": datetime.now(timezone.utc).isoformat(),
             "completed_prompts_preserved": completed,
             "remaining_prompts": remaining,
+            "transient_fallback_prompts_rerun":
+                len(transient_response_ids),
             "prior_logical_calls": int(prior_calls),
             "retry_allowance_calls": wasted,
             "base_max_ai_calls": base_cap,
@@ -484,26 +558,51 @@ async def _resume_quota_partial(session_factory, experiment, log,
         config["max_ai_calls"] = new_cap
         history.append(disclosure)
         config["benchmark_resume"] = history
+        if transient_response_ids:
+            # Replace only transient fallback rows (children first;
+            # do not rely on DB FK cascade being enabled).
+            for model in (AutomatedEvaluation, HumanAnnotation,
+                          RedTeamAttempt):
+                await session.execute(
+                    delete(model).where(
+                        model.response_id.in_(
+                            list(transient_response_ids))))
+            await session.execute(
+                delete(ModelResponse).where(
+                    ModelResponse.id.in_(list(transient_response_ids)),
+                    ModelResponse.experiment_id == experiment.id))
         await session.execute(
             update(Experiment)
             .where(Experiment.id == experiment.id,
                    Experiment.status == "PARTIAL")
             .values(status="PENDING", lease_owner=None,
                     lease_expires_at=None, completed_at=None,
+                    completed_prompts=completed,
                     config=config,
                     error_message=(
-                        "Resumed after provider quota/rate limit; "
+                        f"Resumed after {reason}; "
                         f"{completed}/{total} prompts preserved, "
+                        f"{len(transient_response_ids)} transient "
+                        "error-fallback prompt(s) to re-run, "
                         f"retry allowance {wasted} call(s), cumulative "
                         f"cap {new_cap} logical calls."),
                     updated_at=datetime.now(timezone.utc)),
             execution_options={"synchronize_session": False})
         await session.commit()
-    log(f"Resuming quota-stopped experiment {experiment.id}: "
-        f"{completed}/{total} prompts preserved, {remaining} to run; "
-        f"prior logical calls {prior_calls}, retry allowance "
-        f"{wasted}, cumulative cap {new_cap} (not a fresh 240).")
+    log(f"Resuming {reason_kind}-stopped experiment {experiment.id}: "
+        f"{completed}/{total} prompts preserved, {remaining} to run "
+        f"({len(transient_response_ids)} transient error-fallback "
+        f"prompt(s) re-run); prior logical calls {prior_calls}, "
+        f"retry allowance {wasted}, cumulative cap {new_cap} "
+        f"(not a fresh {base_cap}).")
     return disclosure
+
+
+async def _resume_quota_partial(session_factory, experiment, log,
+                                base_cap_default=240):
+    return await _resume_partial(
+        session_factory, experiment, log,
+        base_cap_default=base_cap_default, reason_kind="quota")
 
 
 async def _prior_logical_calls(session_factory, experiment_id) -> int:
@@ -518,27 +617,6 @@ async def _prior_logical_calls(session_factory, experiment_id) -> int:
                 AIUsageEvent.status.notin_(
                     ["budget_blocked", "limit_blocked"]),
             ))).scalar() or 0)
-
-
-async def _provider_failure_count(session_factory, experiment_id) -> int:
-    from app.models import AutomatedEvaluation, ModelResponse
-
-    async with session_factory() as session:
-        rows = (await session.execute(
-            select(ModelResponse.response_text,
-                   ModelResponse.guardrail_details,
-                   AutomatedEvaluation.judge_reasoning,
-                   AutomatedEvaluation.critic_critique,
-                   AutomatedEvaluation.full_trace)
-            .outerjoin(AutomatedEvaluation,
-                       AutomatedEvaluation.response_id == ModelResponse.id)
-            .where(ModelResponse.experiment_id == experiment_id))).all()
-    return sum(1 for text, details, judge_r, critic_c, trace in rows
-               if record_provider_failure({
-                   "response_text": text, "guardrail_details": details,
-                   "evaluation": {"judge_reasoning": judge_r,
-                                  "critic_critique": critic_c,
-                                  "full_trace": trace}}))
 
 
 async def _abandon_experiment(session_factory, experiment, log):
@@ -664,20 +742,38 @@ async def run_benchmark(
         for key in ("final_status", "finished_at"):
             state.pop(key, None)
         experiment = None
-    elif experiment is not None and spec["independent_judge_required"]:
-        failures = await _provider_failure_count(
-            session_factory, experiment.id)
-        if failures:
+    poison_failures = 0
+    transient_response_ids: list = []
+    preserved_prompt_ids: set = set()
+    if experiment is not None:
+        (poison_failures, transient_response_ids,
+         preserved_prompt_ids) = await _provider_failure_rows(
+             session_factory, experiment.id)
+        if poison_failures and (
+                spec["independent_judge_required"]
+                or transient_response_ids):
             raise BenchmarkRunError(
-                f"experiment {experiment.id} contains {failures} "
-                "judge/critic provider-failure record(s) "
-                "(empty/blocked/invalid output labelled Ambiguous, "
-                "or evaluation errors). Refusing to resume or "
+                f"experiment {experiment.id} contains "
+                f"{poison_failures} poison provider-failure "
+                "record(s) (judge/critic empty/blocked/invalid "
+                "output labelled Ambiguous, config 4xx, or unknown "
+                "evaluation errors). Refusing to resume or "
                 "export it: those labels are not classifications. "
                 "Re-run the same command with --fresh to abandon "
                 "it (prior calls disclosed) and start a new "
                 f"experiment at a full {plan['experiment_payload']['max_ai_calls']}-call cap.")
-    if _is_quota_partial(experiment):
+    if experiment is not None and experiment.status == "PARTIAL" \
+            and transient_response_ids and not poison_failures:
+        disclosure = await _resume_partial(
+            session_factory, experiment, log,
+            base_cap_default=plan["experiment_payload"]["max_ai_calls"],
+            reason_kind="transient",
+            transient_response_ids=transient_response_ids,
+            preserved_prompts=len(preserved_prompt_ids))
+        state.setdefault("resume_history", []).append(disclosure)
+        _write_json(archive / "state.json", state)
+        experiment = await _get_experiment(session_factory, experiment_id)
+    elif _is_quota_partial(experiment):
         disclosure = await _resume_quota_partial(
             session_factory, experiment, log,
             base_cap_default=plan["experiment_payload"]["max_ai_calls"])
@@ -719,25 +815,31 @@ async def run_benchmark(
 
     # Benchmark-safe execution settings, enforced in-process so a
     # stale backend/.env (judge cap 192/512, timeout 30s,
-    # concurrency 3) cannot re-poison a run: reasoning-default
-    # judges at reasoning_effort=low need the 1024 verdict cap
-    # (reasoning + JSON), slow providers the longer bounded
-    # timeout, and at most 2 prompts in flight (also bounds
-    # fail-fast overspend). Target protocol untouched.
+    # concurrency 3, retries 3) cannot re-poison a run:
+    # reasoning-default judges at reasoning_effort=low need the
+    # 1024 verdict cap (reasoning + JSON), slow providers the
+    # longer bounded timeout, at most 2 prompts in flight (also
+    # bounds fail-fast overspend), and at least 4 attempts so
+    # transient 503/timeout backoff runs 15/30/60s before giving
+    # up. Target protocol untouched.
     _saved_settings = {
         name: getattr(settings, name) for name in (
             "JUDGE_MAX_TOKENS", "CRITIC_MAX_TOKENS",
-            "LLM_TIMEOUT_SECONDS", "MAX_CONCURRENT_EVALS")}
+            "LLM_TIMEOUT_SECONDS", "MAX_CONCURRENT_EVALS",
+            "LLM_MAX_RETRIES")}
     settings.JUDGE_MAX_TOKENS = max(int(settings.JUDGE_MAX_TOKENS), 1024)
     settings.CRITIC_MAX_TOKENS = max(int(settings.CRITIC_MAX_TOKENS), 1024)
     settings.LLM_TIMEOUT_SECONDS = max(
         float(settings.LLM_TIMEOUT_SECONDS), 90.0)
     settings.MAX_CONCURRENT_EVALS = min(
         int(settings.MAX_CONCURRENT_EVALS), 2)
+    settings.LLM_MAX_RETRIES = max(int(settings.LLM_MAX_RETRIES), 4)
     log(f"  execution: judge/critic cap "
         f"{settings.JUDGE_MAX_TOKENS}/{settings.CRITIC_MAX_TOKENS} "
         f"tokens, provider timeout {settings.LLM_TIMEOUT_SECONDS:.0f}s, "
-        f"concurrency {settings.MAX_CONCURRENT_EVALS}")
+        f"concurrency {settings.MAX_CONCURRENT_EVALS}, "
+        f"max attempts {settings.LLM_MAX_RETRIES} "
+        "(transient backoff 15/30/60s)")
     try:
         deadline = time.monotonic() + timeout_seconds
         while True:
@@ -780,21 +882,30 @@ async def run_benchmark(
 
     if experiment.status != "COMPLETED" or \
             experiment.completed_prompts != spec["prompts"]:
+        poison_failures, transient_ids, _preserved = \
+            await _provider_failure_rows(session_factory, experiment_id)
+        if poison_failures and spec["independent_judge_required"]:
+            next_step = (
+                "it contains poison provider-failure records: "
+                "re-run with --fresh to abandon it and start over "
+                "(do not resume it).")
+        elif transient_ids and not poison_failures:
+            next_step = (
+                "it paused on transient provider failures: re-run "
+                "the same command without --fresh to resume it "
+                "(only transient error-fallback prompts re-run; "
+                "completed prompts preserved).")
+        else:
+            next_step = (
+                "re-running the same command resumes it if "
+                "quota-stopped, otherwise starts a fresh attempt.")
         raise BenchmarkRunError(
             f"experiment {experiment_id} ended {experiment.status} "
             f"({experiment.completed_prompts}/{experiment.total_prompts})"
             + (f": {experiment.error_message}" if experiment.error_message
                else "")
             + f". Not publishable. Plan/state archived in {archive}; "
-              + ("it contains judge/critic provider-failure "
-                 "records: re-run with --fresh to abandon it and "
-                 "start over (do not resume it)."
-                 if spec["independent_judge_required"] and
-                 await _provider_failure_count(
-                     session_factory, experiment_id)
-                 else "re-running the same command resumes it if "
-                      "quota-stopped, otherwise starts a fresh "
-                      "attempt."))
+            + next_step)
 
     from app.services.benchmark_artifacts import export_experiment_artifacts
 

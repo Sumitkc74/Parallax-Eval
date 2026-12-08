@@ -201,16 +201,27 @@ default to 1024 tokens (reasoning plus the JSON verdict), the
 provider timeout to 90s, and benchmark execution enforces those
 floors plus concurrency 2 in-process even if `backend/.env` still
 carries older values. Provider HTTP errors surface a sanitized
-provider detail (never keys/URLs). A benchmark aborts fail-fast on
-the first non-retryable provider/config error (e.g. HTTP 400/401/
-404) and after 3 repeated provider-failure fallbacks, instead of
-spending target calls on every remaining prompt. A judge/critic
-empty/blocked/invalid-output fallback labelled Ambiguous is not a
-classification: such records make a v2 run PARTIAL, refuse plain
-resume/export, and fail bundle verification. Re-run with `--fresh` to abandon that attempt (rows
-kept, prior dispatched calls disclosed in `state.json` and the new
-experiment config) and start a new experiment at a full 600-call
-cap; do not resume the poisoned attempt.
+provider detail (never keys/URLs). Transient provider failures
+(HTTP 408/409/425/5xx such as Gemini 503 high demand, timeouts,
+network errors) retry with 15/30/60s jittered backoff; after 3
+repeated transient failures the benchmark pauses PARTIAL instead
+of spending target calls on every remaining prompt. Re-run the
+same command **without** `--fresh` to resume: only transient
+error-fallback prompts are re-run (fallback rows replaced),
+completed prompts are preserved, and the cap grows by exactly the
+wasted-call retry allowance, disclosed in the log, `state.json`,
+and experiment config like a quota resume. A benchmark aborts
+fail-fast on the first non-retryable provider/config error (e.g.
+HTTP 400/401/404) and after 3 repeated poison fallbacks. A
+judge/critic empty/blocked/invalid-output fallback labelled
+Ambiguous is not a classification: such poison records (and
+config/unknown evaluation errors) make a v2 run PARTIAL, refuse
+plain resume/export, and fail bundle verification. Re-run with
+`--fresh` to abandon that attempt (rows kept, prior dispatched
+calls disclosed in `state.json` and the new experiment config)
+and start a new experiment at a full 600-call cap; do not resume
+the poisoned attempt. Transient fallbacks are likewise never
+COMPLETED or publishable until successfully re-run.
 
 **Human audit.** A completed v2 archive also contains a blank
 `human-audit.json`: every judge/critic disagreement plus a seeded

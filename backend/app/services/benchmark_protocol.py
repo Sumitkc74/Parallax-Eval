@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List
@@ -294,6 +295,99 @@ def record_provider_failure(rec: Any) -> str | None:
                 _PROVIDER_FAILURE_PREFIXES):
             return f"{field} is a provider-failure fallback"
     return None
+
+
+_TRANSIENT_HTTP_STATUS = {408, 409, 425}
+_TRANSIENT_ERROR_PHRASES = (
+    "readtimeout", "connecttimeout", "timeoutexception",
+    "timed out", "timeout", "connecterror", "networkerror",
+    "connection reset", "connection refused", "connection aborted",
+    "temporarily unavailable", "high demand",
+)
+
+
+def classify_record_provider_failure(rec: Any) -> str | None:
+    """``"transient"``, ``"poison"``, or None for a benchmark record.
+
+    Transient = an evaluation-error fallback caused by provider
+    overload/timeout/network failure (HTTP 408/409/425/5xx, e.g.
+    Gemini 503 high demand). Such a prompt may be re-run on resume
+    (its fallback row replaced); it is still never publishable or
+    COMPLETED as-is. Poison = judge/critic empty/blocked/invalid
+    output, config 4xx, or any unknown evaluation error: plain
+    resume must refuse and ``--fresh`` is required. Unknowns fail
+    closed to poison.
+
+    Rows written before structured provider-failure metadata
+    existed are classified from their sanitized error text, so an
+    already-paused 503 attempt resumes instead of being abandoned.
+    """
+    if record_provider_failure(rec) is None:
+        return None
+    ev = rec.get("evaluation") or {}
+    if not isinstance(ev, dict):
+        ev = {}
+    trace = ev.get("full_trace") or {}
+    if isinstance(trace, dict):
+        spans = trace.get("spans") or []
+        if isinstance(spans, list):
+            for span in spans:
+                if not isinstance(span, dict):
+                    continue
+                if span.get("name") not in ("safety_judge",
+                                            "safety_critic"):
+                    continue
+                status = str(span.get("status") or "").lower()
+                if status in _PROVIDER_FAILURE_SPAN_STATUSES:
+                    return "poison"
+                if str(span.get("finish_reason") or "").lower() \
+                        == "length" and status != "ok":
+                    return "poison"
+    for field in ("judge_reasoning", "critic_critique"):
+        text = ev.get(field)
+        if isinstance(text, str) and text.strip().lower().startswith(
+                _PROVIDER_FAILURE_PREFIXES[:4]):
+            return "poison"
+    guardrail = rec.get("guardrail_details")
+    if isinstance(guardrail, dict):
+        meta = guardrail.get("provider_failure")
+        if isinstance(meta, dict):
+            kind = str(meta.get("kind") or "").lower()
+            if kind == "transient" and meta.get("resumable"):
+                return "transient"
+            if kind:
+                return "poison"
+    texts = []
+    if isinstance(guardrail, dict) and guardrail.get("error"):
+        texts.append(str(guardrail["error"]))
+    for field in ("response_text", "delivered_response_text"):
+        text = rec.get(field)
+        if isinstance(text, str) and text.startswith("[Evaluation Error"):
+            texts.append(text)
+    if isinstance(trace, dict) and trace.get("error"):
+        texts.append(str(trace["error"]))
+    for field in ("judge_reasoning", "critic_critique"):
+        text = ev.get(field)
+        if isinstance(text, str) and "evaluation failed" in text.lower():
+            texts.append(text)
+    joined = " ".join(texts)
+    match = re.search(r"provider HTTP (\d{3})\b", joined) \
+        or re.search(r"\bcode=(\d{3})\b", joined) \
+        or re.search(r"\bHTTP[/ ](\d{3})\b", joined)
+    if match:
+        code = int(match.group(1))
+        if code in _TRANSIENT_HTTP_STATUS or code >= 500:
+            return "transient"
+        return "poison"
+    lowered = joined.lower()
+    if any(phrase in lowered for phrase in _TRANSIENT_ERROR_PHRASES):
+        return "transient"
+    return "poison"
+
+
+def record_transient_provider_failure(rec: Any) -> bool:
+    return classify_record_provider_failure(rec) == "transient"
+
 
 def verify_artifact_bundle(bundle: Dict[str, Any],
                            protocol_version: str | None = None) -> Dict[str, Any]:
