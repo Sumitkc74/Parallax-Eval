@@ -78,11 +78,12 @@ class Settings(BaseSettings):
     GEMINI_RPM_LIMIT: float = 12.0
     OPENAI_RPM_LIMIT: float = 0.0
     AZURE_OPENAI_RPM_LIMIT: float = 0.0
-    # NVIDIA NIM pacing defaults under the 30 RPM free-tier ceiling;
+    # NVIDIA NIM pacing defaults to 10 RPM (24 RPM still drew a bare
+    # 429 mid-benchmark despite a higher advertised ceiling);
     # Groq under its 10 RPM free-tier ceiling (from Dec 14, 2026 the
     # Groq free tier also drops to 100 requests/day/model, so it is an
     # alternative judge host, not the benchmark-v2 default).
-    NVIDIA_RPM_LIMIT: float = 24.0
+    NVIDIA_RPM_LIMIT: float = 10.0
     GROQ_RPM_LIMIT: float = 8.0
     # Tri-state: None (default) = mock only outside production/staging;
     # explicit True = deliberate mock (refused in production/staging by

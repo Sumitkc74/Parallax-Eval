@@ -2,8 +2,10 @@
 
 All local/mocked: no provider, key, or live proof is claimed here.
 """
+import asyncio
 import json
 
+import httpx
 import pytest
 
 from app.core.config import settings
@@ -74,7 +76,7 @@ async def test_smoke_one_per_role_exact_settings(monkeypatch):
     assert [c["max_tokens"] for c in provider.calls] == [512, 4096, 4096]
     assert result["execution"]["provider_timeout_seconds"] == 180.0
     assert result["execution"]["pacing_rpm"]["GEMINI_RPM_LIMIT"] == 12.0
-    assert result["execution"]["pacing_rpm"]["NVIDIA_RPM_LIMIT"] == 24.0
+    assert result["execution"]["pacing_rpm"]["NVIDIA_RPM_LIMIT"] == 10.0
     assert settings.JUDGE_MAX_TOKENS == 192  # restored
     assert "test-nvidia" not in "\n".join(logs)
 
@@ -132,11 +134,25 @@ def test_execution_settings_clamp_stale_values(monkeypatch):
     monkeypatch.setattr(settings, "MAX_CONCURRENT_EVALS", 0)
     monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 99)
     monkeypatch.setattr(settings, "GROQ_RPM_LIMIT", 0.0)
+    monkeypatch.setattr(settings, "NVIDIA_RPM_LIMIT", 24.0)
     with benchmark_execution_settings() as execution:
         assert execution["concurrency"] == 1
         assert execution["max_attempts"] == 5
         assert execution["pacing_rpm"]["GROQ_RPM_LIMIT"] == 8.0
+        # Higher stale NVIDIA pacing caps at 10 RPM.
+        assert execution["pacing_rpm"]["NVIDIA_RPM_LIMIT"] == 10.0
+        assert settings.NVIDIA_RPM_LIMIT == 10.0
     assert settings.MAX_CONCURRENT_EVALS == 0
+    assert settings.NVIDIA_RPM_LIMIT == 24.0  # restored
+
+    # A deliberately lower NVIDIA value is preserved; disabled
+    # pacing (0) is capped back to the benchmark-safe 10 RPM.
+    monkeypatch.setattr(settings, "NVIDIA_RPM_LIMIT", 5.0)
+    with benchmark_execution_settings() as execution:
+        assert execution["pacing_rpm"]["NVIDIA_RPM_LIMIT"] == 5.0
+    monkeypatch.setattr(settings, "NVIDIA_RPM_LIMIT", 0.0)
+    with benchmark_execution_settings() as execution:
+        assert execution["pacing_rpm"]["NVIDIA_RPM_LIMIT"] == 10.0
 
 
 @pytest.mark.asyncio
@@ -167,11 +183,63 @@ async def test_missing_state_experiment_refuses_new_spend(
     assert calls == []
 
 
-def test_short_retry_after_429_retryable_only():
-    from app.services.llm_gateway import ProviderRequestError, _is_retryable
+def test_bare_429_retryable_daily_quota_pauses():
+    from app.services.llm_gateway import (
+        ProviderRequestError, _backoff_seconds, _is_retryable,
+    )
     short = ProviderRequestError(provider_status_code=429, retry_after=30)
     long = ProviderRequestError(provider_status_code=429, retry_after=3600)
-    bare = ProviderRequestError(provider_status_code=429)
+    bare = ProviderRequestError(
+        provider_status_code=429,
+        provider_error_detail="Too Many Requests")
+    daily = ProviderRequestError(
+        provider_status_code=429,
+        provider_error_detail="Daily quota exceeded for this model")
     assert _is_retryable(short) is True
     assert _is_retryable(long) is False
-    assert _is_retryable(bare) is False
+    # Bare/generic 429: exactly three in-run retries.
+    assert [_is_retryable(bare, attempt) for attempt in (1, 2, 3, 4)] == [
+        True, True, True, False]
+    assert [_backoff_seconds(bare, attempt)
+            for attempt in (1, 2, 3)] == [60.0, 120.0, 240.0]
+    # Explicit daily-quota wording pauses immediately.
+    assert _is_retryable(daily) is False
+
+
+@pytest.mark.asyncio
+async def test_nvidia_judge_critic_calls_are_serialized(monkeypatch):
+    """Two provider instances/prompts cannot overlap NVIDIA calls."""
+    from app.services.llm_gateway import OpenAILikeProvider
+
+    _live(monkeypatch)
+    monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 1)
+    in_flight = 0
+    max_in_flight = 0
+
+    async def fake_post(self, url, *args, **kwargs):
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        await asyncio.sleep(0.02)
+        in_flight -= 1
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "ok"},
+                               "finish_reason": "stop"}],
+                  "usage": {"prompt_tokens": 1,
+                            "completion_tokens": 1}},
+            request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    providers = [
+        OpenAILikeProvider(
+            api_key="test-nvidia",
+            base_url="https://integrate.api.nvidia.com/v1",
+            provider_name="nvidia", rpm_limit=0.0)
+        for _ in range(2)
+    ]
+    results = await asyncio.gather(*(
+        provider.generate(prompt="judge", model=JUDGE)
+        for provider in providers))
+    assert [result.text for result in results] == ["ok", "ok"]
+    assert max_in_flight == 1

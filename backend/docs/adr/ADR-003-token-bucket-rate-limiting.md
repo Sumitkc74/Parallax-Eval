@@ -21,3 +21,9 @@ We implemented a **two-tiered pacing and backoff architecture** directly in `bac
 ### Negative / Trade-offs:
 - Full evaluation of 80 prompts on the free Gemini tier takes approximately 10 to 12 minutes due to the 4.1s inter-call delay. This is an unavoidable mathematical constraint of a 15 RPM quota.
 
+## Amendment (benchmark v2, Dec 2026)
+Benchmark execution caps NVIDIA pacing at 10 RPM (preserving a lower
+configured value) and serializes hosted NVIDIA/Groq judge/critic calls.
+A bare/generic HTTP 429 now waits 60/120/240s in-run before ending
+PARTIAL; explicit daily/monthly quota wording still pauses immediately
+for resume. This supersedes item 2's never-retry-429 rule.

@@ -335,7 +335,8 @@ async def test_retry_only_transient_and_bounded(monkeypatch, no_sleep):
     assert len(calls) == 1  # 400 is not retryable
     assert no_sleep == []
 
-    # 429 quota/rate-limit is never retried.
+    # A 429 with Retry-After beyond the 240s in-run horizon pauses
+    # immediately instead of sleeping unboundedly.
     calls.clear(); no_sleep.clear()
     _mock_post(monkeypatch, [
         _http_response(429, {"error": "slow"}, headers={"retry-after": "999"}),

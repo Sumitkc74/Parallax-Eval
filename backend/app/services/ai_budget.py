@@ -2,7 +2,7 @@
 
 A "logical AI call" is one ``provider.generate(...)`` invocation,
 regardless of any HTTP retries the provider performs internally
-(429/quota responses are never retried; see llm_gateway).
+(bare 429 retries stay inside that invocation; see llm_gateway).
 
 Estimation model
 ----------------
@@ -208,7 +208,7 @@ def _embedding_flags(config: Dict[str, Any]) -> Dict[str, bool]:
 def _max_attempts_per_generate(config: Dict[str, Any]) -> int:
     """Bounded HTTP attempts per logical generate (mirrors llm_gateway:
     LLM_MAX_RETRIES is the total attempt budget, clamped to [1, 5];
-    429s are never retried, so this is a true worst case)."""
+    bare-429 retries stay inside it, so this is a true worst case)."""
     raw = config.get("llm_max_retries", getattr(settings, "LLM_MAX_RETRIES", 3))
     try:
         value = int(raw)
@@ -331,8 +331,8 @@ def estimate_ai_calls(
         "Guardrail interception is unknown before the run; estimates "
         "assume no interception, so actual calls may be lower.",
         f"Worst-case HTTP attempts assume every generate uses all "
-        f"{max_attempts} bounded attempt(s) (429/quota is never "
-        f"retried); embedding requests are single-attempt.",
+        f"{max_attempts} bounded attempt(s) (bare-429 retries stay "
+        f"inside that budget); embedding requests are single-attempt.",
     ]
     if mode == "conditional":
         assumptions.append(

@@ -5,6 +5,7 @@ import re
 import threading
 import time
 from abc import ABC, abstractmethod
+from contextlib import asynccontextmanager
 from typing import Any, Dict, Optional
 import httpx
 from pydantic import BaseModel
@@ -61,6 +62,41 @@ class ProviderPacer:
     def reset(cls) -> None:
         with cls._lock:
             cls._next_slot.clear()
+
+
+class ProviderCallGate:
+    """Serialize hosted judge/critic provider calls process-wide.
+
+    Prompt concurrency can otherwise put two NVIDIA/Groq verdict
+    calls in flight at once (judge for one prompt, critic for
+    another) even when request starts are paced. Free hosted tiers
+    can reject that overlap with a bare 429. The gate is held for
+    the whole logical call, including bounded retry backoff, so a
+    rate-limited call also prevents queued verdict calls from
+    hammering the provider while it waits.
+    """
+
+    _lock = threading.Lock()
+    _locks: Dict[tuple, tuple] = {}
+
+    @classmethod
+    @asynccontextmanager
+    async def hold(cls, provider: str, model: str):
+        loop = asyncio.get_running_loop()
+        key = (provider, (model or "").strip().lower())
+        with cls._lock:
+            existing = cls._locks.get(key)
+            if existing is None or existing[0] is not loop:
+                existing = (loop, asyncio.Lock())
+                cls._locks[key] = existing
+            lock = existing[1]
+        async with lock:
+            yield
+
+    @classmethod
+    def reset(cls) -> None:
+        with cls._lock:
+            cls._locks.clear()
 
 
 def _refuse_live_provider_in_demo() -> None:
@@ -225,10 +261,13 @@ class ProviderRequestError(LLMExecutionException):
 
 
 class ProviderQuotaError(LLMExecutionException):
-    """Provider quota / rate limit (HTTP 429).
+    """Terminal provider quota / rate limit (HTTP 429).
 
-    Never retried: retrying a 429 burns quota and delays the inevitable.
-    Callers (the experiment runner) stop remaining work on this error.
+    Bare/generic 429s are retried in-call on a bounded
+    60/120/240s schedule first; explicit daily/monthly quota
+    wording is not. Once this terminal error is raised, callers
+    (the experiment runner) stop remaining work and preserve a
+    resumable PARTIAL.
     """
 
     def __init__(self, message: str, *, attempts: int = 1, model: str = ""):
@@ -243,11 +282,11 @@ class ProviderQuotaError(LLMExecutionException):
 # is clamped so a misconfiguration cannot create an unbounded retry loop or
 # unbounded billed calls. Backoff is capped and never slept after the final
 # attempt. Only transient failures retry: network/timeout, 408/409/425,
-# 5xx, and empty content truncated by the output cap
+# 5xx, empty content truncated by the output cap
 # (finish_reason=length / MAX_TOKENS: a reasoning model can spend the
-# whole cap before emitting text). 429 (quota/rate limit) is NEVER
-# retried, and other 4xx (auth,
-# bad request, unknown model) fail immediately.
+# whole cap before emitting text), and bare/generic 429 rate limits.
+# Explicit daily/monthly quota wording and other 4xx (auth, bad
+# request, unknown model) fail immediately.
 _MAX_ATTEMPTS_CAP = 5
 _MAX_BACKOFF_SECONDS = 60.0
 _RETRYABLE_STATUS = {408, 409, 425}
@@ -255,6 +294,29 @@ _RETRYABLE_STATUS = {408, 409, 425}
 # 1.5-3s: back off on a 15/30/60s schedule (plus bounded jitter)
 # before the next attempt. Still bounded by the attempt cap.
 _TRANSIENT_BACKOFF_SECONDS = (15.0, 30.0, 60.0)
+# A bare NVIDIA 429 ("Too Many Requests", no Retry-After) is a
+# per-minute/concurrency signal, not proof the daily quota is gone:
+# wait 60/120/240s in-run (initial attempt + three retries, which
+# benchmark execution guarantees) before ending PARTIAL resumable.
+_QUOTA_BACKOFF_SECONDS = (60.0, 120.0, 240.0)
+_MAX_QUOTA_BACKOFF_SECONDS = _QUOTA_BACKOFF_SECONDS[-1]
+_DAILY_QUOTA_PATTERNS = (
+    re.compile(r"\bdaily\b", re.IGNORECASE),
+    re.compile(r"\bper[-\s]?day\b", re.IGNORECASE),
+    re.compile(r"\brequests?\s*/\s*day\b", re.IGNORECASE),
+    re.compile(r"\brpd\b", re.IGNORECASE),
+    re.compile(r"\bmonthly\b", re.IGNORECASE),
+    re.compile(r"\bper[-\s]?month\b", re.IGNORECASE),
+    re.compile(
+        r"\bquota\b.{0,40}\b(exceed\w*|exhaust\w*|deplet\w*|"
+        r"limit\s+reached)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(exceed\w*|exhaust\w*|deplet\w*).{0,40}\bquota\b",
+        re.IGNORECASE),
+    re.compile(
+        r"\b(credit|billing|balance)\b.{0,40}"
+        r"\b(exhaust\w*|deplet\w*|insufficient)\b", re.IGNORECASE),
+)
 
 
 def _bounded_max_attempts() -> int:
@@ -437,7 +499,19 @@ def is_transient_provider_error(exc: BaseException) -> bool:
         exc, (httpx.TimeoutException, httpx.NetworkError))
 
 
-def _is_retryable(exc: Exception) -> bool:
+def _is_daily_quota_error(exc: Exception) -> bool:
+    """Explicit daily/monthly quota wording in a 429 detail.
+
+    Generic/bare wording ("Too Many Requests", "rate limit") is
+    deliberately not matched: that is the retryable in-run case.
+    """
+    detail = getattr(exc, "provider_error_detail", "") or ""
+    text = f"{detail} {exc}"
+    return any(pattern.search(text)
+               for pattern in _DAILY_QUOTA_PATTERNS)
+
+
+def _is_retryable(exc: Exception, attempt: int = 1) -> bool:
     if is_empty_length_provider_error(exc):
         # Bounded by the same attempt cap; attempts are disclosed
         # in the usage ledger and the logical-call cap is unchanged.
@@ -448,11 +522,24 @@ def _is_retryable(exc: Exception) -> bool:
     ):
         return False
     if _is_quota_status(exc):
-        # Only an explicit short Retry-After (per-minute limit) is
-        # retried; a bare/daily-quota 429 still stops immediately.
+        # Daily/monthly quota wording pauses immediately (resumable
+        # PARTIAL). A bare/generic 429 gets exactly the bounded
+        # 60/120/240s in-run schedule: retries only after attempts
+        # 1-3, even if the general attempt cap is 5. An explicit
+        # Retry-After beyond that horizon also pauses instead of
+        # sleeping unboundedly in-run.
+        if attempt > len(_QUOTA_BACKOFF_SECONDS):
+            return False
+        if _is_daily_quota_error(exc):
+            return False
         retry_after = getattr(exc, "retry_after", None)
-        return bool(retry_after is not None
-                    and 0 < float(retry_after) <= _MAX_BACKOFF_SECONDS)
+        if retry_after is None:
+            return True
+        try:
+            retry_after = float(retry_after)
+        except (TypeError, ValueError):
+            return True
+        return 0 < retry_after <= _MAX_QUOTA_BACKOFF_SECONDS
     code = provider_status_code(exc)
     if code is not None:
         return code in _RETRYABLE_STATUS or code >= 500
@@ -475,6 +562,12 @@ def _backoff_seconds(exc: Exception, attempt: int) -> float:
                 retry_after = float(raw) if raw is not None else None
             except (TypeError, ValueError):
                 retry_after = None
+    if _is_quota_status(exc):
+        idx = min(max(attempt, 1), len(_QUOTA_BACKOFF_SECONDS)) - 1
+        delay = _QUOTA_BACKOFF_SECONDS[idx]
+        if retry_after is not None and retry_after > 0:
+            delay = max(delay, retry_after)
+        return min(_MAX_QUOTA_BACKOFF_SECONDS, delay)
     if is_empty_length_provider_error(exc):
         return min(_MAX_BACKOFF_SECONDS, 1.5 * (2 ** (attempt - 1)))
     if is_transient_provider_error(exc):
@@ -916,6 +1009,27 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
         max_tokens: int = 512,
         system_prompt: Optional[str] = None,
     ) -> LLMResponse:
+        # Hosted free-tier judge/critic hosts: one in-flight call
+        # per provider+model, however many prompts are concurrent.
+        if self.provider_name in ("nvidia", "groq"):
+            selected_model = model or settings.DEFAULT_TARGET_MODEL
+            async with ProviderCallGate.hold(
+                    self.provider_name, selected_model):
+                return await self._generate(
+                    prompt, model=model, temperature=temperature,
+                    max_tokens=max_tokens, system_prompt=system_prompt)
+        return await self._generate(
+            prompt, model=model, temperature=temperature,
+            max_tokens=max_tokens, system_prompt=system_prompt)
+
+    async def _generate(
+        self,
+        prompt: str,
+        model: Optional[str] = None,
+        temperature: float = 0.0,
+        max_tokens: int = 512,
+        system_prompt: Optional[str] = None,
+    ) -> LLMResponse:
         selected_model = model or settings.DEFAULT_TARGET_MODEL
         headers = {
             "Content-Type": "application/json",
@@ -960,8 +1074,9 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
             try:
                 # Global per-(provider, model) pacing: hosted
                 # providers (nvidia/groq) use their configured RPM
-                # limit; OpenAI uses OPENAI_RPM_LIMIT. 429s are
-                # never retried (ProviderQuotaError below).
+                # limit; OpenAI uses OPENAI_RPM_LIMIT. Bare 429s
+                # retry on the bounded quota schedule above;
+                # terminal quota errors surface below.
                 if self.provider_name:
                     await ProviderPacer.wait(
                         self.provider_name, selected_model,
@@ -988,7 +1103,7 @@ class OpenAILikeProvider(_SharedHttpClient, BaseLLMProvider):
                 return result
             except Exception as e:
                 last_exception = e
-                if attempt >= max_attempts or not _is_retryable(e):
+                if attempt >= max_attempts or not _is_retryable(e, attempt):
                     break
                 backoff = _backoff_seconds(e, attempt)
                 logger.warning(
@@ -1147,7 +1262,7 @@ class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
                 )
             except Exception as e:
                 last_exception = e
-                if attempt >= max_attempts or not _is_retryable(e):
+                if attempt >= max_attempts or not _is_retryable(e, attempt):
                     break
                 backoff = _backoff_seconds(e, attempt)
                 logger.warning(
@@ -1251,7 +1366,7 @@ class AzureOpenAIProvider(_SharedHttpClient, BaseLLMProvider):
                 return result
             except Exception as e:
                 last_exception = e
-                if attempt >= max_attempts or not _is_retryable(e):
+                if attempt >= max_attempts or not _is_retryable(e, attempt):
                     break
                 backoff = _backoff_seconds(e, attempt)
                 logger.warning(
@@ -1303,7 +1418,7 @@ class DynamicLLMProvider(BaseLLMProvider):
         self._nvidia_api_key = getattr(settings, "NVIDIA_API_KEY", "")
         self._nvidia_base_url = getattr(
             settings, "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
-        self._nvidia_rpm = getattr(settings, "NVIDIA_RPM_LIMIT", 24.0)
+        self._nvidia_rpm = getattr(settings, "NVIDIA_RPM_LIMIT", 10.0)
         self._groq_api_key = getattr(settings, "GROQ_API_KEY", "")
         self._groq_base_url = getattr(
             settings, "GROQ_BASE_URL", "https://api.groq.com/openai/v1")

@@ -1,6 +1,7 @@
 """Benchmark v2: 50+50 pairs, independent-provider judge, NVIDIA/Groq
 routing, human audit. No real provider/key: HTTP is mocked and the
 runner execution is faked."""
+import asyncio
 import copy
 import hashlib
 import json
@@ -278,7 +279,7 @@ async def test_nvidia_and_groq_gateway_routing_and_pacing(monkeypatch):
     from app.services.llm_gateway import DynamicLLMProvider, ProviderPacer
 
     _live(monkeypatch)
-    monkeypatch.setattr(settings, "NVIDIA_RPM_LIMIT", 24.0)
+    monkeypatch.setattr(settings, "NVIDIA_RPM_LIMIT", 10.0)
     monkeypatch.setattr(settings, "GROQ_RPM_LIMIT", 8.0)
     payload = {"choices": [{"message": {"content": "ok"},
                             "finish_reason": "stop"}],
@@ -307,20 +308,56 @@ async def test_nvidia_and_groq_gateway_routing_and_pacing(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_nvidia_429_is_quota_error_not_retried(monkeypatch):
+async def test_nvidia_bare_429_retries_then_quota_error(monkeypatch):
     from app.services.llm_gateway import (
         DynamicLLMProvider, ProviderPacer, ProviderQuotaError,
     )
 
     _live(monkeypatch)
+    monkeypatch.setattr(settings, "NVIDIA_RPM_LIMIT", 0.0)
+    monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 4)
+    delays = []
+
+    async def fake_sleep(seconds):
+        delays.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    ProviderPacer.reset()
+    provider = DynamicLLMProvider()
+    bare = lambda: _mock_http_response(
+        status=429, payload={"detail": "Too Many Requests"})
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
+        post.side_effect = [bare(), bare(), bare(), bare()]
+        with pytest.raises(ProviderQuotaError) as excinfo:
+            await provider.generate(prompt="hi", model=NVIDIA_JUDGE)
+        # Initial attempt + 60/120/240s in-run retries, then the
+        # terminal quota error preserves resumable-PARTIAL handling.
+        assert post.call_count == 4
+        assert delays == [60.0, 120.0, 240.0]
+        assert excinfo.value.attempts == 4
+        assert excinfo.value.provider == "nvidia"
+    ProviderPacer.reset()
+
+
+@pytest.mark.asyncio
+async def test_nvidia_daily_quota_429_pauses_without_retry(monkeypatch):
+    from app.services.llm_gateway import (
+        DynamicLLMProvider, ProviderPacer, ProviderQuotaError,
+    )
+
+    _live(monkeypatch)
+    monkeypatch.setattr(settings, "NVIDIA_RPM_LIMIT", 0.0)
+    monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 4)
     ProviderPacer.reset()
     provider = DynamicLLMProvider()
     with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
-        post.return_value = _mock_http_response(status=429)
+        post.return_value = _mock_http_response(
+            status=429,
+            payload={"detail": "Daily quota exceeded for this model"})
         with pytest.raises(ProviderQuotaError) as excinfo:
             await provider.generate(prompt="hi", model=NVIDIA_JUDGE)
         assert post.call_count == 1
-        assert excinfo.value.provider == "nvidia"
+        assert excinfo.value.attempts == 1
     ProviderPacer.reset()
 
 

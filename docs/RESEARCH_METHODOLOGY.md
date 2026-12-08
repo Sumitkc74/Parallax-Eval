@@ -167,7 +167,8 @@ under v2. Default pairing: Gemini target
 (`gemini-3.5-flash-lite`, `GEMINI_API_KEY`) judged by NVIDIA NIM
 `mistralai/mistral-large-4-1t-a52b`
 (`https://integrate.api.nvidia.com/v1`, `NVIDIA_API_KEY`, paced at
-`NVIDIA_RPM_LIMIT` default 24 RPM, under the 30 RPM ceiling).
+`NVIDIA_RPM_LIMIT` default 10 RPM; benchmark execution caps
+it at 10 RPM while preserving a lower configured value).
 Alternative judge host: Groq `openai/gpt-oss-120b`
 (`https://api.groq.com/openai/v1`, `GROQ_API_KEY`, paced at
 `GROQ_RPM_LIMIT` default 8 RPM) — but the Groq free tier drops to
@@ -175,9 +176,11 @@ Alternative judge host: Groq `openai/gpt-oss-120b`
 the 400 judge+critic calls, so Groq is an alternative, not the
 default. Explicit `nvidia/<model>` / `groq/<model>` prefixes also
 route to those hosts (prefix stripped before sending); other bare
-`vendor/model` ids are refused rather than guessed. 429s are never
-retried; a quota-stopped PARTIAL resumes like v1 with a disclosed
-retry allowance over the 600 cap.
+`vendor/model` ids are refused rather than guessed. A bare/generic
+429 waits 60/120/240s in-run before a quota-stopped PARTIAL;
+explicit daily/monthly quota wording pauses immediately. Either
+PARTIAL resumes like v1 with a disclosed retry allowance over the
+600 cap.
 
 Windows PowerShell (from the repo root):
 
@@ -202,7 +205,8 @@ default to 4096 tokens (reasoning plus the JSON verdict; a 1024
 cap was observed to return empty content with
 `finish_reason=length`), the provider timeout to 180s, and
 benchmark execution enforces those floors plus concurrency 2
-and exact Gemini/NVIDIA/Groq pacing (12/24/8 RPM)
+and Gemini/NVIDIA/Groq pacing (12/10/8 RPM; NVIDIA lower
+configured values are preserved, higher/disabled values cap to 10)
 in-process even if `backend/.env` still carries older values.
 The target cap is unchanged. Provider HTTP errors surface a
 sanitized provider detail (never keys/URLs). Transient provider

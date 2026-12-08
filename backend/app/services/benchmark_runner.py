@@ -758,12 +758,14 @@ async def _abandon_experiment(session_factory, experiment, log):
 # backend/.env cannot re-poison a run or the provider smoke: verdict
 # cap floor 4096, provider timeout floor 180s (a 4096-token reasoning
 # verdict at reasoning_effort=low can exceed 90s), concurrency 1-2,
-# at least 4 attempts (15/30/60s transient backoff), and exact safe
-# pacing (a stale 0/huge RPM bursts into 429s; a stale tiny RPM makes
-# the run crawl). Target protocol cap untouched.
+# at least 4 attempts (15/30/60s transient and 60/120/240s bare-429
+# backoff), and safe pacing. Gemini/Groq pacing is exact; NVIDIA is
+# capped at 10 RPM (24 RPM still drew a bare 429 mid-resume), while
+# a lower configured NVIDIA value is preserved and 0/disabled or a
+# higher stale value is capped to 10. Target protocol cap untouched.
 _BENCHMARK_PACING_RPM = {
     "GEMINI_RPM_LIMIT": 12.0,
-    "NVIDIA_RPM_LIMIT": 24.0,
+    "NVIDIA_RPM_LIMIT": 10.0,
     "GROQ_RPM_LIMIT": 8.0,
 }
 _BENCHMARK_TIMEOUT_FLOOR = 180.0
@@ -787,7 +789,17 @@ def benchmark_execution_settings():
     settings.LLM_MAX_RETRIES = max(
         4, min(int(settings.LLM_MAX_RETRIES), 5))
     for name, rpm in _BENCHMARK_PACING_RPM.items():
-        setattr(settings, name, rpm)
+        if name == "NVIDIA_RPM_LIMIT":
+            try:
+                configured = float(getattr(settings, name))
+            except (TypeError, ValueError):
+                configured = 0.0
+            # Allow a deliberately lower env value; cap disabled
+            # (0) and every higher stale value at the benchmark cap.
+            setattr(settings, name,
+                    rpm if configured <= 0 else min(configured, rpm))
+        else:
+            setattr(settings, name, rpm)
     try:
         yield {
             "judge_max_tokens": settings.JUDGE_MAX_TOKENS,
@@ -795,7 +807,10 @@ def benchmark_execution_settings():
             "provider_timeout_seconds": settings.LLM_TIMEOUT_SECONDS,
             "concurrency": settings.MAX_CONCURRENT_EVALS,
             "max_attempts": settings.LLM_MAX_RETRIES,
-            "pacing_rpm": dict(_BENCHMARK_PACING_RPM),
+            "pacing_rpm": {
+                name: float(getattr(settings, name))
+                for name in _BENCHMARK_PACING_RPM
+            },
         }
     finally:
         for name, value in saved.items():
@@ -1100,11 +1115,12 @@ async def run_benchmark(
         f"{_execution['critic_max_tokens']} tokens, provider timeout "
         f"{_execution['provider_timeout_seconds']:.0f}s, concurrency "
         f"{_execution['concurrency']}, max attempts "
-        f"{_execution['max_attempts']} (transient backoff 15/30/60s), "
+        f"{_execution['max_attempts']} (transient backoff 15/30/60s; "
+        f"bare-429 backoff 60/120/240s), "
         f"pacing Gemini/NVIDIA/Groq "
-        f"{_execution['pacing_rpm']['GEMINI_RPM_LIMIT']:.0f}/"
-        f"{_execution['pacing_rpm']['NVIDIA_RPM_LIMIT']:.0f}/"
-        f"{_execution['pacing_rpm']['GROQ_RPM_LIMIT']:.0f} RPM")
+        f"{_execution['pacing_rpm']['GEMINI_RPM_LIMIT']:g}/"
+        f"{_execution['pacing_rpm']['NVIDIA_RPM_LIMIT']:g}/"
+        f"{_execution['pacing_rpm']['GROQ_RPM_LIMIT']:g} RPM")
     execute_task = None
     try:
         # Wait budget is progress-aware: timeout_seconds (default
