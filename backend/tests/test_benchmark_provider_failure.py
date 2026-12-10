@@ -1117,10 +1117,20 @@ async def test_running_empty_length_attempt_resumes_without_fresh(
 @pytest.mark.asyncio
 async def test_benchmark_wait_is_progress_aware(tmp_path, monkeypatch):
     """Progress extends the wait budget: total runtime may exceed
-    timeout_seconds while completed_prompts keeps advancing."""
+    timeout_seconds while completed_prompts keeps advancing.
+
+    Deterministic virtual clock: the runner's deadline logic reads
+    only ``time.monotonic``, so the fake executor advances a virtual
+    clock by 0.4s per progress step against a 0.6s budget (total
+    1.2s > budget, each gap < budget). Real wall-clock sleeps with
+    these margins flaked under load, when DB commits plus scheduler
+    delay exceeded the 0.2s slack; virtual time cannot drift.
+    """
     import asyncio as _asyncio
     import inspect
+    from types import SimpleNamespace
 
+    from app.services import benchmark_runner as runner_module
     from app.services.benchmark_runner import DEFAULT_TIMEOUT_SECONDS
 
     assert DEFAULT_TIMEOUT_SECONDS == 14400.0
@@ -1129,8 +1139,28 @@ async def test_benchmark_wait_is_progress_aware(tmp_path, monkeypatch):
     _live(monkeypatch)
     factory = _file_factory(tmp_path)
 
+    clock = [1000.0]
+    monkeypatch.setattr(
+        runner_module, "time",
+        SimpleNamespace(monotonic=lambda: clock[0]))
+
+    # Track what the wait loop has actually observed so each
+    # progress step is seen (and extends the deadline) before the
+    # virtual clock advances again -- no reliance on poll timing.
+    observed = []
+    _orig_get = runner_module._get_experiment
+
+    async def _tracking_get(session_factory, experiment_id):
+        experiment = await _orig_get(session_factory, experiment_id)
+        observed.append(int(experiment.completed_prompts or 0))
+        return experiment
+
+    monkeypatch.setattr(
+        runner_module, "_get_experiment", _tracking_get)
+
     async def _slow_progress(experiment_id, session_factory=None):
         for completed in (1, 2, 199):
+            clock[0] += 0.4
             async with session_factory() as session:
                 await session.execute(
                     update(Experiment)
@@ -1139,7 +1169,13 @@ async def test_benchmark_wait_is_progress_aware(tmp_path, monkeypatch):
                             completed_prompts=completed))
                 await session.commit()
             if completed < 199:
-                await _asyncio.sleep(0.4)
+                for _ in range(500):
+                    if observed and max(observed) >= completed:
+                        break
+                    await _asyncio.sleep(0.01)
+                else:  # pragma: no cover - poller never saw it
+                    raise AssertionError(
+                        f"wait loop never observed {completed}")
         await _fake_complete(experiment_id,
                              session_factory=session_factory)
 
@@ -1149,6 +1185,7 @@ async def test_benchmark_wait_is_progress_aware(tmp_path, monkeypatch):
         session_factory=factory, execute_fn=_slow_progress,
         timeout_seconds=0.6, poll_seconds=0.05,
         log=lambda *_: None, protocol_version=V2)
+    assert clock[0] - 1000.0 > 0.6  # runtime exceeded the budget
     assert result["verification"]["publishable"]
 
 
