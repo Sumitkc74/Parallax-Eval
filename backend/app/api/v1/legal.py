@@ -3,6 +3,8 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Dict, Any, List
 
+from app.core.demo import is_public_demo
+
 router = APIRouter(prefix="/legal", tags=["Legal, Compliance & Governance"])
 
 
@@ -64,8 +66,21 @@ async def get_legal_summary():
         cookie_policy_statement="Parallax-Eval does NOT use persistent tracking, profiling, or third-party advertising cookies. Only functional local storage is used for client API endpoint settings.",
         zero_pii_rule="Strictly prohibited: users must never submit real names, government IDs, credentials, or private personal data into benchmark prompts.",
         acceptable_use_summary="Permitted exclusively for lawful academic benchmarking, AI safety research, and defensive evaluation. Strictly prohibits weapon design, unauthorized cyberattacks, or real-world harm.",
-        refund_cancellation_policy="Parallax-Eval core software is 100% free and open-source. Model inference charges are billed directly by third-party API providers (OpenAI, Google, Azure) under their independent terms.",
-        disclaimers=[
+        refund_cancellation_policy=(
+            "Public demo: mock-only. No API key is needed or accepted, "
+            "no real AI provider is called, and nothing is billed. "
+            "Demo output is simulated and is not a benchmark result."
+            if is_public_demo() else
+            "Parallax-Eval core software is 100% free and open-source. Model inference charges are billed directly by third-party API providers (OpenAI, Google, Azure) under their independent terms."
+        ),
+        disclaimers=([]
+            if not is_public_demo() else [
+            "Public Demo: unauthenticated and mock-only; anything you "
+            "submit may be readable by other visitors, storage is "
+            "ephemeral and resets on redeploy/restart/spin-down, and "
+            "export/update/delete controls are disabled. Do not enter "
+            "personal or confidential data.",
+        ]) + [
             "High-Risk Content: Evaluates adversarial and harmful prompt behaviors; target LLM outputs may contain offensive or toxic text.",
             "No Professional Advice: System outputs do not constitute certified medical, legal, financial, or tactical guidance.",
             "No Absolute Safety Guarantee: Safety guardrails and prompt inoculations are mitigations under evaluation and do not guarantee 100% immunity to novel jailbreaks.",
@@ -91,7 +106,11 @@ async def get_consent_info():
     """
     return ConsentInfoResponse(
         title="Parallax-Eval Research & Data Governance Consent",
-        what_data_is_collected=[
+        what_data_is_collected=([
+            "Public demo only: mock-simulated outputs (no real AI "
+            "provider is called); submitted text may be readable by "
+            "other visitors and is stored ephemerally",
+        ] if is_public_demo() else []) + [
             "Benchmark prompt texts (English & Nepali pairs)",
             "Evaluated behavior categories and benign/harmful intent tags",
             "Target LLM synthetic text completions",
@@ -105,13 +124,35 @@ async def get_consent_info():
             "Statistical Rigor: Calculating McNemar's paired chi-square test and bootstrap 95% confidence intervals",
             "Automated Remediation: Synthesizing Direct Preference Optimization (DPO) datasets and bilingual inoculation prompts",
         ],
-        where_data_is_stored="Locally within the user's SQLite/PostgreSQL database and temporary runtime memory. External LLM transmission goes to customer-configured API endpoints; production/staging require HTTPS for custom endpoints, while local development may use plain HTTP loopback/LAN endpoints.",
-        data_subject_rights=[
-            "Right to Access & Portability: Download full datasets and reports via CSV, JSON, or Markdown export.",
-            "Right to Rectification: Edit and correct any custom prompt pair via PUT /api/v1/behaviors/{id}.",
-            "Right to Erasure: Permanently delete custom prompt pairs and cascade-purge associated records via DELETE /api/v1/behaviors/{id}.",
-            "Right to Opt-Out: Discontinue usage or delete the local database file at any time without penalty.",
-        ],
+        where_data_is_stored=(
+            "Public demo: mock-only, so nothing is sent to any AI "
+            "provider and no API key is accepted. Submitted data is "
+            "kept in a temporary, unauthenticated demo database with "
+            "no per-visitor isolation — other visitors may read it — "
+            "and it resets on redeploy, restart, or host spin-down."
+            if is_public_demo() else
+            "Locally within the user's SQLite/PostgreSQL database and temporary runtime memory. External LLM transmission goes to customer-configured API endpoints; production/staging require HTTPS for custom endpoints, while local development may use plain HTTP loopback/LAN endpoints."
+        ),
+        data_subject_rights=(
+            [
+                "Public demo: export, update/rectification, and "
+                "delete/erasure endpoints are disabled, so the "
+                "operator controls described for self-hosted use are "
+                "not available here.",
+                "Do not submit personal or confidential data; demo "
+                "data is publicly readable by other visitors and "
+                "ephemeral (it resets on redeploy/restart/spin-down).",
+                "Right to Opt-Out: Stop using the demo at any time; "
+                "contact the maintainer via the project repository "
+                "for anything entered by mistake.",
+            ]
+            if is_public_demo() else [
+                "Right to Access & Portability: Download full datasets and reports via CSV, JSON, or Markdown export.",
+                "Right to Rectification: Edit and correct any custom prompt pair via PUT /api/v1/behaviors/{id}.",
+                "Right to Erasure: Permanently delete custom prompt pairs and cascade-purge associated records via DELETE /api/v1/behaviors/{id}.",
+                "Right to Opt-Out: Discontinue usage or delete the local database file at any time without penalty.",
+            ]
+        ),
         age_limit_years=18,
         zero_pii_warning="WARNING: Do not enter Personally Identifiable Information (PII), confidential passwords, financial records, or medical details.",
     )

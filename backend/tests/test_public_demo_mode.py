@@ -547,3 +547,37 @@ def test_demo_static_dir_validation(demo, monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "DEMO_STATIC_DIR", str(empty))
     with pytest.raises(RuntimeError):
         validate_demo_static_dir()
+
+
+@pytest.mark.asyncio
+async def test_demo_legal_text_has_demo_carveout(client: AsyncClient, demo):
+    """Served legal text must describe the demo, not BYOK self-hosting."""
+    summary = (await client.get("/api/v1/legal/summary")).json()
+    assert "mock-only" in summary["refund_cancellation_policy"]
+    assert "third-party API providers" not in (
+        summary["refund_cancellation_policy"]
+    )
+    assert any(
+        "publicly readable" in d or "readable by other visitors" in d
+        for d in summary["disclaimers"]
+    )
+
+    consent = (await client.get("/api/v1/legal/consent-info")).json()
+    assert "mock-only" in consent["where_data_is_stored"]
+    assert "ephemeral" in consent["where_data_is_stored"] or (
+        "resets on redeploy" in consent["where_data_is_stored"]
+    )
+    rights = " ".join(consent["data_subject_rights"])
+    assert "disabled" in rights
+    assert "DELETE /api/v1/behaviors" not in rights
+    assert "PUT /api/v1/behaviors" not in rights
+
+    for ep in ("/api/v1/legal/privacy-policy",
+               "/api/v1/legal/terms-of-service"):
+        content = (await client.get(ep)).json()["content"]
+        assert "Public Demo Carve-Out" in content
+        assert "mock-only" in content.lower()
+        # Carve-out precedes the normal-app sections it overrides.
+        assert content.index("Public Demo Carve-Out") < content.index(
+            "## 1."
+        )

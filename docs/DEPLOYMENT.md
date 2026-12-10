@@ -372,8 +372,15 @@ Safeguards (`PUBLIC_DEMO_MODE=true`):
   ≤24 AI calls, ≤256 tokens, ≤2 red-team iterations, 32 KiB bodies,
   pagination ≤50, 100 visitor experiments total, daily mock caps
   1000 calls / 250k tokens, rate limits 300/min general and
-  30/min expensive (in-process per client IP; keep a gateway limit
-  in front for a busy public deploy).
+  30/min expensive. The limiter is in-process and keys on the
+  connection's client address (`request.client.host`); it deliberately
+  does **not** trust `X-Forwarded-For` or similar headers, which any
+  direct client could spoof to evade limits. Behind a hosting proxy
+  such as Render's, that address may be the proxy's, so **all visitors
+  can share one rate-limit bucket** and hit 429s sooner than their own
+  use would suggest. Treat the limits as a shared safety brake, not a
+  per-visitor quota; keep a gateway limit in front for a busy public
+  deploy.
 - CORS is exact-origin only with no credentials. Same-origin hosting
   (below) needs no CORS entry (`CORS_ORIGINS=[]`).
 

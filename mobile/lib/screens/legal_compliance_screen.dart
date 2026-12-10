@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../config/public_demo.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/formatted_markdown_view.dart';
@@ -288,7 +289,12 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
                       ),
                     ),
                   ))
-                else ...const [
+                else if (PublicDemoConfig.enabled) ...const [
+                  FormattedInlineText(
+                    text: '• **Public demo**: mock-only and unauthenticated; submitted data may be readable by other visitors and resets on redeploy/restart. Export, update, and delete controls are disabled — do not enter personal or confidential data.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF1E242B)),
+                  ),
+                ] else ...const [
                   FormattedInlineText(
                     text: '• **Right to Rectification**: Correct custom prompt text via `PUT /api/v1/behaviors/{id}`',
                     style: TextStyle(fontSize: 12, color: Color(0xFF1E242B)),

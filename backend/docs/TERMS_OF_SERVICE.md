@@ -5,6 +5,32 @@
 
 ---
 
+## Public Demo Carve-Out (read this first if you are using the public demo)
+
+If you are using the hosted **public demo** (`PUBLIC_DEMO_MODE`), this
+section overrides any conflicting statement below:
+
+- **Mock-only.** The demo never calls a real AI provider; models are
+  forced to a local mock and outputs are simulated. Demo output is **not
+  a benchmark result** and must not be cited as model behaviour.
+- **No BYOK, no charges.** §6's bring-your-own-key billing description
+  does not apply: no API key is needed or accepted, no provider is
+  billed, and third-party provider terms (§3 item 4) are not engaged by
+  demo use. The Acceptable Use Policy, age restriction, and disclaimers
+  in §§3–5 still apply in full.
+- **Unauthenticated, shared, ephemeral.** There are no accounts and no
+  per-visitor isolation; data you submit may be readable by other
+  visitors and resets on redeploy, restart, or host spin-down. Export,
+  update, and delete operations are disabled. Do not submit personal or
+  confidential data.
+- **Availability and limits.** The demo is capped (experiments, prompts,
+  calls, body size) and rate-limited in-process; behind a hosting proxy
+  visitors may share a rate-limit bucket, so limits can be reached
+  sooner than individual use would suggest. Availability is not
+  guaranteed (free-tier hosts spin down when idle).
+
+---
+
 ## 1. Acceptance of Terms
 
 By accessing, installing, running, or interacting with the **Parallax-Eval** software, application programming interfaces (APIs), or mobile client, you agree to be bound by these Terms of Service ("Terms") and our [Privacy Policy](PRIVACY_POLICY.md). If you do not agree to these Terms, you must not use or deploy this software.

@@ -161,6 +161,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if limit <= 0:
             return await call_next(request)
 
+        # Key on the connection address only. Forwarded headers
+        # (X-Forwarded-For etc.) are deliberately not trusted: any
+        # direct client could spoof them to evade the limit. Behind a
+        # hosting proxy (e.g. Render) this address may be the proxy's,
+        # so visitors can share one bucket -- a shared safety brake,
+        # not a per-visitor quota (see DEPLOYMENT.md section 12).
         client = request.client.host if request.client else "unknown"
         bucket = "expensive" if expensive else "general"
         key = (client, bucket)

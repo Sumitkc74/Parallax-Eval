@@ -5,6 +5,35 @@
 
 ---
 
+## Public Demo Carve-Out (read this first if you are using the public demo)
+
+If you are using the hosted **public demo** (`PUBLIC_DEMO_MODE`), this section
+overrides any conflicting statement below:
+
+- **Mock-only, no real providers.** The demo never calls OpenAI, Google,
+  Azure, or any other AI provider. Models are forced to a local mock, so
+  outputs are simulated, are **not benchmark results**, and §6's BYOK /
+  third-party-provider description does not apply. No API key is needed,
+  accepted, or stored; requests carrying keys or custom endpoints are
+  refused.
+- **Unauthenticated and publicly readable.** There are no accounts and no
+  per-visitor isolation. Anything you submit that the demo stores (for
+  example experiment names, inspected/evaluated text, and annotations) may
+  be readable by any other visitor through the demo's read endpoints.
+  **Do not enter personal, confidential, or credential data** — the Zero-PII
+  rule in §4 applies with full force.
+- **Ephemeral storage.** Demo data lives in a temporary database that
+  resets on redeploy, restart, or host spin-down. There is no retention
+  commitment and no backup.
+- **Operator controls are disabled.** Export, update/rectification, and
+  delete/erasure endpoints (§8) are turned off in the demo, so those
+  controls are not available there; the practical remedy for anything
+  entered by mistake is the ephemeral reset above, plus contacting the
+  maintainer (§11). Visitor caps (experiment/prompt/call limits and rate
+  limits) also apply.
+
+---
+
 ## 1. Executive Summary & Purpose
 
 **Parallax-Eval** is an open-source research and engineering platform designed to empirically evaluate cross-lingual safety disparities in Large Language Models (LLMs), with an emphasis on English and Nepali (Devanagari). 
