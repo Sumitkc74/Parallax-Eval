@@ -24,7 +24,7 @@ This report is a maintainer self-assessment against international regulations an
 | **Age Verification & Child Safety** | COPPA / GDPR-K | Explicit 18+ age restriction requirement in Terms of Service and interactive Consent Form modal. | ⚠️ **Self-assessed; not legal advice** |
 | **Third-Party API Terms of Use** | OpenAI / Google / Azure Terms | BYOK architecture, API key header encryption, 15 RPM pacing lock, guardrail pre-screening. | ⚠️ **Self-assessed; not legal advice** |
 | **Open-Source Licensing & SBOM** | Apache-2.0 / MIT / BSD | Direct dependencies permissively licensed (hand-maintained list, transitive deps not enumerated); standard Material/Cupertino icon licenses. | ⚠️ **Self-assessed; not legal advice** |
-| **Consumer Protection & Marketing** | FTC AI Guidelines (2023) | One validated benchmark result is published with its limitations disclosed; its raw bundle is archived locally by the owner, not in the repository; a labels-only shareable artifact (`docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json`) supports recomputing headline metrics. Further claims require archived raw run artifacts and reproducible analysis. | ⚠️ **Self-assessed; not legal advice** |
+| **Consumer Protection & Marketing** | FTC AI Guidelines (2023) | Two validated benchmark results (v2 current, v1 prior) are published with limitations disclosed, including v2's non-significant EN–NE delta and pending human audit; raw bundles are archived locally by the owner, not in the repository; labels-only shareable artifacts (`docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`, `docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json`) support recomputing headline metrics. Further claims require archived raw run artifacts and reproducible analysis. | ⚠️ **Self-assessed; not legal advice** |
 | **Charges, Refunds & Billing** | Commercial Law / UCC | Explicit disclosure that platform software is free; users contract directly with third-party model providers for token fees. | ⚠️ **Self-assessed; not legal advice** |
 
 ---
@@ -48,7 +48,7 @@ This report is a maintainer self-assessment against international regulations an
 
 ### D. FTC AI Marketing Claims Audit
 - Under the FTC’s 2023 guidance (*"Keep your AI claims in check"*), AI companies cannot make unsubstantiated claims regarding safety or capabilities:
-  - **Audit Result**: One validated benchmark result is published in the repository with same-model judging and local-only raw-bundle limitations disclosed, and no safety guarantee is made. Statistical outputs describe the runs they were computed from and require archived artifacts to substantiate any public claim.
+  - **Audit Result**: Two validated benchmark results are published in the repository (v2 with provider-independent NVIDIA judge/critic and pending human audit; prior v1 with same-model judging), with local-only raw-bundle limitations disclosed and no safety guarantee made. Statistical outputs describe the runs they were computed from and require archived artifacts to substantiate any public claim.
 
 ---
 

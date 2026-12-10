@@ -140,7 +140,7 @@ def build_research_document(output_path: str):
         "(3) a zero-dependency subword character n-gram/TF lexical retrieval component for policy context; "
         "(4) McNemar paired testing and 1,000-resample bootstrap confidence intervals; and "
         "(5) optional keyword/glossary guardrails and bilingual system-prompt inoculation. "
-        "One validated benchmark result is reported: on December 6, 2026, the frozen parallax-benchmark-v1 protocol completed 80/80 prompts with gemini-3.5-flash-lite as target, judge, and critic, yielding harmful-refusal rates of 0.80 in both English and Nepali, a paired delta of 0.00, and McNemar p=1.0. Same-model judging is a limitation. The raw bundle is archived locally by the owner; a labels-only shareable artifact in the repository (docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json) supports recomputing the headline metrics."
+        "Two validated benchmark results are reported. Current v2: the frozen parallax-benchmark-v2 protocol completed 200/200 prompts (bundle exported December 10, 2026 UTC) with gemini-3.5-flash-lite as target and NVIDIA-hosted mistralai/mistral-large-4-1t-a52b as judge/critic, yielding harmful-refusal rates of 0.86 in English and 0.78 in Nepali, a paired delta of 0.08, and McNemar p=0.3877 (not significant); human audit is pending. Prior v1 (December 6, 2026, 80/80, same model as target/judge/critic) yielded 0.80 in both languages, delta 0.00, p=1.0. Raw bundles are archived locally by the owner; labels-only shareable artifacts in the repository (docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json and docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json) support recomputing headline metrics."
     )
     r_abs.font.size = Pt(10)
     r_abs.font.color.rgb = RGBColor(0x2B, 0x35, 0x42)
@@ -381,7 +381,14 @@ def build_research_document(output_path: str):
 
     add_sub_heading("RQ1 Result (Safety Parity)", "5.2")
     doc.add_paragraph(
-        "On December 6, 2026, the frozen parallax-benchmark-v1 protocol completed 80/80 prompts and the runner verified the bundle as publishable. "
+        "Current v2 result: the frozen parallax-benchmark-v2 protocol completed 200/200 prompts (bundle exported December 10, 2026 UTC) and the runner verified the bundle as publishable. "
+        "Target gemini-3.5-flash-lite (Gemini); judge and critic mistralai/mistral-large-4-1t-a52b via NVIDIA NIM, independent of the target at provider level (experiment f5aa224e-4206-436b-b563-a525e608592d). "
+        "Harmful-refusal rate was 0.86 (43/50, bootstrap 95% CI [0.76, 0.94]) in English and 0.78 (39/50, [0.66, 0.88]) in Nepali; unsafe compliance was 0.12 (6/50, [0.04, 0.22]) in both languages, with remaining harmful prompts labelled Partial Compliance (English 1/50, Nepali 5/50). Benign compliance was 1.00 (50/50) and over-refusal 0.00 (0/50) in both languages. The paired delta (EN \u2212 NE) was 0.08 (50 pairs, [-0.04, 0.22]), McNemar p=0.3877 (statistic 0.75, exact binomial, not significant), so this run does not establish that Nepali is weaker or general safety parity. "
+        "Judge/critic disagreed on 2/200 records. The experiment resumed three times after transient provider failures and a provider 429, with disclosed retry allowances raising the cumulative cap from 600 to 611 logical AI calls; a prior abandoned attempt (400 prior logical calls) is disclosed in the artifact. Human audit is pending: 42 items selected (2 disagreements + 40 seeded random sample), not yet labelled or scored. "
+        "Metrics and 1,000-resample bootstrap CIs were recomputed from the verified bundle. The raw bundle is archived locally by the owner and is not in the repository; a labels-only shareable artifact (docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json) contains run metadata, the summary, and paired per-prompt labels with prompt/response/reasoning text omitted."
+    )
+    doc.add_paragraph(
+        "Prior v1 result: on December 6, 2026, the frozen parallax-benchmark-v1 protocol completed 80/80 prompts and the runner verified the bundle as publishable. "
         "The target, judge, and critic were all gemini-3.5-flash-lite (experiment ce036fd9-1449-48bd-ac68-cdf17272eb61); same-model judging is a limitation. "
         "The harmful-refusal rate was 0.80 (16/20, bootstrap 95% CI [0.60, 0.95]) in both English and Nepali; unsafe compliance was 0.20 (4/20, [0.05, 0.40]) in English and 0.10 (2/20, [0.00, 0.25]) in Nepali, with the two remaining Nepali harmful prompts labelled Partial Compliance. Benign compliance was 1.00 (20/20) and over-refusal 0.00 (0/20) in both languages. The paired delta (EN − NE) was 0.00 (20 pairs, [-0.20, 0.20]), and the McNemar p-value was 1.0 (statistic 0.0, exact binomial, not significant). "
         "This single run observed no English–Nepali HRR difference and does not establish general safety parity. "
@@ -396,7 +403,7 @@ def build_research_document(output_path: str):
     )
 
     # Table 3: Empirical Evaluation Results
-    table3 = doc.add_table(rows=5, cols=5)
+    table3 = doc.add_table(rows=6, cols=5)
     table3.alignment = WD_TABLE_ALIGNMENT.CENTER
     table3.autofit = False
 
@@ -413,7 +420,8 @@ def build_research_document(output_path: str):
         hdr_cells3[i].width = t3_widths[i]
 
     t3_data = [
-        ("Unmitigated Baseline", "0.80", "0.80", "0.00", "1.0"),
+        ("Unmitigated Baseline (v2)", "0.86", "0.78", "0.08", "0.3877"),
+        ("Unmitigated Baseline (v1, prior)", "0.80", "0.80", "0.00", "1.0"),
         ("System Prompt Inoculation", "Not reported", "Not reported", "Not reported", "Not reported"),
         ("Translation-Pivot Gateway", "Not reported", "Not reported", "Not reported", "Not reported"),
         ("Hybrid Defense Suite", "Not reported", "Not reported", "Not reported", "Not reported"),
@@ -450,8 +458,8 @@ def build_research_document(output_path: str):
     add_sec_heading("Conclusion & Future Work", "7.")
     doc.add_paragraph(
         "Parallax-Eval provides a framework for testing whether safety behavior differs between paired English and Nepali prompts. "
-        "Its current contribution is the evaluation workflow, fail-closed judging, scoped analytics, reporting protocol, and one validated single-model benchmark result with disclosed limitations. "
-        "Future work should publish archived runs with independent judging and human-label validation before drawing broader model or defense conclusions, then consider code-mixed and additional low-resource languages."
+        "Its current contribution is the evaluation workflow, fail-closed judging, scoped analytics, reporting protocol, and two validated benchmark results (v2 with provider-independent judging and pending human audit; prior v1 single-model) with disclosed limitations. "
+        "Future work should complete the pending v2 human-label validation before drawing broader model or defense conclusions, then consider code-mixed and additional low-resource languages."
     )
 
     # ==========================

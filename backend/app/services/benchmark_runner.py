@@ -64,6 +64,7 @@ from app.services.benchmark_protocol import (
     build_benchmark_plan,
     classify_record_provider_failure,
     get_protocol_spec,
+    legacy_protocol_sha256s,
     protocol_source_ids,
     summarize_artifact_bundle,
     verify_artifact_bundle,
@@ -240,6 +241,55 @@ def _load_state(archive: Path) -> Dict[str, Any]:
         except Exception:
             return {}
     return {}
+
+
+def _archive_protocol_sha256(archive: Path):
+    state = _load_state(archive)
+    if state.get("protocol_sha256"):
+        return state["protocol_sha256"]
+    plan_path = archive / "plan.json"
+    if plan_path.exists():
+        try:
+            prior = json.loads(plan_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        if isinstance(prior, dict):
+            return prior.get("protocol_sha256")
+    return None
+
+
+def _resolve_archive_dir(plan, output_dir, target_model, judge_model,
+                         critic_model):
+    """Default archive, reusing a legacy-hash archive if present.
+
+    Before seed-hash normalization, a CRLF seed checkout produced a
+    different protocol hash and therefore a different default
+    archive directory for the same protocol/models. Resuming must
+    find that archive instead of silently starting (and spending)
+    a fresh attempt in the new directory.
+    """
+    if output_dir:
+        return Path(output_dir)
+    archive = default_archive_dir(plan)
+    if _archive_protocol_sha256(archive) is not None:
+        return archive
+    accepted = legacy_protocol_sha256s(
+        target_model, judge_model, critic_model,
+        protocol_version=plan["protocol_version"])
+    root = archive.parent
+    candidates = []
+    if root.exists():
+        for sibling in sorted(root.glob(f"{plan['protocol_version']}-*")):
+            if sibling == archive or not sibling.is_dir():
+                continue
+            if _archive_protocol_sha256(sibling) in accepted:
+                candidates.append(sibling)
+    if len(candidates) > 1:
+        raise BenchmarkRunError(
+            "multiple legacy benchmark archives match this protocol; "
+            "pass --output-dir to choose one explicitly: "
+            + ", ".join(str(c) for c in candidates))
+    return candidates[0] if candidates else archive
 
 
 # Revision markers: the FULL schema each revision adds. Used to stamp
@@ -447,6 +497,7 @@ async def _create_experiment(session_factory, plan: Dict[str, Any],
     # the v2 extension must never widen a v1 run, and a v2 run must
     # not pick up custom behaviors.
     config["benchmark_protocol"] = spec["protocol_version"]
+    config["benchmark_protocol_sha256"] = plan["protocol_sha256"]
     config["dataset_source_ids"] = protocol_source_ids(spec)
     if previous_attempts:
         # Disclosure: abandoned prior attempts and their dispatched
@@ -961,28 +1012,37 @@ async def run_benchmark(
     plan = build_benchmark_plan(
         target_model, judge_model, critic_model,
         protocol_version=spec["protocol_version"])
-    archive = Path(output_dir) if output_dir else default_archive_dir(plan)
+    archive = _resolve_archive_dir(
+        plan, output_dir, target_model, judge_model, critic_model)
+    accepted_hashes = {plan["protocol_sha256"]} | legacy_protocol_sha256s(
+        target_model, judge_model, critic_model,
+        protocol_version=spec["protocol_version"])
     # Check existing archive state/plan BEFORE writing anything: a
     # rejected invocation (different protocol/models reusing the
     # directory) must leave the saved plan/state untouched.
     state = _load_state(archive)
-    if state.get("protocol_sha256") not in (None, plan["protocol_sha256"]):
+    if state.get("protocol_sha256") not in (None, *accepted_hashes):
         raise BenchmarkRunError(
             f"{archive} holds state for a different protocol/models; "
             "use a different --output-dir")
     existing_plan = archive / "plan.json"
+    prior_plan_hash = None
     if existing_plan.exists():
         try:
             prior_plan = json.loads(existing_plan.read_text(encoding="utf-8"))
         except Exception:
             prior_plan = {}
-        if isinstance(prior_plan, dict) and prior_plan.get(
-                "protocol_sha256") not in (None, plan["protocol_sha256"]):
-            raise BenchmarkRunError(
-                f"{archive} holds a plan for a different "
-                "protocol/models; use a different --output-dir")
+        if isinstance(prior_plan, dict):
+            prior_plan_hash = prior_plan.get("protocol_sha256")
+            if prior_plan_hash not in (None, *accepted_hashes):
+                raise BenchmarkRunError(
+                    f"{archive} holds a plan for a different "
+                    "protocol/models; use a different --output-dir")
     archive.mkdir(parents=True, exist_ok=True)
-    _write_json(archive / "plan.json", plan)
+    # Preserve a legacy-hash plan.json as provenance; only write the
+    # canonical plan when there is no compatible prior plan.
+    if prior_plan_hash is None:
+        _write_json(archive / "plan.json", plan)
     log(f"Protocol {plan['protocol_version']} "
         f"sha256={plan['protocol_sha256'][:12]}... "
         f"estimate={plan['preflight_estimate']['expected_ai_calls']:.0f} "

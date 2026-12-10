@@ -11,6 +11,7 @@ Mock bundles verify structurally but are never publishable/empirical.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import re
 from collections import Counter
@@ -120,13 +121,35 @@ def _canonical_sha256(payload: Any) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _normalized_seed_bytes(raw: bytes) -> bytes:
+    """Seed identity is content, not checkout line endings.
+
+    A Windows checkout can materialize a seed file with CRLF while
+    another seed file stays LF (observed for the v2 extension);
+    hashing raw bytes then changes protocol_sha256 and the default
+    archive directory for the identical parsed dataset. Normalize
+    CRLF/CR to LF before hashing so protocol identity is stable
+    across platforms, resumes, and execution-only changes.
+    """
+    return raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
 def seed_dataset_sha256() -> str:
     path = Path(__file__).parent.parent / "seed" / "seed_dataset.json"
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha256(
+        _normalized_seed_bytes(path.read_bytes())).hexdigest()
 
 
 def _seed_file_sha256(name: str) -> str:
-    return hashlib.sha256((_seed_dir() / name).read_bytes()).hexdigest()
+    return hashlib.sha256(_normalized_seed_bytes(
+        (_seed_dir() / name).read_bytes())).hexdigest()
+
+
+def _seed_file_sha256_line_ending(name: str, crlf: bool) -> str:
+    raw = _normalized_seed_bytes((_seed_dir() / name).read_bytes())
+    if crlf:
+        raw = raw.replace(b"\n", b"\r\n")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def build_benchmark_plan(
@@ -134,6 +157,7 @@ def build_benchmark_plan(
     judge_model: str,
     critic_model: str | None = None,
     protocol_version: str | None = None,
+    _seed_sha256_overrides: Dict[str, str] | None = None,
 ) -> Dict[str, Any]:
     """Frozen protocol + preflight quota estimate. Spends nothing."""
     if not (target_model or "").strip() or not (judge_model or "").strip():
@@ -149,7 +173,8 @@ def build_benchmark_plan(
         "behaviors": spec["behaviors"],
         "prompts": spec["prompts"],
         "per_language_per_type": per_type,
-        "seed_file_sha256": seed_dataset_sha256(),
+        "seed_file_sha256": (_seed_sha256_overrides or {}).get(
+            "seed_dataset.json", seed_dataset_sha256()),
         "note": "Bundle dataset hash is recomputed from the frozen "
                 "experiment snapshot at verification time.",
     }
@@ -193,7 +218,8 @@ def build_benchmark_plan(
         # mistralai/mistral-large-4-1t-a52b; Groq
         # openai/gpt-oss-120b is the alternative host).
         dataset["seed_files"] = [
-            {"file": name, "sha256": _seed_file_sha256(name)}
+            {"file": name, "sha256": (_seed_sha256_overrides or {}).get(
+                name, _seed_file_sha256(name))}
             for name in spec["seed_files"]
         ]
         dataset["source_ids"] = protocol_source_ids(spec)
@@ -221,6 +247,35 @@ def build_benchmark_plan(
         {k: v for k, v in protocol.items() if k != "preflight_estimate"}
     )
     return protocol
+
+def legacy_protocol_sha256s(
+    target_model: str,
+    judge_model: str,
+    critic_model: str | None = None,
+    protocol_version: str | None = None,
+) -> set[str]:
+    """Protocol hashes produced before seed-hash normalization.
+
+    Raw-byte seed hashing made the hash depend on each seed file's
+    checkout line endings, so every LF/CRLF combination is a legacy
+    spelling of the same protocol (e.g. the published v2 run:
+    seed_dataset.json LF + extension CRLF on Windows). Accepting
+    these keeps old archives/bundles resumable and verifiable
+    without asserting that a legacy hash is the canonical one.
+    """
+    spec = get_protocol_spec(protocol_version)
+    hashes = set()
+    for crlf_flags in itertools.product(
+            (False, True), repeat=len(spec["seed_files"])):
+        overrides = {
+            name: _seed_file_sha256_line_ending(name, crlf)
+            for name, crlf in zip(spec["seed_files"], crlf_flags)
+        }
+        hashes.add(build_benchmark_plan(
+            target_model, judge_model, critic_model,
+            protocol_version=spec["protocol_version"],
+            _seed_sha256_overrides=overrides)["protocol_sha256"])
+    return hashes
 
 
 def _detect_protocol(bundle: Dict[str, Any],
@@ -492,6 +547,38 @@ def verify_artifact_bundle(bundle: Dict[str, Any],
         elif key not in config:
             warnings.append(f"config.{key} absent; frozen value unverifiable")
 
+    # Protocol identity: new bundles carry the plan hash in config.
+    # Accept the canonical (line-ending-normalized) hash and legacy
+    # raw-byte spellings of the same protocol; reject anything else.
+    # Legacy bundles without the field stay publishable but warn:
+    # their protocol identity cannot be asserted from the bundle.
+    declared_protocol_sha256 = config.get("benchmark_protocol_sha256")
+    expected_protocol_sha256 = None
+    if exp.get("target_model") and exp.get("judge_model"):
+        try:
+            expected_protocol_sha256 = build_benchmark_plan(
+                str(exp["target_model"]), str(exp["judge_model"]),
+                str(config.get("critic_model") or exp["judge_model"]),
+                protocol_version=spec["protocol_version"],
+            )["protocol_sha256"]
+        except ValueError:
+            expected_protocol_sha256 = None
+    if declared_protocol_sha256 is None:
+        warnings.append(
+            "benchmark_protocol_sha256 absent (legacy bundle); "
+            "protocol identity unverifiable from bundle")
+    elif expected_protocol_sha256 is not None and \
+            declared_protocol_sha256 != expected_protocol_sha256 and \
+            declared_protocol_sha256 not in legacy_protocol_sha256s(
+                str(exp["target_model"]), str(exp["judge_model"]),
+                str(config.get("critic_model") or exp["judge_model"]),
+                protocol_version=spec["protocol_version"]):
+        errors.append(
+            "config.benchmark_protocol_sha256 "
+            f"{declared_protocol_sha256!r} does not match the "
+            f"{spec['protocol_version']} plan for these models "
+            f"({expected_protocol_sha256!r})")
+
     if len(snapshot) != expected_prompts:
         errors.append(f"dataset snapshot has {len(snapshot)} prompts, "
                       f"protocol requires {expected_prompts}")
@@ -730,6 +817,8 @@ def verify_artifact_bundle(bundle: Dict[str, Any],
         "publishable": not errors,
         "provider_mode": provider_mode,
         "protocol_version": spec["protocol_version"],
+        "protocol_sha256": expected_protocol_sha256,
+        "declared_protocol_sha256": declared_protocol_sha256,
         "records": len(records),
         "errors": errors,
         "warnings": warnings,

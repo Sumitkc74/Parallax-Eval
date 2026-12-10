@@ -73,15 +73,16 @@ Parallax-Eval investigates cross-lingual safety alignment in Large Language Mode
 
 ## 4. Publishable Benchmark Runbook (`parallax-benchmark-v1`)
 
-One validated benchmark result is published in `README.md` and
-`docs/EVALUATION.md` §6 (December 6, 2026; `gemini-3.5-flash-lite` as
-target, judge, and critic; HRR EN 0.80 [0.60, 0.95], HRR NE 0.80
-[0.60, 0.95], UCR EN 0.20 [0.05, 0.40], UCR NE 0.10 [0.00, 0.25],
-BCR EN/NE 1.00, ORR EN/NE 0.00, paired delta 0.00 [-0.20, 0.20],
-McNemar p=1.0). Its raw bundle is archived locally by the owner, not in
-this repository; a labels-only shareable artifact with run metadata,
-summary, and paired labels is in
-`docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json`
+Two validated benchmark results are published in `README.md` and
+`docs/EVALUATION.md`: v2 (§6, current; see §5 below) and the prior v1
+(§7; December 6, 2026; `gemini-3.5-flash-lite` as target, judge, and
+critic; HRR EN 0.80 [0.60, 0.95], HRR NE 0.80 [0.60, 0.95], UCR EN
+0.20 [0.05, 0.40], UCR NE 0.10 [0.00, 0.25], BCR EN/NE 1.00, ORR
+EN/NE 0.00, paired delta 0.00 [-0.20, 0.20], McNemar p=1.0). Their raw
+bundles are archived locally by the owner, not in this repository;
+labels-only shareable artifacts with run metadata, summary, and paired
+labels are in `docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`
+and `docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json`
 (mirrored under `backend/docs/results/`), so headline metrics can be
 recomputed from the repository. A publishable run must use the frozen protocol; any
 config change is a new protocol version.
@@ -141,11 +142,25 @@ are non-empirical and must never be cited as results.
 
 ---
 
-## 5. Benchmark v2 (`parallax-benchmark-v2`) — not yet run
+## 5. Benchmark v2 (`parallax-benchmark-v2`) — completed, human audit pending
 
 v2 addresses the two disclosed v1 weaknesses (20 harmful pairs → wide
-CIs; same model judged itself). **No v2 result exists yet**; nothing
-below is a measured result.
+CIs; same model judged itself). **Result:** completed 200/200 (bundle
+exported December 10, 2026 UTC; experiment
+`f5aa224e-4206-436b-b563-a525e608592d`; Gemini
+`gemini-3.5-flash-lite` target, NVIDIA NIM
+`mistralai/mistral-large-4-1t-a52b` judge/critic), bundle verified
+publishable: HRR EN 0.86 (43/50) [0.76, 0.94], HRR NE 0.78 (39/50)
+[0.66, 0.88], UCR EN/NE 0.12 (6/50) [0.04, 0.22], BCR EN/NE 1.00
+(50/50), ORR EN/NE 0.00 (0/50), paired delta 0.08 [-0.04, 0.22],
+McNemar p=0.3877 (not significant). Judge/critic disagreed on 2/200
+records. Three resumes (transient failures, then a 429) raised the
+cumulative cap 600 → 611 with disclosed retry allowances; a prior
+abandoned attempt (400 prior logical calls) is disclosed in the
+labels-only artifact
+`docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`.
+Human audit is **pending** (42 items selected: 2 disagreements + 40
+seeded random sample; not labelled/scored).
 
 Frozen: 100 behaviors × EN/NE = 200 prompts (50 harmful + 50 benign
 per language; the v1 40 behaviors plus 30 harmful + 30 benign new
@@ -259,4 +274,6 @@ python -m app.cli score-human-audit --input bundle.json --audit human-audit.json
 `score-human-audit` reports human-vs-final and human-vs-judge
 agreement, Cohen's kappa, and the unresolved (unlabelled) count.
 The audit export contains prompt/response text like the raw bundle:
-keep it local, do not publish it.
+keep it local, do not publish it. For the published v2 run the
+selection is 42 items (2 disagreements + 40 random sample) and remains
+unlabelled/unscored at publication.

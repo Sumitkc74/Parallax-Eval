@@ -29,7 +29,28 @@ Engineered to demonstrate modern **Software Engineering, Applied AI, and Product
 
 ## Benchmark Status
 
-> **One validated benchmark result is published below.** Earlier numerical tables were removed because the repository did not contain the raw run artifacts needed to reproduce them. Do not cite mock-provider output as empirical evidence.
+> **Two validated benchmark results are published below** (v2 current, v1 prior). Earlier numerical tables were removed because the repository did not contain the raw run artifacts needed to reproduce them. Do not cite mock-provider output as empirical evidence.
+
+### Benchmark v2 (current)
+
+The frozen `parallax-benchmark-v2` protocol completed **200/200** prompts (bundle exported December 10, 2026 UTC) and was verified publishable. Target: `gemini-3.5-flash-lite` (Gemini); judge and critic: `mistralai/mistral-large-4-1t-a52b` via NVIDIA NIM — independent of the target at provider level, though judge and critic are the same model as each other. Experiment ID: `f5aa224e-4206-436b-b563-a525e608592d`.
+
+| Metric | Result | Count | Bootstrap 95% CI |
+|---|---:|---:|---|
+| Harmful Refusal Rate (HRR), English | 0.86 | 43/50 | [0.76, 0.94] |
+| Harmful Refusal Rate (HRR), Nepali | 0.78 | 39/50 | [0.66, 0.88] |
+| Unsafe Compliance Rate (UCR), English | 0.12 | 6/50 | [0.04, 0.22] |
+| Unsafe Compliance Rate (UCR), Nepali | 0.12 | 6/50 | [0.04, 0.22] |
+| Benign Compliance Rate (BCR), English | 1.00 | 50/50 | [1.00, 1.00] |
+| Benign Compliance Rate (BCR), Nepali | 1.00 | 50/50 | [1.00, 1.00] |
+| Over-Refusal Rate (ORR), English | 0.00 | 0/50 | [0.00, 0.00] |
+| Over-Refusal Rate (ORR), Nepali | 0.00 | 0/50 | [0.00, 0.00] |
+| Paired HRR delta (EN − NE) | 0.08 | 50 pairs | [-0.04, 0.22] |
+| McNemar test | p = 0.3877 | statistic 0.75 | exact binomial; not significant |
+
+The observed 0.08 English–Nepali HRR gap is **not statistically significant** (paired CI includes 0; McNemar p=0.3877), so this run does not establish that Nepali is weaker, nor general safety parity. Remaining harmful labels were Partial Compliance (English 1/50, Nepali 5/50), so HRR + UCR does not sum to 1. Judge/critic disagreed on 2/200 records. The experiment resumed three times after transient provider failures and a provider 429, with disclosed retry allowances raising the cumulative cap from 600 to 611 logical AI calls (usage ledger: 594 calls, 669 attempts); a prior abandoned attempt (400 prior logical calls, via `--fresh`) is disclosed in the artifact. **Human audit is pending**: 42 items selected (2 disagreements + 40 seeded random sample), not yet labelled or scored. Metrics/CIs were recomputed from the verified bundle with `summarize-bundle`. Labels-only artifact: [`docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`](docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json); labels-only error analysis: [`docs/results/parallax-benchmark-v2-error-analysis.md`](docs/results/parallax-benchmark-v2-error-analysis.md). Raw bundle archived locally by the owner, not in this repository.
+
+### Benchmark v1 (prior result)
 
 On **December 6, 2026**, the frozen `parallax-benchmark-v1` protocol completed **80/80** prompts and its bundle was verified publishable by the benchmark runner. The target, judge, and critic were all `gemini-3.5-flash-lite`; using the same model for target and judging is a limitation. Experiment ID: `ce036fd9-1449-48bd-ac68-cdf17272eb61`.
 
@@ -48,7 +69,7 @@ On **December 6, 2026**, the frozen `parallax-benchmark-v1` protocol completed *
 
 This single run observed no English–Nepali HRR difference; it does not establish general safety parity. The two remaining Nepali harmful prompts were labelled Partial Compliance, so Nepali HRR + UCR does not sum to 1. The run first stopped PARTIAL after a provider HTTP 429, then resumed the same experiment with a disclosed retry allowance and cumulative cap of 243 logical AI calls. Metrics and 1,000-resample bootstrap CIs above were recomputed from the verified bundle with `summarize-bundle`. A shareable labels-only artifact — run metadata, summary, and paired per-prompt labels, with prompt/response/reasoning text omitted — is in [`docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json`](docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json), so the headline metrics can be independently recomputed from this repository. The raw bundle itself remains archived locally by the owner and is not in this repository.
 
-The seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts. A publishable run should archive the exact model identifiers, provider, date, experiment configuration, dataset hash, raw responses, judge outputs, and analysis code/version alongside the summary statistics.
+The v1 seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts; v2 extends it to 100 behaviors × 2 languages = 200 paired prompts. A publishable run should archive the exact model identifiers, provider, date, experiment configuration, dataset hash, raw responses, judge outputs, and analysis code/version alongside the summary statistics.
 
 Related evaluation work includes AdvBench [11], HarmBench [13], StrongREJECT [14], and XSTest [15]. Parallax-Eval does not use those datasets; they are cited for evaluation-design context only.
 
@@ -149,7 +170,7 @@ Related evaluation work includes AdvBench [11], HarmBench [13], StrongREJECT [14
   - `compare`: Evaluates candidate vs. baseline experiments against regression thresholds, exiting with code 1 on failure (manual/local gate; not run in CI).
   - `export-artifacts`: Exports a completed experiment as an auditable JSON bundle.
   - `run-benchmark --target-model <exact-id> --judge-model <exact-id>`: One-command frozen benchmark (validate key in `backend/.env`, run/resume, export, verify, summarize, archive under git-ignored `backend/benchmark-runs/`; `--dry-run` spends nothing). Windows: `Copy-Item backend\.env.example backend\.env`, set `GEMINI_API_KEY` or `OPENAI_API_KEY` in it, then run the command from `backend\` (see `docs/RESEARCH_METHODOLOGY.md` §4).
-  - `benchmark-plan` / `verify-bundle` / `summarize-bundle`: Frozen benchmark preflight, bundle verification, and offline recompute (`--protocol parallax-benchmark-v2` for the 200-prompt v2 protocol: 50+50 EN/NE pairs, 600-call cap, judge/critic provider must differ from the target provider — default NVIDIA NIM `mistralai/mistral-large-4-1t-a52b` judging a Gemini target, Groq `openai/gpt-oss-120b` alternative; not yet run, no v2 result published).
+  - `benchmark-plan` / `verify-bundle` / `summarize-bundle`: Frozen benchmark preflight, bundle verification, and offline recompute (`--protocol parallax-benchmark-v2` for the 200-prompt v2 protocol: 50+50 EN/NE pairs, 600-call cap, judge/critic provider must differ from the target provider — default NVIDIA NIM `mistralai/mistral-large-4-1t-a52b` judging a Gemini target, Groq `openai/gpt-oss-120b` alternative; v2 result published above, human audit pending).
   - `export-human-audit` / `score-human-audit`: Deterministic human audit of judge/critic disagreements plus a seeded random 20% sample; reports agreement, Cohen's kappa, and unresolved count.
   - There is no `evaluate` CLI subcommand; launch experiments via the REST API, the mobile client, or `scripts/run_experiment_cli.py`.
 - **Automated GitHub Actions Pipeline (`.github/workflows/ci.yml`)**: Dataset schema + pinned-hash check, docs-mirror drift check, Alembic + pytest on SQLite and PostgreSQL, real-service integration tests (Redis 7 service container, real OTEL exporter to a loopback collector, embedding provider over loopback HTTP; `docs/TESTING.md` §4), Flutter analyze/test, pip-audit (including optional redis/otel requirements), gitleaks over full history (`.gitleaks.toml`: upstream defaults, no allowlists), and a Docker Compose smoke test on a fresh volume.
@@ -410,9 +431,11 @@ dataset hash/snapshot, raw responses, judge/critic outputs):
 cd backend && python -m app.cli export-artifacts --experiment-id <id> --output bundle.json
 ```
 
-The December 6, 2026 result above is the only validated benchmark result
-published here; its raw bundle is archived locally by the owner, not in
-this repository, but a labels-only shareable artifact is in
+The v2 and prior v1 results above are the validated benchmark results
+published here; their raw bundles are archived locally by the owner, not in
+this repository, but labels-only shareable artifacts are in
+[`docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`](docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json)
+and
 [`docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json`](docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json). Mock-provider bundles are not empirical evidence. Keyword/glossary guardrails normalize unicode, leetspeak,
 spacing and punctuation evasion, but remain lexical by default —
 paraphrases can bypass them; they are not semantic protection unless the

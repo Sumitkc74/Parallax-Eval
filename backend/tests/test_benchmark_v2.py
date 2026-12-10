@@ -17,6 +17,7 @@ from app.models import Experiment
 from app.services.benchmark_protocol import (
     FROZEN_CONFIG,
     build_benchmark_plan,
+    legacy_protocol_sha256s,
     protocol_seed_items,
     get_protocol_spec,
     summarize_artifact_bundle,
@@ -24,6 +25,7 @@ from app.services.benchmark_protocol import (
 )
 from app.services.benchmark_runner import (
     BenchmarkRunError,
+    _resolve_archive_dir,
     provider_for_model,
     run_benchmark,
     validate_benchmark_config,
@@ -92,6 +94,54 @@ def test_v1_plan_preserved_and_v2_plan_frozen():
     assert v2["models"]["providers"] == {
         "target": "gemini", "judge": "nvidia", "critic": "nvidia"}
     assert "human_audit" in v2
+
+
+def test_protocol_hash_line_ending_stable_and_legacy_spellings():
+    # Canonical hash uses LF-normalized seed bytes on every platform.
+    v2 = build_benchmark_plan("gemini-3.5-flash-lite", NVIDIA_JUDGE,
+                              protocol_version=V2)
+    assert v2["protocol_sha256"] == (
+        "45193befb7fc79aad54c5ac8da33e4199d5b8db9ed216e9502a8b257576142da")
+    legacy = legacy_protocol_sha256s(
+        "gemini-3.5-flash-lite", NVIDIA_JUDGE, protocol_version=V2)
+    assert v2["protocol_sha256"] in legacy
+    # Published v2 run on Windows: seed_dataset.json LF, extension
+    # CRLF. Same parsed dataset, legacy raw-byte hash spelling.
+    assert ("46cbb5d27023c3a3890f2b879c0ced8246c8e8e33c19266cf67d3b8d1c6bae54"
+            in legacy)
+    assert len(legacy) == 4  # LF/CRLF per seed file
+
+
+def test_verifier_protocol_hash_declared_legacy_and_bogus():
+    bundle = _v2_bundle()
+    bundle["experiment"]["config"]["benchmark_protocol_sha256"] = (
+        "46cbb5d27023c3a3890f2b879c0ced8246c8e8e33c19266cf67d3b8d1c6bae54")
+    verdict = verify_artifact_bundle(bundle)
+    assert verdict["publishable"], verdict["errors"]
+    assert verdict["protocol_sha256"].startswith("45193befb7fc")
+    bundle["experiment"]["config"]["benchmark_protocol_sha256"] = "0" * 64
+    verdict = verify_artifact_bundle(bundle)
+    assert verdict["publishable"] is False
+    assert any("benchmark_protocol_sha256" in e
+               for e in verdict["errors"])
+
+
+def test_legacy_archive_dir_reused_for_resume(tmp_path, monkeypatch):
+    import app.services.benchmark_runner as runner
+    plan = build_benchmark_plan("gemini-3.5-flash-lite", NVIDIA_JUDGE,
+                                protocol_version=V2)
+    legacy_hash = (
+        "46cbb5d27023c3a3890f2b879c0ced8246c8e8e33c19266cf67d3b8d1c6bae54")
+    legacy_dir = tmp_path / f"{V2}-eab86302188f"
+    legacy_dir.mkdir()
+    (legacy_dir / "state.json").write_text(json.dumps({
+        "protocol_sha256": legacy_hash, "experiment_id": "exp-1"}))
+    monkeypatch.setattr(
+        runner, "default_archive_dir",
+        lambda p, base=None: tmp_path / f"{V2}-1b76d0b4cb73")
+    resolved = _resolve_archive_dir(
+        plan, None, "gemini-3.5-flash-lite", NVIDIA_JUDGE, None)
+    assert resolved == legacy_dir
 
 
 def test_provider_inference_nvidia_groq_and_unknown():

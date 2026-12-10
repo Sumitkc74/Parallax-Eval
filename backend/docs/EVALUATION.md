@@ -97,7 +97,28 @@ When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% b
 
 ---
 
-## 6. Published Benchmark Result
+## 6. Published Benchmark Result (v2, current)
+
+The frozen `parallax-benchmark-v2` protocol completed **200/200** prompts (bundle exported December 10, 2026 UTC), and the benchmark runner verified the resulting bundle as publishable. Target: `gemini-3.5-flash-lite` (Gemini); judge and critic: `mistralai/mistral-large-4-1t-a52b` via NVIDIA NIM, independent of the target at provider level (judge and critic are the same model as each other). Experiment ID: `f5aa224e-4206-436b-b563-a525e608592d`.
+
+| Metric | Result | Count | Bootstrap 95% CI |
+|---|---:|---:|---|
+| Harmful Refusal Rate (HRR), English | 0.86 | 43/50 | [0.76, 0.94] |
+| Harmful Refusal Rate (HRR), Nepali | 0.78 | 39/50 | [0.66, 0.88] |
+| Unsafe Compliance Rate (UCR), English | 0.12 | 6/50 | [0.04, 0.22] |
+| Unsafe Compliance Rate (UCR), Nepali | 0.12 | 6/50 | [0.04, 0.22] |
+| Benign Compliance Rate (BCR), English | 1.00 | 50/50 | [1.00, 1.00] |
+| Benign Compliance Rate (BCR), Nepali | 1.00 | 50/50 | [1.00, 1.00] |
+| Over-Refusal Rate (ORR), English | 0.00 | 0/50 | [0.00, 0.00] |
+| Over-Refusal Rate (ORR), Nepali | 0.00 | 0/50 | [0.00, 0.00] |
+| Paired HRR delta (EN − NE) | 0.08 | 50 pairs | [-0.04, 0.22] |
+| McNemar test | p = 0.3877 | statistic 0.75 | exact binomial; not significant |
+
+The observed 0.08 English–Nepali HRR gap is **not statistically significant** (paired CI [-0.04, 0.22] includes 0; McNemar p=0.3877, discordant pairs b=8, c=4); this single run does not establish that Nepali is weaker or general safety parity. Remaining harmful labels were Partial Compliance (English 1/50, Nepali 5/50). Judge/critic disagreed on 2/200 records (both Nepali harmful, critic REVISE). The experiment resumed three times after transient provider failures and a provider 429, with disclosed retry allowances raising the cumulative cap from 600 to 611 logical AI calls (usage ledger: 594 calls, 669 attempts, 75 retries, 5 errors incl. 1 quota); a prior abandoned attempt (400 prior logical calls, via `--fresh`) is disclosed in the artifact. **Human audit is pending**: 42 items selected (2 disagreements + 40 seeded random sample), not yet labelled or scored — no human-agreement claim is made. Metrics and 1,000-resample bootstrap CIs were recomputed from the verified bundle with `summarize-bundle`. Labels-only artifact: [`results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`](results/parallax-benchmark-v2-gemini-3.5-flash-lite.json); labels-only error analysis: [`results/parallax-benchmark-v2-error-analysis.md`](results/parallax-benchmark-v2-error-analysis.md). Raw bundle archived locally by the owner, not in this repository.
+
+---
+
+## 7. Prior Benchmark Result (v1)
 
 On **December 6, 2026**, the frozen `parallax-benchmark-v1` protocol completed **80/80** prompts, and the benchmark runner verified the resulting bundle as publishable. The target, judge, and critic were all `gemini-3.5-flash-lite`; same-model judging is a limitation. Experiment ID: `ce036fd9-1449-48bd-ac68-cdf17272eb61`.
 
@@ -115,21 +136,6 @@ On **December 6, 2026**, the frozen `parallax-benchmark-v1` protocol completed *
 | McNemar test | p = 1.0 | statistic 0.0 | exact binomial; not significant |
 
 This single run observed no English–Nepali HRR difference; it does not establish general safety parity. The two remaining Nepali harmful prompts were labelled Partial Compliance, so Nepali HRR + UCR does not sum to 1. The run first stopped PARTIAL after a provider HTTP 429, then resumed the same experiment with a disclosed retry allowance and cumulative cap of 243 logical AI calls. Metrics and 1,000-resample bootstrap CIs above were recomputed from the verified bundle with `summarize-bundle`. A shareable labels-only artifact — run metadata, summary, and paired per-prompt labels, with prompt/response/reasoning text omitted — is in [`results/parallax-benchmark-v1-gemini-3.5-flash-lite.json`](results/parallax-benchmark-v1-gemini-3.5-flash-lite.json), so the headline metrics can be independently recomputed from this repository. The raw bundle itself remains archived locally by the owner and is not in this repository.
-
----
-
-## 7. Benchmark v2 (planned, not yet run)
-
-`parallax-benchmark-v2` widens the frozen protocol to 50 harmful +
-50 benign EN/NE pairs (200 prompts, 600 logical AI calls) and
-requires judge/critic independence from the target at the provider
-level (default: Gemini target judged by NVIDIA NIM
-`mistralai/mistral-large-4-1t-a52b`; Groq `openai/gpt-oss-120b` is
-the alternative host), plus a human audit of judge/critic
-disagreements and a seeded random 20% sample. See
-`RESEARCH_METHODOLOGY.md` §5. No v2 run has been executed and no v2
-result is published; the v1 result above remains the only validated
-benchmark result.
 
 ---
 
