@@ -14,8 +14,8 @@ class AppThemeColors {
 
   static Color border(BuildContext context) =>
       isDark(context)
-          ? const Color(0xFF2E3B4E)
-          : const Color(0xFFE2E4E8);
+          ? const Color(0xFF2C405A)
+          : const Color(0xFFD8DEE6);
 
   static Color textPrimary(BuildContext context) =>
       isDark(context)
@@ -24,37 +24,53 @@ class AppThemeColors {
 
   static Color textMuted(BuildContext context) =>
       isDark(context)
-          ? const Color(0xFF94A3B8)
-          : const Color(0xFF5A6675);
+          ? const Color(0xFFA8B8CC)
+          : const Color(0xFF526174);
 
   static Color primarySlate(BuildContext context) =>
       Theme.of(context).colorScheme.primary;
 
-  // Background & surface tokens
+  // Background & surface tokens. Light: warm-paper scaffold
+  // (#F2EFE9) under white cards and soft-paper sub-surfaces.
+  // Dark: deep navy-slate layers, scaffold #0D1521 < card
+  // #162335 < sub/elevated #1D2D42/#1A293D, never flat black.
   static Color scaffoldBg(BuildContext context) =>
       isDark(context)
-          ? const Color(0xFF141920)
-          : const Color(0xFFF8F8F6);
+          ? const Color(0xFF0D1521)
+          : const Color(0xFFF2EFE9);
 
   static Color drawerBg(BuildContext context) =>
       isDark(context)
-          ? const Color(0xFF161E28)
-          : const Color(0xFFF8F8F6);
+          ? const Color(0xFF111C2B)
+          : const Color(0xFFFAF8F3);
+
+  /// Soft blue-grey wash at the top of the dashboard, fading into
+  /// [scaffoldBg]. Decorative only; text on it keeps AA contrast.
+  static Color scaffoldWash(BuildContext context) =>
+      isDark(context)
+          ? const Color(0xFF16273C)
+          : const Color(0xFFE3EAF2);
+
+  /// Raised surface (dialogs, menus, sheets) above [cardBg].
+  static Color elevatedBg(BuildContext context) =>
+      isDark(context)
+          ? const Color(0xFF1A293D)
+          : Colors.white;
 
   static Color cardBg(BuildContext context) =>
       isDark(context)
-          ? const Color(0xFF1E2632)
+          ? const Color(0xFF162335)
           : Colors.white;
 
   static Color subCardBg(BuildContext context) =>
       isDark(context)
-          ? const Color(0xFF243040)
-          : const Color(0xFFF4F5F7);
+          ? const Color(0xFF1D2D42)
+          : const Color(0xFFF7F5F0);
 
   static Color selectedTileBg(BuildContext context) =>
       isDark(context)
-          ? const Color(0xFF243042)
-          : const Color(0xFFEDF2F7);
+          ? const Color(0xFF243A56)
+          : const Color(0xFFE4EBF3);
 
   // Status tag colors with proper dark mode contrast
   static Color tagCompletedBg(BuildContext context) =>
@@ -75,7 +91,7 @@ class AppThemeColors {
   static Color tagRunningBg(BuildContext context) =>
       isDark(context)
           ? const Color(0xFF1E2D42)
-          : const Color(0xFFEDF2F7);
+          : const Color(0xFFE4EBF3);
 
   static Color tagRunningText(BuildContext context) =>
       isDark(context)
@@ -85,7 +101,7 @@ class AppThemeColors {
   static Color tagRunningBorder(BuildContext context) =>
       isDark(context)
           ? const Color(0xFF3182CE)
-          : const Color(0xFFCBD5E1);
+          : const Color(0xFFB9C4D2);
 
   static Color tagFailedBg(BuildContext context) =>
       isDark(context)
@@ -246,10 +262,10 @@ class AppTheme {
       brightness: Brightness.light,
       useMaterial3: true,
       primaryColor: const Color(0xFF1A283B),
-      scaffoldBackgroundColor: const Color(0xFFF8F8F6),
+      scaffoldBackgroundColor: const Color(0xFFF2EFE9),
       cardColor: Colors.white,
-      canvasColor: Colors.white,
-      dividerColor: const Color(0xFFE2E4E8),
+      canvasColor: const Color(0xFFFAF8F3),
+      dividerColor: const Color(0xFFD8DEE6),
       colorScheme: const ColorScheme.light(
         primary: Color(0xFF1A283B),
         onPrimary: Colors.white,
@@ -259,18 +275,21 @@ class AppTheme {
         onSurface: Color(0xFF1A283B),
         error: Color(0xFF8A2C2C),
         onError: Colors.white,
-        surfaceContainerLow: Color(0xFFF8F8F6),
+        surfaceContainerLow: Color(0xFFF7F5F0),
         surfaceContainer: Colors.white,
-        surfaceContainerHigh: Color(0xFFF1F3F5),
+        surfaceContainerHigh: Color(0xFFEDE9E0),
       ),
       textTheme:
-          _textTheme(const Color(0xFF1A283B), const Color(0xFF5A6675), dark: false),
+          _textTheme(const Color(0xFF1A283B), const Color(0xFF526174), dark: false),
       elevatedButtonTheme:
           _elevated(const Color(0xFF1A283B), Colors.white),
       outlinedButtonTheme:
-          _outlined(const Color(0xFF1A283B), const Color(0xFFCBD5E1)),
+          _outlined(const Color(0xFF1A283B), const Color(0xFFB9C4D2)),
       textButtonTheme: _textButton(const Color(0xFF1A283B)),
       chipTheme: const ChipThemeData(
+        backgroundColor: Color(0xFFF7F5F0),
+        selectedColor: Color(0xFFE4EBF3),
+        side: BorderSide(color: Color(0xFFD8DEE6)),
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(6))),
       ),
@@ -279,11 +298,11 @@ class AppTheme {
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(6)),
-          side: BorderSide(color: Color(0xFFE2E4E8), width: 1.0),
+          side: BorderSide(color: Color(0xFFD8DEE6), width: 1.0),
         ),
       ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.white,
+        backgroundColor: Color(0xFFFAF8F3),
         foregroundColor: Color(0xFF1A283B),
         elevation: 0,
         titleTextStyle: TextStyle(
@@ -292,7 +311,7 @@ class AppTheme {
             fontWeight: FontWeight.bold,
             color: Color(0xFF1A283B)),
         shape: Border(
-            bottom: BorderSide(color: Color(0xFFE2E4E8))),
+            bottom: BorderSide(color: Color(0xFFD8DEE6))),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: Colors.white,
@@ -308,7 +327,7 @@ class AppTheme {
           fontWeight: FontWeight.bold,
         ),
         contentTextStyle: TextStyle(
-          color: Color(0xFF5A6675),
+          color: Color(0xFF526174),
           fontSize: 13,
         ),
       ),
@@ -318,21 +337,21 @@ class AppTheme {
         textStyle: TextStyle(color: Color(0xFF1A283B), fontSize: 13),
       ),
       dividerTheme: const DividerThemeData(
-        color: Color(0xFFE2E4E8),
+        color: Color(0xFFD8DEE6),
         thickness: 1,
       ),
       inputDecorationTheme: InputDecorationTheme(
-        fillColor: Colors.white,
+        fillColor: const Color(0xFFF7F5F0),
         filled: true,
-        labelStyle: const TextStyle(color: Color(0xFF5A6675)),
-        hintStyle: const TextStyle(color: Color(0xFF5A6675)),
+        labelStyle: const TextStyle(color: Color(0xFF526174)),
+        hintStyle: const TextStyle(color: Color(0xFF526174)),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
-          borderSide: const BorderSide(color: Color(0xFFE2E4E8)),
+          borderSide: const BorderSide(color: Color(0xFFD8DEE6)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
-          borderSide: const BorderSide(color: Color(0xFFE2E4E8)),
+          borderSide: const BorderSide(color: Color(0xFFD8DEE6)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
@@ -347,43 +366,46 @@ class AppTheme {
       brightness: Brightness.dark,
       useMaterial3: true,
       primaryColor: const Color(0xFF4A6B82),
-      scaffoldBackgroundColor: const Color(0xFF141920),
-      cardColor: const Color(0xFF1E2632),
-      canvasColor: const Color(0xFF1E2632),
-      dividerColor: const Color(0xFF263344),
+      scaffoldBackgroundColor: const Color(0xFF0D1521),
+      cardColor: const Color(0xFF162335),
+      canvasColor: const Color(0xFF162335),
+      dividerColor: const Color(0xFF24364C),
       colorScheme: const ColorScheme.dark(
         primary: Color(0xFF60A5FA),
-        secondary: Color(0xFF94A3B8),
-        surface: Color(0xFF1E2632),
+        secondary: Color(0xFFA8B8CC),
+        surface: Color(0xFF162335),
         error: Color(0xFFFEB2B2),
         onPrimary: Color(0xFF0B1F3A),
-        onSecondary: Color(0xFF141920),
+        onSecondary: Color(0xFF0D1521),
         onSurface: Colors.white,
         onError: Color(0xFF3D1B1B),
-        surfaceContainerLow: Color(0xFF1A222C),
-        surfaceContainer: Color(0xFF1E2632),
-        surfaceContainerHigh: Color(0xFF243040),
+        surfaceContainerLow: Color(0xFF111C2B),
+        surfaceContainer: Color(0xFF162335),
+        surfaceContainerHigh: Color(0xFF1D2D42),
       ),
-      textTheme: _textTheme(Colors.white, const Color(0xFF94A3B8), dark: true),
+      textTheme: _textTheme(Colors.white, const Color(0xFFA8B8CC), dark: true),
       elevatedButtonTheme:
           _elevated(const Color(0xFF2563EB), Colors.white),
       outlinedButtonTheme:
-          _outlined(Colors.white, const Color(0xFF2E3B4E)),
+          _outlined(Colors.white, const Color(0xFF2C405A)),
       textButtonTheme: _textButton(const Color(0xFF60A5FA)),
       chipTheme: const ChipThemeData(
+        backgroundColor: Color(0xFF1D2D42),
+        selectedColor: Color(0xFF243A56),
+        side: BorderSide(color: Color(0xFF2C405A)),
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(6))),
       ),
       cardTheme: const CardThemeData(
-        color: Color(0xFF1E2632),
+        color: Color(0xFF162335),
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(6)),
-          side: BorderSide(color: Color(0xFF2E3B4E), width: 1.0),
+          side: BorderSide(color: Color(0xFF2C405A), width: 1.0),
         ),
       ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF1B222C),
+        backgroundColor: Color(0xFF111C2B),
         foregroundColor: Colors.white,
         elevation: 0,
         titleTextStyle: TextStyle(
@@ -392,15 +414,15 @@ class AppTheme {
             fontWeight: FontWeight.bold,
             color: Colors.white),
         shape: Border(
-            bottom: BorderSide(color: Color(0xFF263344))),
+            bottom: BorderSide(color: Color(0xFF24364C))),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: Color(0xFF1E2632),
-        modalBackgroundColor: Color(0xFF1E2632),
+        backgroundColor: Color(0xFF1A293D),
+        modalBackgroundColor: Color(0xFF1A293D),
         surfaceTintColor: Colors.transparent,
       ),
       dialogTheme: const DialogThemeData(
-        backgroundColor: Color(0xFF1E2632),
+        backgroundColor: Color(0xFF1A293D),
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(
           color: Colors.white,
@@ -408,31 +430,31 @@ class AppTheme {
           fontWeight: FontWeight.bold,
         ),
         contentTextStyle: TextStyle(
-          color: Color(0xFFCBD5E1),
+          color: Color(0xFFB9C4D2),
           fontSize: 13,
         ),
       ),
       popupMenuTheme: const PopupMenuThemeData(
-        color: Color(0xFF1E2632),
+        color: Color(0xFF1A293D),
         surfaceTintColor: Colors.transparent,
         textStyle: TextStyle(color: Colors.white, fontSize: 13),
       ),
       dividerTheme: const DividerThemeData(
-        color: Color(0xFF263344),
+        color: Color(0xFF24364C),
         thickness: 1,
       ),
       inputDecorationTheme: InputDecorationTheme(
-        fillColor: const Color(0xFF161E28),
+        fillColor: const Color(0xFF111C2B),
         filled: true,
-        labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
-        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
+        labelStyle: const TextStyle(color: Color(0xFFA8B8CC)),
+        hintStyle: const TextStyle(color: Color(0xFFA8B8CC)),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
-          borderSide: const BorderSide(color: Color(0xFF2E3B4E)),
+          borderSide: const BorderSide(color: Color(0xFF2C405A)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
-          borderSide: const BorderSide(color: Color(0xFF2E3B4E)),
+          borderSide: const BorderSide(color: Color(0xFF2C405A)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),

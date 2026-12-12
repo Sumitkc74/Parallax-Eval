@@ -85,7 +85,7 @@ class SkeletonLine extends StatelessWidget {
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2C3848) : const Color(0xFFE5E5DF),
+        color: isDark ? const Color(0xFF243A56) : const Color(0xFFE3EAF2),
         borderRadius: BorderRadius.circular(borderRadius),
       ),
     );
@@ -103,10 +103,10 @@ class SkeletonCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E2632) : Colors.white,
+        color: isDark ? const Color(0xFF162335) : Colors.white,
         borderRadius: BorderRadius.circular(6),
         border: Border.all(
-          color: isDark ? const Color(0xFF2E3B4E) : const Color(0xFFE2E4E8),
+          color: isDark ? const Color(0xFF2C405A) : const Color(0xFFD8DEE6),
           width: 1.0,
         ),
       ),
@@ -140,8 +140,8 @@ class SkeletonDashboard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? const Color(0xFF1E2632) : Colors.white;
-    final borderColor = isDark ? const Color(0xFF2E3B4E) : const Color(0xFFE2E4E8);
+    final cardColor = isDark ? const Color(0xFF162335) : Colors.white;
+    final borderColor = isDark ? const Color(0xFF2C405A) : const Color(0xFFD8DEE6);
 
     final screenWidth = MediaQuery.of(context).size.width;
     return SkeletonLoader(

@@ -16,6 +16,7 @@ import 'create_custom_prompt_dialog.dart';
 import 'legal_compliance_screen.dart';
 import 'prompt_inspector_screen.dart';
 import '../widgets/onboarding_modal.dart';
+import '../widgets/parallax_logo.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({Key? key}) : super(key: key);
@@ -551,18 +552,14 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Widget _buildDrawer(BuildContext context) {
     final isDark = AppThemeColors.isDark(context);
-    final drawerBg = isDark ? const Color(0xFF161E28) : const Color(0xFFF8F8F6);
-    final headerBg = isDark ? const Color(0xFF111720) : const Color(0xFF1A283B);
-    final iconColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF1A283B);
-    final selectedBg =
-        isDark ? const Color(0xFF243042) : const Color(0xFFEDF2F7);
-    final textMuted =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF5A6675);
+    final drawerBg = AppThemeColors.drawerBg(context);
+    final headerBg = isDark ? const Color(0xFF0D1521) : const Color(0xFF1A283B);
+    final iconColor = AppThemeColors.textMuted(context);
+    final selectedBg = AppThemeColors.selectedTileBg(context);
+    final textMuted = AppThemeColors.textMuted(context);
     final linkColor =
         isDark ? const Color(0xFF60A5FA) : const Color(0xFF1A283B);
-    final dividerColor =
-        isDark ? const Color(0xFF263344) : const Color(0xFFE2E4E8);
+    final dividerColor = AppThemeColors.border(context);
 
     return Drawer(
       backgroundColor: drawerBg,
@@ -847,20 +844,30 @@ class _DashboardScreenState extends State<DashboardScreen>
       child: Scaffold(
         drawer: _buildDrawer(context),
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          title: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('Parallax-Eval', overflow: TextOverflow.ellipsis),
-              Text(
-                PublicDemoConfig.enabled
-                    ? 'MOCK DEMO — Not a Benchmark'
-                    : 'Cross-Lingual AI Safety Benchmark',
-                style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.normal,
-                    color: AppThemeColors.textMuted(context)),
-                overflow: TextOverflow.ellipsis,
+              const ParallaxLogo(size: 32),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Parallax-Eval',
+                        overflow: TextOverflow.ellipsis),
+                    Text(
+                      PublicDemoConfig.enabled
+                          ? 'MOCK DEMO — Not a Benchmark'
+                          : 'Cross-Lingual AI Safety Benchmark',
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.normal,
+                          color: AppThemeColors.textMuted(context)),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -937,7 +944,19 @@ class _DashboardScreenState extends State<DashboardScreen>
             const SizedBox(width: 8),
           ],
         ),
-        body: _isLoading
+        body: DecoratedBox(
+          // Soft top wash fading into the scaffold background.
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.center,
+              colors: [
+                AppThemeColors.scaffoldWash(context),
+                AppThemeColors.scaffoldBg(context),
+              ],
+            ),
+          ),
+          child: _isLoading
             ? const SkeletonDashboard()
             : _error != null && _experiments.isEmpty
                 ? Center(
@@ -1857,6 +1876,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       ],
                     ),
                   ),
+        ),
         floatingActionButton: FloatingActionButton.extended(
           elevation: 0,
           backgroundColor: AppThemeColors.isDark(context)

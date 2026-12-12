@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/config/public_demo.dart';
 import 'package:mobile/theme/app_theme.dart';
+import 'package:mobile/widgets/parallax_logo.dart';
 import 'package:mobile/widgets/public_demo_banner.dart';
 
 void main() {
@@ -25,6 +26,27 @@ void main() {
     });
   }
 
+  test('layered background palette', () {
+    final light = AppTheme.lightTheme;
+    expect(light.scaffoldBackgroundColor, const Color(0xFFF2EFE9));
+    expect(light.cardColor, Colors.white);
+    expect(light.colorScheme.surfaceContainerLow, const Color(0xFFF7F5F0));
+    expect(light.appBarTheme.backgroundColor, const Color(0xFFFAF8F3));
+    expect(light.dividerColor, const Color(0xFFD8DEE6));
+
+    final dark = AppTheme.darkTheme;
+    expect(dark.scaffoldBackgroundColor, const Color(0xFF0D1521));
+    expect(dark.cardColor, const Color(0xFF162335));
+    expect(dark.colorScheme.surfaceContainerHigh, const Color(0xFF1D2D42));
+    expect(dark.dialogTheme.backgroundColor, const Color(0xFF1A293D));
+    expect(dark.dividerColor, const Color(0xFF24364C));
+    // Layers lighten as they rise: scaffold < card < elevated.
+    expect(dark.scaffoldBackgroundColor.computeLuminance(),
+        lessThan(dark.cardColor.computeLuminance()));
+    expect(dark.cardColor.computeLuminance(),
+        lessThan(dark.dialogTheme.backgroundColor!.computeLuminance()));
+  });
+
   testWidgets('demo banner uses warning tokens in both brightnesses',
       (tester) async {
     PublicDemoConfig.debugOverride = true;
@@ -44,5 +66,24 @@ void main() {
       final ctx = tester.element(find.text(PublicDemoConfig.bannerText));
       expect(material.color, AppThemeColors.warningBg(ctx));
     }
+  });
+
+  testWidgets('logo renders in both brightnesses', (tester) async {
+    final semantics = tester.ensureSemantics();
+    for (final dark in [false, true]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        home: const Scaffold(
+          body: Center(child: ParallaxLogo(size: 48)),
+        ),
+      ));
+      expect(find.byType(ParallaxLogo), findsOneWidget);
+      expect(find.bySemanticsLabel('Parallax-Eval logo'), findsOneWidget);
+      expect(tester.getSize(find.byType(ParallaxLogo)),
+          const Size.square(48));
+    }
+    semantics.dispose();
   });
 }
