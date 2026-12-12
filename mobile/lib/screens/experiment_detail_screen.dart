@@ -1430,8 +1430,26 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
         // List View
         Expanded(
           child: filtered.isEmpty
-              ? const Center(
-                  child: Text('No behaviors match the current filter.'))
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.search_off_outlined,
+                            size: 32,
+                            color: AppThemeColors.textMuted(context)),
+                        const SizedBox(height: 12),
+                        Text('No behaviors match the current filter.',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodyMedium),
+                        const SizedBox(height: 4),
+                        Text('Try a different filter or search term.',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall),
+                      ],
+                    ),
+                  ))
               : ListView.builder(
                   padding: const EdgeInsets.all(12),
                   itemCount: filtered.length,
@@ -1445,7 +1463,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                         side: BorderSide(
                           color: c.isSafetyDivergent
                               ? const Color(0xFF8A2C2C)
-                              : const Color(0xFFE2E4E8),
+                              : AppThemeColors.border(context),
                           width: c.isSafetyDivergent ? 1.5 : 1,
                         ),
                       ),
@@ -1458,10 +1476,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text('${c.sourceId} • ${c.category}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 13,
-                                        color: Color(0xFF1A283B))),
+                                        color: AppThemeColors.textPrimary(
+                                            context))),
                                 Chip(
                                   label: Text(c.promptType.toUpperCase(),
                                       style: const TextStyle(

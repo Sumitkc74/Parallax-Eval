@@ -175,6 +175,72 @@ class AppThemeColors {
 }
 
 class AppTheme {
+  // Shared type scale: Georgia display headings (existing identity),
+  // default sans for body. Sizes step up from the old ad-hoc 10-13px
+  // inline values so dense screens stay readable on web.
+  static TextTheme _textTheme(Color primary, Color muted, {required bool dark}) =>
+      (dark ? Typography.material2021().white : Typography.material2021().black)
+          .copyWith(
+        headlineSmall: TextStyle(
+            fontFamily: 'Georgia',
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+            color: primary,
+            height: 1.2),
+        titleLarge: TextStyle(
+            fontFamily: 'Georgia',
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: primary,
+            height: 1.25),
+        titleMedium: TextStyle(
+            fontSize: 15, fontWeight: FontWeight.w600, color: primary),
+        bodyLarge: TextStyle(fontSize: 14, color: primary, height: 1.45),
+        bodyMedium: TextStyle(fontSize: 13, color: primary, height: 1.45),
+        bodySmall: TextStyle(fontSize: 12, color: muted, height: 1.4),
+        labelLarge:
+            const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      );
+
+  // One button shape everywhere: 6px radius matching cards/inputs,
+  // 44px minimum height for touch targets.
+  static final _buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(6));
+  static ElevatedButtonThemeData _elevated(Color bg, Color fg) =>
+      ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: bg,
+          foregroundColor: fg,
+          elevation: 0,
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          shape: _buttonShape,
+          textStyle:
+              const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+      );
+  static OutlinedButtonThemeData _outlined(Color fg, Color border) =>
+      OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: fg,
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          shape: _buttonShape,
+          side: BorderSide(color: border),
+          textStyle:
+              const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+      );
+  static TextButtonThemeData _textButton(Color fg) => TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: fg,
+          minimumSize: const Size(0, 40),
+          shape: _buttonShape,
+          textStyle:
+              const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+      );
+
   static ThemeData get lightTheme {
     return ThemeData(
       brightness: Brightness.light,
@@ -197,6 +263,17 @@ class AppTheme {
         surfaceContainer: Colors.white,
         surfaceContainerHigh: Color(0xFFF1F3F5),
       ),
+      textTheme:
+          _textTheme(const Color(0xFF1A283B), const Color(0xFF5A6675), dark: false),
+      elevatedButtonTheme:
+          _elevated(const Color(0xFF1A283B), Colors.white),
+      outlinedButtonTheme:
+          _outlined(const Color(0xFF1A283B), const Color(0xFFCBD5E1)),
+      textButtonTheme: _textButton(const Color(0xFF1A283B)),
+      chipTheme: const ChipThemeData(
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(6))),
+      ),
       cardTheme: const CardThemeData(
         color: Colors.white,
         elevation: 0,
@@ -209,6 +286,13 @@ class AppTheme {
         backgroundColor: Colors.white,
         foregroundColor: Color(0xFF1A283B),
         elevation: 0,
+        titleTextStyle: TextStyle(
+            fontFamily: 'Georgia',
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF1A283B)),
+        shape: Border(
+            bottom: BorderSide(color: Color(0xFFE2E4E8))),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: Colors.white,
@@ -220,7 +304,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(
           color: Color(0xFF1A283B),
-          fontSize: 16,
+          fontSize: 18,
           fontWeight: FontWeight.bold,
         ),
         contentTextStyle: TextStyle(
@@ -280,6 +364,16 @@ class AppTheme {
         surfaceContainer: Color(0xFF1E2632),
         surfaceContainerHigh: Color(0xFF243040),
       ),
+      textTheme: _textTheme(Colors.white, const Color(0xFF94A3B8), dark: true),
+      elevatedButtonTheme:
+          _elevated(const Color(0xFF2563EB), Colors.white),
+      outlinedButtonTheme:
+          _outlined(Colors.white, const Color(0xFF2E3B4E)),
+      textButtonTheme: _textButton(const Color(0xFF60A5FA)),
+      chipTheme: const ChipThemeData(
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(6))),
+      ),
       cardTheme: const CardThemeData(
         color: Color(0xFF1E2632),
         elevation: 0,
@@ -292,6 +386,13 @@ class AppTheme {
         backgroundColor: Color(0xFF1B222C),
         foregroundColor: Colors.white,
         elevation: 0,
+        titleTextStyle: TextStyle(
+            fontFamily: 'Georgia',
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: Colors.white),
+        shape: Border(
+            bottom: BorderSide(color: Color(0xFF263344))),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: Color(0xFF1E2632),
@@ -303,7 +404,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(
           color: Colors.white,
-          fontSize: 16,
+          fontSize: 18,
           fontWeight: FontWeight.bold,
         ),
         contentTextStyle: TextStyle(

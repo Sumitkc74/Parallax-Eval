@@ -143,9 +143,13 @@ class SkeletonDashboard extends StatelessWidget {
     final cardColor = isDark ? const Color(0xFF1E2632) : Colors.white;
     final borderColor = isDark ? const Color(0xFF2E3B4E) : const Color(0xFFE2E4E8);
 
+    final screenWidth = MediaQuery.of(context).size.width;
     return SkeletonLoader(
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.symmetric(
+          horizontal: screenWidth > 1152 ? (screenWidth - 1120) / 2 : 16,
+          vertical: 20,
+        ),
         children: [
           // Backend Status Placeholder
           Container(

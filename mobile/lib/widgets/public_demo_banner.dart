@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../config/public_demo.dart';
+import '../theme/app_theme.dart';
 
 /// Persistent banner shown above every route (including dialogs, which
 /// render inside the Navigator below this banner) in public-demo mode.
@@ -11,20 +12,21 @@ class PublicDemoBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!PublicDemoConfig.enabled) return const SizedBox.shrink();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Material(
-      color: isDark ? const Color(0xFF7D5518) : const Color(0xFFFFF3CD),
+      color: AppThemeColors.warningBg(context),
+      shape: Border(
+          bottom: BorderSide(color: AppThemeColors.warningBorder(context))),
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(
                 Icons.science_outlined,
                 size: 16,
-                color: isDark ? Colors.white : const Color(0xFF664D03),
+                color: AppThemeColors.warningText(context),
               ),
               const SizedBox(width: 8),
               Flexible(
@@ -32,9 +34,10 @@ class PublicDemoBanner extends StatelessWidget {
                   PublicDemoConfig.bannerText,
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.bold,
-                    color: isDark ? Colors.white : const Color(0xFF664D03),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
+                    color: AppThemeColors.warningText(context),
                   ),
                 ),
               ),

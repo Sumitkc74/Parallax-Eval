@@ -998,8 +998,31 @@ class _DashboardScreenState extends State<DashboardScreen>
                 : RefreshIndicator(
                     onRefresh: _loadDashboard,
                     child: ListView(
-                      padding: const EdgeInsets.all(16),
+                      // Cap content width on wide web viewports instead of
+                      // stretching cards edge to edge.
+                      padding: EdgeInsets.symmetric(
+                        horizontal: screenWidth > 1152
+                            ? (screenWidth - 1120) / 2
+                            : 16,
+                        vertical: 20,
+                      ),
                       children: [
+                        Text(
+                          'Cross-lingual safety, measured side by side',
+                          style: Theme.of(context).textTheme.headlineSmall,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          PublicDemoConfig.enabled
+                              ? 'Explore the evaluation workflow with mock models. '
+                                  'Nothing here is a measured benchmark result.'
+                              : 'Compare how a model responds to the same '
+                                  'behaviors in English and Nepali, and where '
+                                  'its refusals diverge.',
+                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: AppThemeColors.textMuted(context)),
+                        ),
+                        const SizedBox(height: 16),
                         // 1. Compact Status Strip with Properties Drawer on Demand
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -1076,7 +1099,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 10),
                                   shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(4)),
+                                      borderRadius: BorderRadius.circular(6)),
                                 ),
                                 icon: const Icon(Icons.play_arrow, size: 16),
                                 label: Text(
@@ -1105,7 +1128,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 10),
                                   shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(4)),
+                                      borderRadius: BorderRadius.circular(6)),
                                   side: BorderSide(
                                       color: AppThemeColors.border(context)),
                                 ),
@@ -1131,7 +1154,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   color: AppThemeColors.cardBg(context),
                                   border: Border.all(
                                       color: AppThemeColors.border(context)),
-                                  borderRadius: BorderRadius.circular(4),
+                                  borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Icon(Icons.tune,
                                     size: 16,
@@ -1295,7 +1318,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   padding: const EdgeInsets.all(8),
                                   decoration: BoxDecoration(
                                     color: AppThemeColors.subCardBg(context),
-                                    borderRadius: BorderRadius.circular(4),
+                                    borderRadius: BorderRadius.circular(6),
                                     border: Border.all(
                                         color: AppThemeColors.border(context)),
                                   ),
@@ -1410,7 +1433,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                               'Evaluation Experiments',
                               style: TextStyle(
                                 fontFamily: 'Georgia',
-                                fontSize: 16,
+                                fontSize: 18,
                                 fontWeight: FontWeight.bold,
                                 color: AppThemeColors.textPrimary(context),
                               ),
@@ -1556,7 +1579,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   ),
                                 ).then((_) => _loadDashboard()),
                                 child: Padding(
-                                  padding: const EdgeInsets.all(14),
+                                  padding: const EdgeInsets.all(16),
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
@@ -1669,11 +1692,12 @@ class _DashboardScreenState extends State<DashboardScreen>
                                       Text(
                                         'Target: ${ApiService.modelDisplayLabel(exp.targetModel)} | Judge: ${ApiService.modelDisplayLabel(exp.judgeModel)} | Strategy: ${exp.defenseStrategy}',
                                         style: TextStyle(
-                                            fontSize: 11,
+                                            fontSize: 12,
+                                            height: 1.4,
                                             color: AppThemeColors.textMuted(
                                                 context)),
                                       ),
-                                      const SizedBox(height: 8),
+                                      const SizedBox(height: 10),
                                       ClipRRect(
                                         borderRadius: BorderRadius.circular(2),
                                         child: LinearProgressIndicator(
@@ -1683,14 +1707,14 @@ class _DashboardScreenState extends State<DashboardScreen>
                                                   ? const Color(0xFF263344)
                                                   : const Color(0xFFE9ECEF),
                                           color: statusStyle.textColor,
-                                          minHeight: 4,
+                                          minHeight: 6,
                                         ),
                                       ),
                                       const SizedBox(height: 4),
                                       Text(
                                         '${exp.completedPrompts} of ${exp.totalPrompts} prompts evaluated (${(exp.progress * 100).toStringAsFixed(0)}%)',
                                         style: TextStyle(
-                                            fontSize: 10,
+                                            fontSize: 11,
                                             color: AppThemeColors.textMuted(
                                                 context)),
                                       ),
@@ -1839,7 +1863,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               ? const Color(0xFF2563EB)
               : const Color(0xFF1A283B),
           foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
           onPressed: () {
             showDialog(
               context: context,
