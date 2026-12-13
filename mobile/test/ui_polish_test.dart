@@ -82,7 +82,7 @@ void main() {
       expect(find.byType(ParallaxLogo), findsOneWidget);
       expect(find.bySemanticsLabel('Parallax-Eval logo'), findsOneWidget);
       expect(tester.getSize(find.byType(ParallaxLogo)),
-          const Size.square(48));
+          const Size(48 * 138 / 103, 48));
     }
     semantics.dispose();
   });

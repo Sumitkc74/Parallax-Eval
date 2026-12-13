@@ -27,9 +27,9 @@ void main() {
     // After toggle: must be Dark mode
     final BuildContext darkCtx = tester.element(find.byType(DashboardScreen));
     expect(AppThemeColors.isDark(darkCtx), isTrue);
-    expect(AppThemeColors.cardBg(darkCtx), const Color(0xFF1E2632));
-    expect(AppThemeColors.scaffoldBg(darkCtx), const Color(0xFF141920));
-    expect(AppThemeColors.subCardBg(darkCtx), const Color(0xFF243040));
+    expect(AppThemeColors.cardBg(darkCtx), const Color(0xFF162335));
+    expect(AppThemeColors.scaffoldBg(darkCtx), const Color(0xFF0D1521));
+    expect(AppThemeColors.subCardBg(darkCtx), const Color(0xFF1D2D42));
 
     // Verify all container boxes on dashboard have updated dark backgrounds
     final containers = tester.widgetList<Container>(find.byType(Container));
@@ -37,7 +37,7 @@ void main() {
     for (final c in containers) {
       if (c.decoration is BoxDecoration) {
         final box = c.decoration as BoxDecoration;
-        if (box.color == const Color(0xFF1E2632) || box.color == const Color(0xFF243040)) {
+        if (box.color == const Color(0xFF162335) || box.color == const Color(0xFF1D2D42)) {
           darkCardCount++;
         }
       }

@@ -1,4 +1,4 @@
-<img src="docs/assets/logo.svg" alt="Parallax-Eval logo" width="72" height="72">
+<img src="docs/assets/logo.svg" alt="Parallax-Eval logo" width="96" height="72">
 
 # Parallax-Eval
 ### Full-Stack Cross-Lingual English–Nepali LLM Safety Evaluation Platform

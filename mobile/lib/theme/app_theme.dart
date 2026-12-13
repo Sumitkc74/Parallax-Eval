@@ -129,7 +129,7 @@ class AppThemeColors {
   static Color orangeText(BuildContext context) =>
       isDark(context)
           ? const Color(0xFFF59E0B)
-          : const Color(0xFFB45309);
+          : const Color(0xFFA84E08);
 
   static Color deepOrangeText(BuildContext context) =>
       isDark(context)
