@@ -12,8 +12,11 @@ case "$PARALLAX_API_URL" in
   *) echo "PARALLAX_API_URL must be https://<host>/api/v1" >&2; exit 1 ;;
 esac
 
+# Pinned to the CI Flutter version (.github/workflows/ci.yml), like
+# Dockerfile.demo: floating `stable` drift broke CI before and
+# pubspec.lock requires Flutter >=3.44 / Dart >=3.12. Bump together.
 if [ ! -x flutter/bin/flutter ]; then
-  git clone --depth 1 -b stable https://github.com/flutter/flutter.git flutter
+  git clone --depth 1 -b 3.50.1 https://github.com/flutter/flutter.git flutter
 fi
 export PATH="$PWD/flutter/bin:$PATH"
 flutter config --enable-web

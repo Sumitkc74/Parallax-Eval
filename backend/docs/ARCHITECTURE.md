@@ -12,6 +12,18 @@ The platform provides:
 - **Full-stack observability** with distributed request correlation (`X-Request-ID`), structured logging, and Prometheus metrics.
 - **Cross-lingual parity statistics** (HRR, UCR, BCR, ORR, Deltas, Cohen's Kappa, and multi-class Confusion Matrices).
 
+The Flutter client (mobile + web) carries the Parallax-Eval mark — two
+offset rounded cards, English **A** on indigo (`#4F46E5`) and Nepali **अ**
+on teal (`#0D9488`), with a check badge (`docs/assets/logo.svg`,
+`mobile/assets/logo.svg`, `mobile/lib/widgets/parallax_logo.dart`) — over
+a warm-paper light palette (scaffold `#F2EFE9`, slate primary `#1A283B`)
+and a deep navy-slate dark palette (scaffold `#0D1521`, card `#162335`)
+from `mobile/lib/theme/app_theme.dart`. A separate unauthenticated
+**mock-only** public demo mode (`PUBLIC_DEMO_MODE`, default-deny routing,
+no provider keys accepted, ephemeral storage, shared in-process rate
+limits) is documented in `DEPLOYMENT.md` §12; it is not a benchmark and
+no live demo URL is published yet.
+
 ---
 
 ## 2. High-Level Architecture Diagram

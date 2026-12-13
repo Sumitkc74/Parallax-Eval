@@ -277,3 +277,17 @@ The audit export contains prompt/response text like the raw bundle:
 keep it local, do not publish it. For the published v2 run the
 selection is 42 items (2 disagreements + 40 random sample) and remains
 unlabelled/unscored at publication.
+
+---
+
+## 6. Benchmark v3 — draft only (not final, not registered)
+
+A v3 preregistration draft lives at
+`docs/research/benchmark-v3-preregistration.md`. It is **not final and
+not registered**: it becomes a registered preregistration only when
+timestamped in a public, immutable location before any v3 data
+collection. No v3 run has been performed, and the v3 dataset draft is
+not wired into the seed loader, any frozen protocol, or the runner and
+is not published. Until registration and a completed, verified run,
+benchmark v2 (§5) remains the current result and v1 (§4) the prior
+result; nothing v3 may be cited as a finding.

@@ -348,6 +348,10 @@ debug override for a LAN backend.
 
 ## 12. Public portfolio demo (mock-only)
 
+**Status: not yet deployed.** No live demo URL is published in this
+repository; the steps below are the owner's deploy path, and the URL is
+added to the portfolio only after the deployed service is verified.
+
 The public demo is a separate, unauthenticated, **mock-only** mode for
 portfolio visitors. It is not a benchmark and never calls a real
 provider: the UI carries a persistent "MOCK DEMO — Not a benchmark"

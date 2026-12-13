@@ -1,7 +1,21 @@
 # Public portfolio demo image: Flutter web + FastAPI in one container.
 # Mock-only by construction -- no API/provider keys are build args or
 # runtime defaults, and PUBLIC_DEMO_MODE refuses to start if any are set.
-FROM ghcr.io/cirruslabs/flutter:stable AS web-build
+# Pinned to the CI Flutter version (.github/workflows/ci.yml): floating
+# `stable` drift broke CI before, pubspec.lock requires Flutter >=3.44 /
+# Dart >=3.12, and third-party Flutter images lag releases. Clone the
+# official SDK at the exact CI tag instead. Bump together with CI and
+# scripts/build-vercel-demo.sh (guarded by test_public_demo_mode.py).
+FROM debian:bookworm-slim AS web-build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      ca-certificates curl git unzip xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 -b 3.50.1 \
+      https://github.com/flutter/flutter.git /opt/flutter
+ENV PATH="/opt/flutter/bin:$PATH"
+RUN flutter config --enable-web --no-analytics \
+    && flutter precache --web
 WORKDIR /src/mobile
 COPY mobile/ ./
 RUN flutter pub get \

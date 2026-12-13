@@ -581,3 +581,31 @@ async def test_demo_legal_text_has_demo_carveout(client: AsyncClient, demo):
         assert content.index("Public Demo Carve-Out") < content.index(
             "## 1."
         )
+
+
+def test_demo_builds_pin_ci_flutter_version():
+    """Demo web builds must use the CI-proven Flutter, not floating stable.
+
+    Floating stable drift broke CI before, pubspec.lock requires
+    Flutter >=3.44 / Dart >=3.12, and third-party Flutter images lag
+    releases -- so Dockerfile.demo and the Vercel build script clone
+    the official SDK at exactly the version CI pins.
+    """
+    import re
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[2]
+    ci = (repo / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    match = re.search(r'flutter-version:\s*"([0-9]+\.[0-9]+\.[0-9]+)"', ci)
+    assert match, "CI flutter-version pin not found"
+    version = match.group(1)
+
+    dockerfile = (repo / "Dockerfile.demo").read_text(encoding="utf-8")
+    assert f"git clone --depth 1 -b {version}" in dockerfile
+    assert "cirruslabs/flutter:stable" not in dockerfile
+
+    script = (repo / "scripts/build-vercel-demo.sh").read_text(
+        encoding="utf-8"
+    )
+    assert f"git clone --depth 1 -b {version}" in script
+    assert "-b stable" not in script

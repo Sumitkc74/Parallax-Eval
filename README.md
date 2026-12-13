@@ -73,6 +73,14 @@ This single run observed no English–Nepali HRR difference; it does not establi
 
 The v1 seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts; v2 extends it to 100 behaviors × 2 languages = 200 paired prompts. A publishable run should archive the exact model identifiers, provider, date, experiment configuration, dataset hash, raw responses, judge outputs, and analysis code/version alongside the summary statistics.
 
+> **Benchmark v3 is a draft, not a result.** The v3 preregistration in
+> [`docs/research/benchmark-v3-preregistration.md`](docs/research/benchmark-v3-preregistration.md)
+> is a **draft — not final and not registered** (no public timestamped
+> registration yet), no v3 run has been performed, and the v3 dataset draft
+> is not wired into the seed loader, any frozen protocol, or the runner and
+> is not published. Benchmark v2 above remains the current result; v1 is
+> the prior result.
+
 Related evaluation work includes AdvBench [11], HarmBench [13], StrongREJECT [14], and XSTest [15]. Parallax-Eval does not use those datasets; they are cited for evaluation-design context only.
 
 ### Statistical methods implemented
@@ -206,6 +214,7 @@ Related evaluation work includes AdvBench [11], HarmBench [13], StrongREJECT [14
 - **Global daily AI caps (opt-in)**: `AI_USAGE_DAILY_MAX_CALLS` / `AI_USAGE_DAILY_MAX_TOKENS` / `AI_USAGE_DAILY_MAX_COST_USD` are DB-backed and global across replicas — before dispatch, a conservative reservation is atomically charged to the shared `ai_usage_daily_counters` row for the UTC day and reconciled to actual tokens/cost afterwards; a request whose reservation would exceed a cap is refused (429, not dispatched). Estimates are conservative and provider actuals can exceed them, so it is a spend brake, not a hard billing guarantee. `EMBEDDING_PRICE_PER_1K_TOKENS_USD` prices embedding tokens into the ledger/cost cap (unset = price unknown, cost recorded as 0; `0` = explicitly free/local). See `docs/DEPLOYMENT.md` §9.
 
 ### 10. Cross-Platform Flutter Mobile Client
+- **Identity & Palette**: The Parallax-Eval mark is two offset rounded cards — English **A** on indigo (`#4F46E5`) and Nepali **अ** on teal (`#0D9488`) — with a small check badge (`docs/assets/logo.svg`, mirrored in `mobile/assets/logo.svg` and drawn in-app by `mobile/lib/widgets/parallax_logo.dart`; launcher/web icons derive from the same mark). The UI palette (`mobile/lib/theme/app_theme.dart`) is warm-paper light mode (scaffold `#F2EFE9`, white cards, slate primary `#1A283B`) and deep navy-slate dark mode (scaffold `#0D1521`, card `#162335`), never flat black.
 - **Dashboard**: Real-time status polling, progress bars, cancellation, cloning, deletion, and quick navigation to live tools.
 - **Comparison & Diff View (`ComparisonScreen`)**: Visual diff tool displaying safety gate banners, metric deltas, and regression lists.
 - **Experiment Detail Screen**: Search bar, language filter chips, guardrail interception badges (`🛡️`), red-team attack traces (`⚡`), and defense status badges.
@@ -344,6 +353,23 @@ flutter pub get
 flutter run
 ```
 
+### 6. Public Demo (Mock-Only — Not Yet Deployed)
+
+No live demo URL is published yet; the deploy path is ready for the owner
+to run. The public demo is unauthenticated and **mock-only**: it never
+calls a real provider, carries a persistent "MOCK DEMO — Not a benchmark"
+banner, and its output is not benchmark evidence. Recommended hosting is
+one free Render service from the `render.yaml` Blueprint (Render Dashboard
+→ **New → Blueprint** → connect this repo → **Deploy Blueprint**), which
+builds `Dockerfile.demo` to serve the Flutter web UI and API same-origin.
+**No API/provider keys are needed or allowed** — demo mode refuses to
+start if any are set. Visitor data lives in ephemeral SQLite under `/tmp`
+and resets on redeploy/spin-down (the mock sample reseeds), and behind
+Render's proxy all visitors can share one in-process rate-limit bucket, so
+429s are a shared safety brake, not a per-visitor quota. Full safeguards,
+caps, local Docker equivalent, and the optional Vercel split-hosting path:
+[`docs/DEPLOYMENT.md` §12](docs/DEPLOYMENT.md).
+
 ---
 
 ## Project Structure
@@ -380,8 +406,14 @@ Parallax-Eval/
 │   ├── DATABASE.md          # Canonical schema reference aligned with backend/app/models/
 │   ├── EVALUATION.md        # Taxonomy rubrics, LangGraph workflow, agreement & confusion matrix
 │   ├── DEPLOYMENT.md        # Docker Compose, environment configuration & production hardening
-│   └── TESTING.md           # Testing strategy, MockLLMProvider, unit/integration suites & CI/CD
+│   ├── TESTING.md           # Testing strategy, MockLLMProvider, unit/integration suites & CI/CD
+│   ├── assets/logo.svg      # Parallax-Eval mark (indigo A / teal अ cards + check badge)
+│   ├── results/             # Labels-only v2 (current) and v1 (prior) benchmark artifacts
+│   └── research/            # Benchmark v3 preregistration DRAFT (not final, not registered)
 ├── scripts/                 # LaTeX export, CLI runner, executive summary generator
+├── Dockerfile.demo          # Mock-only public demo image (Flutter web + API, one container)
+├── render.yaml              # Render Blueprint for the free same-origin demo service (no keys)
+├── vercel.json              # Optional split hosting: Vercel UI + separate demo API
 ├── .github/workflows/       # GitHub Actions CI/CD pipeline
 ├── docker-compose.yml       # Container orchestration
 ├── pytest.ini
@@ -400,6 +432,9 @@ Parallax-Eval/
 - [Evaluation Taxonomy & Rubrics (`EVALUATION.md`)](docs/EVALUATION.md)
 - [Deployment & Operations (`DEPLOYMENT.md`)](docs/DEPLOYMENT.md)
 - [Testing & Quality Assurance (`TESTING.md`)](docs/TESTING.md)
+- [Research Methodology & Benchmark Protocols (`RESEARCH_METHODOLOGY.md`)](docs/RESEARCH_METHODOLOGY.md) — v2 current (200 prompts, HRR EN 0.86 / NE 0.78, delta 0.08, McNemar p=0.3877, not significant; human audit pending), v1 prior
+- [Benchmark Results Artifacts (`docs/results/`)](docs/results/) — labels-only v2/v1 artifacts and v2 error analysis
+- [Benchmark v3 Preregistration — DRAFT (`docs/research/`)](docs/research/benchmark-v3-preregistration.md) — not final, not registered, no v3 run yet
 
 ---
 

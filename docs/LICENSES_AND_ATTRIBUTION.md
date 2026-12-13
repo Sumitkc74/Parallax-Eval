@@ -67,8 +67,8 @@ Self-assessed review of image, vector, and typography assets:
    - **License**: MIT License.
    - **Usage**: Standard iOS icon glyphs bundled with the `cupertino_icons` package.
 3. **Application Icons & Favicons**:
-   - All launcher icons in `mobile/android`, `mobile/ios`, and `mobile/web` are generated from standard geometric vector shapes or the official open-source Flutter default template.
-   - **Proprietary Trademarks**: No copyrighted logos, registered corporate trademarks, or unlicensed photographic assets are stored in this codebase.
+   - The Parallax-Eval logo (`docs/assets/logo.svg`, mirrored in `mobile/assets/logo.svg`) is the project's own mark: two offset rounded cards — English **A** on indigo (`#4F46E5`) and Nepali **अ** on teal (`#0D9488`) — with a check badge. Launcher icons in `mobile/android`, `mobile/ios`, and `mobile/web` derive from this mark, not from the Flutter default template.
+   - **Proprietary Trademarks**: No third-party copyrighted logos, registered corporate trademarks, or unlicensed photographic assets are stored in this codebase.
 
 ---
 
