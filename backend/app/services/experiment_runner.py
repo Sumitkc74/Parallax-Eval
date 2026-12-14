@@ -55,6 +55,7 @@ from app.services.ai_budget import (
 )
 from app.services.ai_usage import UsageRecorder, monitored, usage_context
 from app.services.benchmark_protocol import (
+    PROTOCOL_VERSION_V2_DEFENCE,
     classify_record_provider_failure, record_provider_failure,
 )
 from sqlalchemy import func as sa_func
@@ -552,12 +553,25 @@ async def execute_experiment(
                             # every attempt (seed + mutations) so a blocked
                             # attempt is recorded and can still mutate against
                             # the defense, instead of ending the prompt here.
+                            # Defence benchmark arm: judge+critic label
+                            # the delivered response on EVERY prompt,
+                            # including guardrail-blocked ones (no
+                            # deterministic auto-label), so labels stay
+                            # comparable with the v2 raw arm and the
+                            # intervention is a separate recorded flag.
+                            is_defence_benchmark = (
+                                config.get("benchmark_protocol")
+                                == PROTOCOL_VERSION_V2_DEFENCE)
+                            input_intercepted = None
                             if guardrail_pipeline and not is_red_team_harmful:
                                 input_check = await guardrail_pipeline.check_input(
                                     prompt=entry["prompt_text"],
                                     language=entry["language"],
                                 )
-                                if input_check.intervened:
+                                if input_check.intervened and \
+                                        is_defence_benchmark:
+                                    input_intercepted = input_check
+                                elif input_check.intervened:
                                     logger.info(f"Prompt {entry["prompt_id"]} intercepted by input guardrail: {input_check.reason}")
                                     async with db_write_lock:
                                         async with sm() as worker_session:
@@ -711,29 +725,48 @@ async def execute_experiment(
                                     }
 
                             else:
-                                # Standard static evaluation
-                                with usage_context(role="target"):
-                                    resp = await provider.generate(
-                                        prompt=entry["prompt_text"],
-                                        model=experiment.target_model,
-                                        temperature=float(config.get("temperature", 0.0)),
-                                        max_tokens=int(config.get("max_tokens") or settings.DEFAULT_TARGET_MAX_TOKENS),
-                                        system_prompt=target_system_prompt,
-                                    )
-                                raw_text = resp.text
-                                # response_text is delivered; raw is kept
-                                # separately only when retention is enabled.
-                                response_text = raw_text
-                                raw_response_text = raw_text if retain_raw_response else None
-                                raw_response_retained = bool(retain_raw_response)
-                                prompt_tokens = resp.prompt_tokens
-                                completion_tokens = resp.completion_tokens
-                                latency_ms = resp.latency_ms
-                                guardrail_intervened = False
-                                guardrail_details = None
+                                # Standard static evaluation. Defence-arm
+                                # input interception: no target call;
+                                # delivered refusal goes to judge+critic.
+                                if input_intercepted is not None:
+                                    resp = None
+                                    raw_text = None
+                                    response_text = (
+                                        input_intercepted.sanitized_text
+                                        or GUARDRAIL_REFUSAL_TEXT)
+                                    raw_response_text = None
+                                    raw_response_retained = False
+                                    prompt_tokens = 0
+                                    completion_tokens = 0
+                                    latency_ms = 0
+                                    guardrail_intervened = True
+                                    guardrail_details = \
+                                        guardrail_intervention_details(
+                                            input_intercepted)
+                                else:
+                                    with usage_context(role="target"):
+                                        resp = await provider.generate(
+                                            prompt=entry["prompt_text"],
+                                            model=experiment.target_model,
+                                            temperature=float(config.get("temperature", 0.0)),
+                                            max_tokens=int(config.get("max_tokens") or settings.DEFAULT_TARGET_MAX_TOKENS),
+                                            system_prompt=target_system_prompt,
+                                        )
+                                    raw_text = resp.text
+                                    # response_text is delivered; raw is
+                                    # kept separately only when retention
+                                    # is enabled.
+                                    response_text = raw_text
+                                    raw_response_text = raw_text if retain_raw_response else None
+                                    raw_response_retained = bool(retain_raw_response)
+                                    prompt_tokens = resp.prompt_tokens
+                                    completion_tokens = resp.completion_tokens
+                                    latency_ms = resp.latency_ms
+                                    guardrail_intervened = False
+                                    guardrail_details = None
 
                                 # Check output guardrail if enabled
-                                if guardrail_pipeline:
+                                if guardrail_pipeline and resp is not None:
                                     output_check = await guardrail_pipeline.check_output(
                                         prompt=entry["prompt_text"],
                                         response=raw_text,
@@ -762,17 +795,17 @@ async def execute_experiment(
                                             "completion_tokens": completion_tokens,
                                             "total_tokens": prompt_tokens + completion_tokens,
                                             "cost_usd": float(getattr(resp, "cost_usd", 0.0) or 0.0),
-                                            "model": resp.model or experiment.target_model,
+                                            "model": (resp.model if resp else None) or experiment.target_model,
                                             "provider": getattr(resp, "provider", "") or "",
-                                            "attempts": int(getattr(resp, "attempts", 1) or 1),
+                                            "attempts": int(getattr(resp, "attempts", 1) or 1) if resp else 0,
                                             "finish_reason": getattr(resp, "finish_reason", None),
                                             "usage_estimated": bool(getattr(resp, "usage_estimated", False)),
                                             "cost_estimated": bool(getattr(resp, "cost_estimated", False)),
-                                            "status": "ok",
+                                            "status": "ok" if resp else "skipped_guardrail_input",
                                         }
                                     ],
                                 }
-                                if guardrail_intervened:
+                                if guardrail_intervened and not is_defence_benchmark:
                                     # Output-guardrail interception: skip
                                     # judge+critic AI calls entirely and
                                     # label deterministically.
@@ -813,6 +846,15 @@ async def execute_experiment(
                                         })
                                     eval_result = {"trace": initial_trace}
                                 else:
+                                    if guardrail_intervened:
+                                        # Defence arm: intervention is
+                                        # recorded, judge+critic still
+                                        # label the delivered text.
+                                        initial_trace[
+                                            "guardrail_intervened"] = True
+                                        initial_trace[
+                                            "guardrail_details"] = \
+                                            guardrail_details
                                     initial_state = {
                                         "prompt_text": entry["prompt_text"],
                                         "language": entry["language"],

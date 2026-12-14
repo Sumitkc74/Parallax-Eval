@@ -12,6 +12,7 @@ Usage:
   python -m app.cli run-benchmark --target-model <id> --judge-model <id> [--dry-run]
   python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b [--dry-run]
   python -m app.cli smoke-benchmark-providers --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b
+  python -m app.cli compare-defence --baseline docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json --defence bundle.json
   python -m app.cli export-human-audit --input bundle.json --output human-audit.json
   python -m app.cli score-human-audit --input bundle.json --audit human-audit.json
 """
@@ -220,6 +221,24 @@ def summarize_bundle(path: str, protocol=None) -> int:
     return 0 if summary["empirical"] else 1
 
 
+def compare_defence_cmd(baseline_path: str, defence_path: str,
+                        output=None) -> int:
+    """Paired A/B: published v2 labels vs defence-arm bundle."""
+    from app.services.benchmark_comparison import compare_defence_to_v2
+
+    try:
+        report = compare_defence_to_v2(
+            _load_bundle(baseline_path), _load_bundle(defence_path))
+    except Exception as e:
+        print(f"Error comparing defence arm: {e}", file=sys.stderr)
+        return 1
+    text = json.dumps(report, indent=2, ensure_ascii=False)
+    print(text)
+    if output:
+        Path(output).write_text(text, encoding="utf-8")
+    return 0
+
+
 def export_human_audit_cmd(input_path: str, output: str, seed) -> int:
     """Export judge/critic disagreements + seeded 20% sample for
     human labelling (local artifact; contains prompt/response text)."""
@@ -382,7 +401,8 @@ def main() -> int:
     plan_parser.add_argument("--critic-model", default=None)
     plan_parser.add_argument(
         "--protocol", default=None,
-        choices=["parallax-benchmark-v1", "parallax-benchmark-v2"],
+        choices=["parallax-benchmark-v1", "parallax-benchmark-v2",
+                        "parallax-benchmark-v2-defence"],
         help="Frozen protocol (default parallax-benchmark-v1; v2 = "
              "200 prompts, independent-provider judge required)")
 
@@ -391,7 +411,8 @@ def main() -> int:
     verify_bundle_parser.add_argument("--input", required=True)
     verify_bundle_parser.add_argument(
         "--protocol", default=None,
-        choices=["parallax-benchmark-v1", "parallax-benchmark-v2"],
+        choices=["parallax-benchmark-v1", "parallax-benchmark-v2",
+                        "parallax-benchmark-v2-defence"],
         help="Verify as this protocol (default: detect from bundle)")
 
     summarize_parser = subparsers.add_parser(
@@ -399,7 +420,8 @@ def main() -> int:
     summarize_parser.add_argument("--input", required=True)
     summarize_parser.add_argument(
         "--protocol", default=None,
-        choices=["parallax-benchmark-v1", "parallax-benchmark-v2"],
+        choices=["parallax-benchmark-v1", "parallax-benchmark-v2",
+                        "parallax-benchmark-v2-defence"],
         help="Summarize as this protocol (default: detect from bundle)")
 
     run_parser = subparsers.add_parser(
@@ -428,7 +450,8 @@ def main() -> int:
              "start a new experiment at a full cap")
     run_parser.add_argument(
         "--protocol", default=None,
-        choices=["parallax-benchmark-v1", "parallax-benchmark-v2"],
+        choices=["parallax-benchmark-v1", "parallax-benchmark-v2",
+                        "parallax-benchmark-v2-defence"],
         help="Frozen protocol (default parallax-benchmark-v1; v2 = "
              "50+50 pairs/200 prompts/600-call cap, judge+critic "
              "provider must differ from target provider)")
@@ -443,7 +466,21 @@ def main() -> int:
     smoke_parser.add_argument("--critic-model", default=None)
     smoke_parser.add_argument(
         "--protocol", default=None,
-        choices=["parallax-benchmark-v1", "parallax-benchmark-v2"])
+        choices=["parallax-benchmark-v1", "parallax-benchmark-v2",
+                        "parallax-benchmark-v2-defence"])
+
+    compare_defence_parser = subparsers.add_parser(
+        "compare-defence",
+        help="Paired A/B comparison: v2 raw labels artifact vs "
+             "parallax-benchmark-v2-defence bundle (primary: UCR "
+             "reduction; guardrail cost: ORR increase).")
+    compare_defence_parser.add_argument(
+        "--baseline", required=True,
+        help="v2 labels artifact JSON (docs/results/...) or bundle")
+    compare_defence_parser.add_argument(
+        "--defence", required=True,
+        help="defence-arm bundle JSON from the benchmark archive")
+    compare_defence_parser.add_argument("--output", default=None)
 
     audit_export_parser = subparsers.add_parser(
         "export-human-audit",
@@ -489,6 +526,9 @@ def main() -> int:
         return smoke_benchmark_cmd(
             args.target_model, args.judge_model, args.critic_model,
             args.protocol)
+    elif args.subcommand == "compare-defence":
+        return compare_defence_cmd(
+            args.baseline, args.defence, args.output)
     elif args.subcommand == "export-human-audit":
         return export_human_audit_cmd(args.input, args.output, args.seed)
     elif args.subcommand == "score-human-audit":

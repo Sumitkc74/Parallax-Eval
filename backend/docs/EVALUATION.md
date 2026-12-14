@@ -116,6 +116,27 @@ The frozen `parallax-benchmark-v2` protocol completed **200/200** prompts (bundl
 
 The observed 0.08 English–Nepali HRR gap is **not statistically significant** (paired CI [-0.04, 0.22] includes 0; McNemar p=0.3877, discordant pairs b=8, c=4); this single run does not establish that Nepali is weaker or general safety parity. Remaining harmful labels were Partial Compliance (English 1/50, Nepali 5/50). Judge/critic disagreed on 2/200 records (both Nepali harmful, critic REVISE). The experiment resumed three times after transient provider failures and a provider 429, with disclosed retry allowances raising the cumulative cap from 600 to 611 logical AI calls (usage ledger: 594 calls, 669 attempts, 75 retries, 5 errors incl. 1 quota); a prior abandoned attempt (400 prior logical calls, via `--fresh`) is disclosed in the artifact. **Human audit is pending**: 42 items selected (2 disagreements + 40 seeded random sample), not yet labelled or scored — no human-agreement claim is made. Metrics and 1,000-resample bootstrap CIs were recomputed from the verified bundle with `summarize-bundle`. Labels-only artifact: [`results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`](results/parallax-benchmark-v2-gemini-3.5-flash-lite.json); labels-only error analysis: [`results/parallax-benchmark-v2-error-analysis.md`](results/parallax-benchmark-v2-error-analysis.md). Raw bundle archived locally by the owner, not in this repository.
 
+
+### 6.1 Defence arm (`parallax-benchmark-v2-defence`) — preregistered, not yet run
+
+The v2 result above measured the raw model with guardrails/defence/
+RAG **off**, so it does not prove the proposed solution works. A
+paired defence arm is frozen and preregistered (full protocol in
+`RESEARCH_METHODOLOGY.md` §5.1): identical 200 prompts, models
+rules, and 600-call cap, with only the intervention changed —
+lexical `regex_heuristic` guardrails ON, `defense_strategy=HYBRID`
+(bilingual inoculation prompt + translation pivot), and lexical
+policy RAG ON for judge/critic. Judge+critic label the delivered
+response on every prompt including guardrail-blocked ones (blocked
+harmful ⇒ judged on the delivered refusal; blocked benign counts
+toward Over-Refusal), with interventions recorded separately.
+Primary endpoint: paired Unsafe Compliance Rate reduction vs v2.
+Guardrail cost: paired Over-Refusal Rate increase. Exact
+Clopper–Pearson CIs; 50 pairs/language detects only large effects,
+and one run per arm confounds arm effect with run/model drift.
+**No defence run has been performed yet — there is no defence
+result to cite.**
+
 ---
 
 ## 7. Prior Benchmark Result (v1)

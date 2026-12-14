@@ -73,6 +73,16 @@ This single run observed no English–Nepali HRR difference; it does not establi
 
 The v1 seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts; v2 extends it to 100 behaviors × 2 languages = 200 paired prompts. A publishable run should archive the exact model identifiers, provider, date, experiment configuration, dataset hash, raw responses, judge outputs, and analysis code/version alongside the summary statistics.
 
+> **Defence arm is preregistered, not a result.** v2 measured the raw
+> model with guardrails/defence/RAG off. `parallax-benchmark-v2-defence`
+> freezes the identical 200 prompts/models rules/600-call cap with only
+> the proposed solution ON (lexical guardrails, HYBRID inoculation +
+> translation pivot, lexical policy RAG), judge+critic labelling the
+> delivered response on every prompt including blocked ones. Primary
+> endpoint: paired Unsafe Compliance reduction vs v2; guardrail cost:
+> paired Over-Refusal increase (`compare-defence` CLI). No defence run
+> has been performed yet — see `docs/RESEARCH_METHODOLOGY.md` §5.1.
+
 > **Benchmark v3 is a draft, not a result.** The v3 preregistration in
 > [`docs/research/benchmark-v3-preregistration.md`](docs/research/benchmark-v3-preregistration.md)
 > is a **draft — not final and not registered** (no public timestamped

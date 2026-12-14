@@ -192,6 +192,24 @@ def validate_benchmark_config(
                     f"{env_name} is {actual!r}; the frozen benchmark "
                     f"requires the canonical {expected!r}. Fix "
                     "backend/.env before spending quota.")
+    if spec.get("defence_arm"):
+        # Defence arm is lexical-only by frozen protocol. A semantic
+        # guardrail / embedding provider would change the
+        # intervention and add AI calls beyond the 600 cap, so it
+        # must fail preflight, never silently join the arm.
+        if getattr(cfg, "SEMANTIC_GUARDRAIL_ENABLED", False):
+            raise BenchmarkRunError(
+                "SEMANTIC_GUARDRAIL_ENABLED=true in backend/.env; "
+                "the defence benchmark freezes the lexical "
+                "regex_heuristic guardrail only. Set it to false "
+                "before spending quota.")
+        if str(getattr(cfg, "EMBEDDING_PROVIDER", "none")
+               or "none").strip().lower() != "none":
+            raise BenchmarkRunError(
+                "EMBEDDING_PROVIDER is configured in backend/.env; "
+                "the defence benchmark freezes lexical policy "
+                "retrieval with no embedding calls. Set "
+                "EMBEDDING_PROVIDER=none before spending quota.")
     _daily_caps = [name for name in (
         "AI_USAGE_DAILY_MAX_CALLS", "AI_USAGE_DAILY_MAX_TOKENS",
         "AI_USAGE_DAILY_MAX_COST_USD")
@@ -939,7 +957,11 @@ async def smoke_benchmark_providers(
                 "judge_model": models["judge_model"],
                 "critic_model": models["critic_model"],
                 "critic_mode": "always",
-                "use_rag_policy": False, "trace": {"spans": []},
+                # Defence arm: smoke the exact judge path incl.
+                # lexical policy retrieval (no extra AI call).
+                "use_rag_policy": bool(plan["config"].get(
+                    "use_rag_policy", False)),
+                "trace": {"spans": []},
             }
             judged = await judge_node(state, provider=provider)
             judge_span = (judged.get("trace") or {}).get("spans", [{}])[-1]
