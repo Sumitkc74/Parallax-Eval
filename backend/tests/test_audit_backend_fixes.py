@@ -162,6 +162,8 @@ def test_production_never_silently_mocks(monkeypatch):
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
     monkeypatch.setattr(settings, "AZURE_OPENAI_API_KEY", "")
     monkeypatch.setattr(settings, "AZURE_OPENAI_ENDPOINT", "")
+    monkeypatch.setattr(settings, "NVIDIA_API_KEY", "")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
     with pytest.raises(LLMExecutionException, match="refusing to substitute mock"):
         get_llm_provider()
     assert resolve_provider_mode() == "live"
