@@ -346,7 +346,7 @@ labels would confound the defence effect with the judge change, so
 the preregistered primary baseline is amended: **both arms are
 re-run fresh** — raw `parallax-benchmark-v2` and
 `parallax-benchmark-v2-defence` — with judge/critic
-`nvidia/mistralai/mistral-large-3-675b-instruct-2512`, same target
+`nvidia/moonshotai/kimi-k3.1-pro`, same target
 `gemini-3.5-flash-lite`, identical prompts, endpoints, labelling
 rule, and 600-call cap per arm. Primary endpoint: paired UCR
 reduction, new-judge defence vs new-judge raw baseline; guardrail
@@ -355,7 +355,7 @@ cost: paired ORR increase, as above. The published v2 result
 context only; it is no longer the defence baseline. No completed
 new-judge arm and no comparison existed when this amendment was
 recorded. `compare-defence` refuses arms whose target, judge, or
-critic models differ (provider prefixes normalized). The pending
+critic models differ (provider prefixes normalized). Correction (2026-12-16, before any run): the successor first named in this amendment, `mistralai/mistral-large-3-675b-instruct-2512`, was itself end-of-life (2026-07-23); judge/critic is `nvidia/moonshotai/kimi-k3.1-pro`, chosen from the live NIM model list and smoke-verified. The pending
 42-item human-audit sheet audits the retired-judge v2 labels; the
 new-judge arms need their own audit selection before any
 human-agreement claim.

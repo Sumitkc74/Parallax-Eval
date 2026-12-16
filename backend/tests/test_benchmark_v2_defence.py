@@ -311,7 +311,7 @@ def test_comparison_rejects_cross_judge_arms():
     # defence arm must refuse (judge change confounds the delta),
     # while the same successor judge in both arms compares cleanly.
     baseline = json.loads(BASELINE_ARTIFACT.read_text(encoding="utf-8"))
-    successor = "nvidia/mistralai/mistral-large-3-675b-instruct-2512"
+    successor = "nvidia/moonshotai/kimi-k3.1-pro"
     defence = _bundle()
     defence["experiment"]["judge_model"] = successor
     defence["experiment"]["config"]["critic_model"] = successor
@@ -326,6 +326,6 @@ def test_comparison_rejects_cross_judge_arms():
         arm["experiment"]["config"]["critic_model"] = successor
     report = compare_defence_to_v2(new_baseline, defence)
     assert report["models"]["baseline"]["judge"] == \
-        "mistralai/mistral-large-3-675b-instruct-2512"
+        "moonshotai/kimi-k3.1-pro"
     assert report["models"]["defence"]["judge"] == \
         report["models"]["baseline"]["judge"]

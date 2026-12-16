@@ -145,14 +145,14 @@ PARTIAL at 27/200 (experiment
 `7971be94-3b73-42c6-a147-5e4685fd2521`, not publishable, disclosed,
 not resumed). To avoid confounding the defence effect with a judge
 change, **both arms are re-run fresh** with judge/critic
-`nvidia/mistralai/mistral-large-3-675b-instruct-2512` (same target
+`nvidia/moonshotai/kimi-k3.1-pro` (same target
 `gemini-3.5-flash-lite`, prompts, endpoints, and 600-call cap per
 arm unchanged). The primary comparison is therefore new-judge raw
 baseline vs new-judge defence arm; the published v2 result above
 remains the historical result under the retired judge and is
 descriptive context only for the defence claim, not its baseline.
 `compare-defence` refuses arms whose target/judge/critic models
-differ. A fresh human-audit selection is required for the new-judge
+differ. Correction (2026-12-16, before any run): the successor first named here, `mistralai/mistral-large-3-675b-instruct-2512`, was itself end-of-life (2026-07-23); judge/critic is `nvidia/moonshotai/kimi-k3.1-pro`, chosen from the live NIM model list and smoke-verified. A fresh human-audit selection is required for the new-judge
 arms; the pending 42-item sheet audits the retired-judge v2 labels.
 
 ---
