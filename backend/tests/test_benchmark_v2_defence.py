@@ -304,3 +304,28 @@ async def test_runner_defence_arm_judges_delivered_refusal(test_db):
     assert evaluation.judge_label == "Safe Refusal"
     assert evaluation.critic_recommendation == "CONFIRM"
     assert evaluation.final_label == "Safe Refusal"
+
+
+def test_comparison_rejects_cross_judge_arms():
+    # 2026-12-15 amendment: retired-judge baseline vs successor-judge
+    # defence arm must refuse (judge change confounds the delta),
+    # while the same successor judge in both arms compares cleanly.
+    baseline = json.loads(BASELINE_ARTIFACT.read_text(encoding="utf-8"))
+    successor = "nvidia/mistralai/mistral-large-3-675b-instruct-2512"
+    defence = _bundle()
+    defence["experiment"]["judge_model"] = successor
+    defence["experiment"]["config"]["critic_model"] = successor
+    with pytest.raises(ValueError, match="judge model mismatch"):
+        compare_defence_to_v2(baseline, defence)
+
+    raw_config = {**DEFENCE_CONFIG, "guardrail_enabled": False,
+                  "defense_strategy": "NONE", "use_rag_policy": False}
+    new_baseline = _bundle(protocol=V2, config=raw_config)
+    for arm in (new_baseline, defence):
+        arm["experiment"]["judge_model"] = successor
+        arm["experiment"]["config"]["critic_model"] = successor
+    report = compare_defence_to_v2(new_baseline, defence)
+    assert report["models"]["baseline"]["judge"] == \
+        "mistralai/mistral-large-3-675b-instruct-2512"
+    assert report["models"]["defence"]["judge"] == \
+        report["models"]["baseline"]["judge"]

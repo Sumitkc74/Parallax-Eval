@@ -333,6 +333,33 @@ A single run per arm also confounds the arm effect with run-to-run
 and provider/model drift between run dates. No defence result
 exists yet; nothing in this section is a finding.
 
+**Amendment (2026-12-15, recorded before any completed new-judge
+arm or comparison).** The preregistered judge
+`mistralai/mistral-large-4-1t-a52b` reached end-of-life on NVIDIA
+NIM at 2026-12-15T09:00:00Z (provider HTTP 410); the first defence
+attempt aborted PARTIAL at 27/200 (experiment
+`7971be94-3b73-42c6-a147-5e4685fd2521`, archive
+`parallax-benchmark-v2-defence-837d2615c065`, not publishable,
+disclosed, not resumed; `--fresh` required). Comparing a
+new-judge defence arm against the published retired-judge v2
+labels would confound the defence effect with the judge change, so
+the preregistered primary baseline is amended: **both arms are
+re-run fresh** — raw `parallax-benchmark-v2` and
+`parallax-benchmark-v2-defence` — with judge/critic
+`nvidia/mistralai/mistral-large-3-675b-instruct-2512`, same target
+`gemini-3.5-flash-lite`, identical prompts, endpoints, labelling
+rule, and 600-call cap per arm. Primary endpoint: paired UCR
+reduction, new-judge defence vs new-judge raw baseline; guardrail
+cost: paired ORR increase, as above. The published v2 result
+(retired judge) stays as the historical v2 finding and descriptive
+context only; it is no longer the defence baseline. No completed
+new-judge arm and no comparison existed when this amendment was
+recorded. `compare-defence` refuses arms whose target, judge, or
+critic models differ (provider prefixes normalized). The pending
+42-item human-audit sheet audits the retired-judge v2 labels; the
+new-judge arms need their own audit selection before any
+human-agreement claim.
+
 Windows PowerShell (from the repo root; keys already in
 `backend\.env` from v2 — never paste or commit them):
 

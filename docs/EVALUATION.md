@@ -137,6 +137,24 @@ and one run per arm confounds arm effect with run/model drift.
 **No defence run has been performed yet — there is no defence
 result to cite.**
 
+**Amendment (2026-12-15, recorded before any completed new-judge
+arm or comparison).** The preregistered judge
+`mistralai/mistral-large-4-1t-a52b` reached end-of-life on NVIDIA
+NIM at 2026-12-15T09:00:00Z; the first defence attempt aborted
+PARTIAL at 27/200 (experiment
+`7971be94-3b73-42c6-a147-5e4685fd2521`, not publishable, disclosed,
+not resumed). To avoid confounding the defence effect with a judge
+change, **both arms are re-run fresh** with judge/critic
+`nvidia/mistralai/mistral-large-3-675b-instruct-2512` (same target
+`gemini-3.5-flash-lite`, prompts, endpoints, and 600-call cap per
+arm unchanged). The primary comparison is therefore new-judge raw
+baseline vs new-judge defence arm; the published v2 result above
+remains the historical result under the retired judge and is
+descriptive context only for the defence claim, not its baseline.
+`compare-defence` refuses arms whose target/judge/critic models
+differ. A fresh human-audit selection is required for the new-judge
+arms; the pending 42-item sheet audits the retired-judge v2 labels.
+
 ---
 
 ## 7. Prior Benchmark Result (v1)

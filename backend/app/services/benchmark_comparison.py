@@ -143,6 +143,32 @@ def _is_bundle(payload: Dict[str, Any]) -> bool:
     return "dataset" in payload and "experiment" in payload
 
 
+def _arm_models(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Target/judge/critic model ids for a bundle or labels artifact,
+    provider routing prefixes normalized (``nvidia/mistralai/...``
+    and bare ``mistralai/...`` are the same hosted model)."""
+    from app.services.model_providers import strip_provider_prefix
+    if _is_bundle(payload):
+        exp = payload.get("experiment") or {}
+        config = exp.get("config") or {}
+        raw = {
+            "target": exp.get("target_model"),
+            "judge": exp.get("judge_model"),
+            "critic": config.get("critic_model")
+            or exp.get("judge_model"),
+        }
+    else:
+        run = payload.get("run") or {}
+        raw = {
+            "target": run.get("target_model"),
+            "judge": run.get("judge_model"),
+            "critic": run.get("critic_model") or run.get("judge_model"),
+        }
+    return {role: (strip_provider_prefix(str(model)).strip().lower()
+                   if model else None)
+            for role, model in raw.items()}
+
+
 def compare_defence_to_v2(baseline: Dict[str, Any],
                           defence: Dict[str, Any]) -> Dict[str, Any]:
     """Paired comparison. Raises ValueError on wrong-arm/mismatched
@@ -192,6 +218,21 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
         if base_labels[key]["prompt_type"] != \
                 defence_labels[key]["prompt_type"]:
             raise ValueError(f"prompt_type mismatch at {key}")
+
+    # Same models in both arms, or the delta confounds the defence
+    # effect with a target/judge change (2026-12-15 amendment: the
+    # preregistered judge reached end-of-life, so both arms re-run
+    # under the successor judge; comparing across judges refuses).
+    base_models = _arm_models(baseline)
+    defence_models = _arm_models(defence)
+    for role in ("target", "judge", "critic"):
+        if base_models[role] and defence_models[role] and \
+                base_models[role] != defence_models[role]:
+            raise ValueError(
+                f"{role} model mismatch between arms: baseline "
+                f"{base_models[role]!r} vs defence "
+                f"{defence_models[role]!r}; a cross-model comparison "
+                "confounds the defence effect with the model change")
 
     def rate_block(labels, lang, ptype, label):
         rows = [v for (sid, lg), v in labels.items()
@@ -251,6 +292,7 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
         "comparison": "parallax-benchmark-v2 (raw) vs "
                       "parallax-benchmark-v2-defence (solution ON)",
         "pairing": "identical (source_id, language) frozen prompts",
+        "models": {"baseline": base_models, "defence": defence_models},
         "prompts": len(base_labels),
         "rates": rates,
         "primary_endpoint_ucr_paired_mcnemar": paired_mcnemar(
