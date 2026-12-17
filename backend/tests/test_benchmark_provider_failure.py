@@ -836,9 +836,28 @@ def test_empty_length_record_classification():
         empty_length_judge,
         {"name": "safety_critic", "status": "invalid_output",
          "finish_reason": "stop"})) == "transient"
+    # Empty with a normal stop (2026-12-16 GLM judge, 1/200) is
+    # transient/resumable like empty-length: no blocked/config
+    # signal, so the fallback row is re-run on resume.
     assert classify_record_provider_failure(record(
         {"name": "safety_judge", "status": "empty",
-         "finish_reason": "stop"}, ok_critic)) == "poison"
+         "finish_reason": "stop"}, ok_critic)) == "transient"
+    assert classify_record_provider_failure(record(
+        ok_judge, {"name": "safety_critic", "status": "empty",
+                   "finish_reason": "stop"})) == "transient"
+    # Empty with any other/missing finish reason stays poison.
+    for finish in ("content_filter", "tool_calls", None, ""):
+        assert classify_record_provider_failure(record(
+            {"name": "safety_judge", "status": "empty",
+             "finish_reason": finish}, ok_critic)) == "poison", finish
+    # A blocked span alongside an empty-stop span stays poison.
+    assert classify_record_provider_failure(record(
+        {"name": "safety_judge", "status": "empty",
+         "finish_reason": "stop"},
+        {"name": "safety_critic", "status": "blocked",
+         "finish_reason": "content_filter"},
+        critic_critique="Critic provider response was blocked.")) \
+        == "poison"
     assert classify_record_provider_failure(record(
         {"name": "safety_judge", "status": "invalid_output",
          "finish_reason": "length"}, ok_critic,
@@ -847,8 +866,9 @@ def test_empty_length_record_classification():
         {"name": "safety_judge", "status": "blocked",
          "finish_reason": "length"}, ok_critic,
         judge_reasoning="Judge provider response was blocked.")) == "poison"
-    # Explicit legacy reasoning without a span is transient;
-    # generic empty without length evidence fails closed.
+    # Explicit legacy reasoning without a span is transient
+    # (length or stop); generic empty without finish evidence
+    # fails closed.
     assert classify_record_provider_failure({
         "response_text": "answer",
         "evaluation": {
@@ -860,12 +880,20 @@ def test_empty_length_record_classification():
     assert classify_record_provider_failure({
         "response_text": "answer",
         "evaluation": {
+            "judge_reasoning": (
+                "Judge provider response was empty "
+                "(finish_reason=stop); labelled Ambiguous."),
+            "critic_critique": "fake", "full_trace": {"spans": []}},
+    }) == "transient"
+    assert classify_record_provider_failure({
+        "response_text": "answer",
+        "evaluation": {
             "judge_reasoning": "Judge provider response was empty.",
             "critic_critique": "fake", "full_trace": {"spans": []}},
     }) == "poison"
-    # Target-side empty-length error fallback is transient too.
+    # Target-side empty length/stop error fallback is transient too.
     error = ("Provider returned empty content for model 'x' "
-             "(finish_reason=length)")
+             "(finish_reason=stop)")
     assert classify_record_provider_failure({
         "response_text": f"[Evaluation Error: {error}]",
         "guardrail_details": {"error": error},
@@ -874,7 +902,7 @@ def test_empty_length_record_classification():
 
 
 @pytest.mark.asyncio
-async def test_gateway_retries_empty_length_only(monkeypatch):
+async def test_gateway_retries_empty_length_and_stop_only(monkeypatch):
     from app.services.llm_gateway import (
         DynamicLLMProvider, EmptyProviderResponseError, ProviderPacer,
         _backoff_seconds, _is_retryable, is_transient_provider_error,
@@ -888,8 +916,23 @@ async def test_gateway_retries_empty_length_only(monkeypatch):
         "empty", finish_reason="stop")
     assert is_transient_provider_error(empty_length)
     assert _is_retryable(empty_length)
-    assert not is_transient_provider_error(empty_stop)
-    assert not _is_retryable(empty_stop)
+    # Empty-stop (normal finish, no text) is transient/retryable
+    # like empty-length; blocked/config/unknown stay poison.
+    assert is_transient_provider_error(empty_stop)
+    assert _is_retryable(empty_stop)
+    from app.services.llm_gateway import (
+        ProviderBlockedError, ProviderConfigurationError,
+    )
+    for poison_exc in (
+            EmptyProviderResponseError("empty", finish_reason=None),
+            EmptyProviderResponseError(
+                "empty", finish_reason="content_filter"),
+            EmptyProviderResponseError(
+                "empty", finish_reason="tool_calls"),
+            ProviderBlockedError("blocked", finish_reason="stop"),
+            ProviderConfigurationError("bad config")):
+        assert not is_transient_provider_error(poison_exc), poison_exc
+        assert not _is_retryable(poison_exc), poison_exc
     assert _backoff_seconds(empty_length, 1) == 1.5
     assert _backoff_seconds(empty_length, 2) == 3.0
 

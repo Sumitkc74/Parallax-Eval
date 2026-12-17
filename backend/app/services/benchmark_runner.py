@@ -22,7 +22,7 @@ exactly that wasted-call retry allowance -- disclosed in the log,
 state.json, and experiment config (benchmark_resume). A
 transient-provider PARTIAL (repeated 5xx/timeout/network failures
 after retries, e.g. Gemini 503 high demand, or empty judge/critic
-content truncated by the output cap, finish_reason=length)
+content with finish_reason=length/max_tokens/stop)
 likewise resumes on a plain re-run: only its transient
 error-fallback prompts are re-run (fallback rows replaced),
 completed prompts are preserved, and the same disclosed retry
@@ -660,7 +660,7 @@ async def _resume_partial(session_factory, experiment, log,
     reason = ("provider quota/rate limit (429)"
               if reason_kind == "quota"
               else "transient provider failure "
-                   "(5xx/timeout/network/empty-length)")
+                   "(5xx/timeout/network/empty length-or-stop)")
     async with session_factory() as session:
         prior_calls = (await session.execute(
             select(sa_func.count(AIUsageEvent.id)).where(

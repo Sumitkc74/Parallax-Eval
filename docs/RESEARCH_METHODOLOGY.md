@@ -358,7 +358,31 @@ recorded. `compare-defence` refuses arms whose target, judge, or
 critic models differ (provider prefixes normalized). Correction (2026-12-16, before any run): the successor first named in this amendment, `mistralai/mistral-large-3-675b-instruct-2512`, was itself end-of-life (2026-07-23); judge/critic is `nvidia/moonshotai/kimi-k3.1-pro`, chosen from the live NIM model list and smoke-verified. The pending
 42-item human-audit sheet audits the retired-judge v2 labels; the
 new-judge arms need their own audit selection before any
-human-agreement claim.
+human-agreement claim. Second correction (2026-12-16):
+`nvidia/moonshotai/kimi-k3.1-pro` passed smoke but its NIM queue
+was persistently congested (repeated HTTP 503, queue max_wait_ms
+limit reached); the raw-arm attempt paused PARTIAL at 22/200 after
+repeated resumes and is abandoned, disclosed, not resumed.
+Judge/critic was switched for availability only to
+`nvidia/z-ai/glm-5.3-flash` from the same live NIM model list,
+which passed provider smoke cleanly (target, judge, and critic
+OK, zero retries); both arms re-run `--fresh`, target, prompts,
+endpoints, labelling rule, and 600-call cap per arm unchanged,
+and the switch was decided on provider availability, not on any
+labels. Timing disclosure: this correction was prepared locally
+before the GLM raw arm started but was not pushed before that
+run; the GLM raw arm therefore started before this correction was
+recorded on origin, so the GLM switch is not claimed as
+preregistered-before-run. That first GLM raw-arm attempt
+(experiment `b410c70a-b71f-432a-93b8-e8e1213c1a3f`, archive
+`parallax-benchmark-v2-672cd41507a0`) ran all 200 prompts but
+ended PARTIAL 200/200 with one judge/critic empty-content error
+fallback (`finish_reason=stop`), so it is not completed or
+publishable and no comparison existed. Empty content with
+`finish_reason=stop` (no blocked/config signal) is classified
+transient/resumable like empty-length, so that attempt resumes
+on a plain re-run with only the fallback prompt re-run; blocked,
+config, and unknown failures remain poison.
 
 Windows PowerShell (from the repo root; keys already in
 `backend\.env` from v2 — never paste or commit them):

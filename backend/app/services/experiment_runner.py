@@ -118,8 +118,8 @@ MAX_MISSING_KEY_ATTEMPTS = 10
 # remaining prompt. Transient failures (timeouts/5xx after
 # retries) pause PARTIAL and resume on a plain re-run;
 # blocked/invalid/other-empty judge/critic fallbacks abort as
-# poison (--fresh required); empty content truncated by the
-# output cap (finish_reason=length) is transient/resumable.
+# poison (--fresh required); empty content with
+# finish_reason=length/max_tokens/stop is transient/resumable.
 # Non-retryable provider/config errors
 # (HTTP 400/401/403/404, missing provider/key, model mismatch)
 # abort on the first one. In-flight prompts (concurrency-bounded)

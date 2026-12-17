@@ -282,9 +282,9 @@ class ProviderQuotaError(LLMExecutionException):
 # is clamped so a misconfiguration cannot create an unbounded retry loop or
 # unbounded billed calls. Backoff is capped and never slept after the final
 # attempt. Only transient failures retry: network/timeout, 408/409/425,
-# 5xx, empty content truncated by the output cap
-# (finish_reason=length / MAX_TOKENS: a reasoning model can spend the
-# whole cap before emitting text), and bare/generic 429 rate limits.
+# 5xx, empty content with finish_reason=length/max_tokens/stop
+# (cap spent on hidden reasoning, or a normal stop that emitted
+# no text), and bare/generic 429 rate limits.
 # Explicit daily/monthly quota wording and other 4xx (auth, bad
 # request, unknown model) fail immediately.
 _MAX_ATTEMPTS_CAP = 5
@@ -458,26 +458,37 @@ def is_provider_failure_error(exc: BaseException) -> bool:
         exc, (LLMExecutionException, httpx.HTTPError))
 
 
-def is_empty_length_provider_error(exc: BaseException) -> bool:
-    """Empty content because the output cap was exhausted
-    (``finish_reason=length``, Gemini ``MAX_TOKENS``).
+# Empty content with one of these finish reasons carries no
+# blocked/config signal: "length"/"max_tokens" = output cap spent
+# (e.g. hidden reasoning) before any verdict text; "stop" = the
+# provider ended the turn normally but emitted no text (observed
+# 2026-12-16, GLM judge, 1/200 prompts). Both are provider-side
+# artefacts a bounded retry / resume re-run can clear. Any other
+# finish reason (content_filter, refusal, tool_calls, missing/
+# unknown) stays poison: it may encode a block or a config fault.
+_TRANSIENT_EMPTY_FINISH_REASONS = ("length", "max_tokens", "stop")
 
-    A reasoning judge can spend the whole cap on hidden reasoning
-    and emit no verdict text; that is a retryable/transient
-    provider failure (bounded in-call retry, and the prompt is
-    re-run on benchmark resume), not poison. Other empty/blocked
-    output stays non-transient."""
+
+def is_empty_transient_provider_error(exc: BaseException) -> bool:
+    """Empty content with a transient finish reason (see above):
+    retryable in-call and re-run on benchmark resume, not poison.
+    Blocked output is a separate exception type and never matches;
+    empty output with any other/unknown finish reason does not."""
     if not isinstance(exc, EmptyProviderResponseError):
         return False
     return str(getattr(exc, "finish_reason", "") or "").strip().lower() \
-        in ("length", "max_tokens")
+        in _TRANSIENT_EMPTY_FINISH_REASONS
+
+
+# Backwards-compatible alias (name predates the empty-stop case).
+is_empty_length_provider_error = is_empty_transient_provider_error
 
 
 def is_transient_provider_error(exc: BaseException) -> bool:
     """True for provider failures that can clear on a later resume:
     HTTP 408/409/425, any provider 5xx (e.g. Gemini 503 high
     demand), timeout/network errors after retries, and empty
-    content truncated by the output cap (finish_reason=length).
+    content with finish_reason=length/max_tokens/stop.
 
     Config 4xx, quota 429 (handled separately), other
     empty/blocked output, and unknown local errors are NOT
