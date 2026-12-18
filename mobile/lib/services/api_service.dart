@@ -591,6 +591,49 @@ class ApiService {
     throw _fail('Creating experiment', response);
   }
 
+  /// Preflight estimate (creates nothing): prompt count + expected /
+  /// worst-case AI calls for a selection, via POST /experiments/estimate.
+  static Future<Map<String, dynamic>> estimateExperiment({
+    required String name,
+    required String targetModel,
+    required String judgeModel,
+    required List<String> languages,
+    required List<String> promptTypes,
+    bool guardrailEnabled = false,
+    String defenseStrategy = 'NONE',
+    String evaluationMode = 'STATIC',
+    bool useRagPolicy = false,
+    String? criticModel,
+    bool? retainRawGuardrailResponses,
+    String criticMode = CreateExperimentOptions.criticModeConditional,
+    int? maxAiCalls,
+  }) async {
+    final payload = buildCreateExperimentPayload(
+      name: name,
+      targetModel: targetModel,
+      judgeModel: judgeModel,
+      languages: languages,
+      promptTypes: promptTypes,
+      guardrailEnabled: guardrailEnabled,
+      defenseStrategy: defenseStrategy,
+      evaluationMode: evaluationMode,
+      useRagPolicy: useRagPolicy,
+      criticModel: criticModel,
+      retainRawGuardrailResponses: retainRawGuardrailResponses,
+      criticMode: criticMode,
+      maxAiCalls: maxAiCalls,
+    );
+    final response = await _post(
+      Uri.parse('$baseUrl/experiments/estimate'),
+      headers: _headers(jsonContent: true),
+      body: json.encode(payload),
+    );
+    if (response.statusCode == 200) {
+      return _decodeMap(response);
+    }
+    throw _fail('Estimating experiment', response);
+  }
+
   static Future<List<ModelResponseDetail>> getExperimentResults(
     String experimentId,
   ) async {

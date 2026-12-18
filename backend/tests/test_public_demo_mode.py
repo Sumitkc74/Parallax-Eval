@@ -306,6 +306,19 @@ async def test_demo_experiment_create_is_capped_and_mock(
 
 
 @pytest.mark.asyncio
+async def test_demo_create_rejects_cap_below_estimate(client: AsyncClient, demo):
+    # Cap preflight: cap=1 on an 8-prompt selection must be rejected
+    # before creating a public PARTIAL run.
+    resp = await client.post("/api/v1/experiments", json={
+        "name": "under-capped", "max_ai_calls": 1,
+    })
+    assert resp.status_code == 422, resp.text
+    assert "below the estimated" in resp.json()["detail"]
+    listed = (await client.get("/api/v1/experiments")).json()
+    assert all("under-capped" not in e["name"] for e in listed)
+
+
+@pytest.mark.asyncio
 async def test_demo_experiment_selection_caps(client: AsyncClient, demo):
     # Whole-dataset selection (the Flutter demo has no behavior
     # picker) is deterministically narrowed to the caps, balanced

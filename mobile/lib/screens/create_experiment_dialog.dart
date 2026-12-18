@@ -266,7 +266,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         SnackBar(
           content: const Text(
               'Please enter an experiment name to identify this safety run.'),
-          backgroundColor: AppThemeColors.errorBorder(context),
+          backgroundColor: const Color(0xFF8A2C2C),
         ),
       );
       return;
@@ -289,7 +289,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         SnackBar(
           content: const Text(
               'Please enter a target model identifier (e.g. llama3.2:3b, gpt-4o).'),
-          backgroundColor: AppThemeColors.errorBorder(context),
+          backgroundColor: const Color(0xFF8A2C2C),
         ),
       );
       return;
@@ -327,7 +327,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(validationError),
-          backgroundColor: AppThemeColors.errorBorder(context),
+          backgroundColor: const Color(0xFF8A2C2C),
         ),
       );
       return;
@@ -340,7 +340,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         SnackBar(
           content: const Text(
               'Critic model identifier must be 100 characters or fewer.'),
-          backgroundColor: AppThemeColors.errorBorder(context),
+          backgroundColor: const Color(0xFF8A2C2C),
         ),
       );
       return;
@@ -354,7 +354,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         SnackBar(
           content: const Text(
               'Max AI calls must be a positive whole number, or left blank for no cap.'),
-          backgroundColor: AppThemeColors.errorBorder(context),
+          backgroundColor: const Color(0xFF8A2C2C),
         ),
       );
       return;
@@ -373,10 +373,80 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         SnackBar(
           content: const Text(
               'Please select at least one language (EN/NE) and one prompt category.'),
-          backgroundColor: AppThemeColors.errorBorder(context),
+          backgroundColor: const Color(0xFF8A2C2C),
         ),
       );
       return;
+    }
+
+    // Cap preflight: when a cap is set, check it against the
+    // server estimate before creating anything. In the public demo
+    // an under-cap run would persist as a public PARTIAL that cannot
+    // be deleted, so it is blocked; elsewhere the user may confirm
+    // an intentional budget-capped partial run.
+    final cap = createOptions.maxAiCalls;
+    if (cap != null) {
+      try {
+        final estimate = await ApiService.estimateExperiment(
+          name: expName,
+          targetModel: target,
+          judgeModel: judge,
+          languages: languages,
+          promptTypes: promptTypes,
+          guardrailEnabled: _enableGuardrails,
+          defenseStrategy: _defenseStrategy,
+          evaluationMode: _evaluationMode,
+          useRagPolicy: createOptions.useRagPolicy,
+          criticModel: demo ? null : createOptions.criticModel,
+          retainRawGuardrailResponses:
+              createOptions.retainRawGuardrailResponses,
+          criticMode: createOptions.criticMode,
+          maxAiCalls: cap,
+        );
+        final expected =
+            (estimate['expected_ai_calls'] as num?)?.ceil() ?? 0;
+        final prompts = estimate['prompt_count'];
+        if (!mounted) return;
+        if (expected > cap) {
+          final message =
+              'Max AI calls ($cap) is below the estimated $expected '
+              'calls needed for $prompts prompts.';
+          if (demo) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('$message Raise the cap or leave it blank.'),
+                backgroundColor: const Color(0xFF8A2C2C),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+            return;
+          }
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('Cap below estimate'),
+              content: Text(
+                  '$message The run will stop early as PARTIAL when the '
+                  'cap is reached. Launch anyway?'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Launch anyway'),
+                ),
+              ],
+            ),
+          );
+          if (proceed != true || !mounted) return;
+        }
+      } catch (_) {
+        // Estimate is advisory in the UI; the backend still enforces
+        // the demo preflight and the runtime budget cap.
+        if (!mounted) return;
+      }
     }
 
     // Problem 1: Lock form and disable submit button immediately
@@ -426,7 +496,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       messenger.showSnackBar(
         SnackBar(
           content: Text('Evaluation "$expName" launched successfully.'),
-          backgroundColor: AppThemeColors.successBorder(context),
+          backgroundColor: const Color(0xFF245E43),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -440,7 +510,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(friendlyError),
-          backgroundColor: AppThemeColors.errorBorder(context),
+          backgroundColor: const Color(0xFF8A2C2C),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -849,7 +919,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                     decoration: const InputDecoration(
                       labelText: 'Critic Mode',
                       helperText:
-                          'Conditional is recommended to limit AI calls. '
+                          'Conditional critiques only low-confidence or '
+                          'trigger-label verdicts (plus a small audit sample). '
                           'Always critiques every verdict; Never skips the critic.',
                       helperMaxLines: 3,
                       border: OutlineInputBorder(),
@@ -953,6 +1024,17 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                             _syncDraft();
                           },
                   ),
+                  if (PublicDemoConfig.enabled)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4, bottom: 8),
+                      child: Text(
+                        'Demo preview: runs use up to 8 prompts from the '
+                        'selected languages and types. Unchecking a type '
+                        'fills the run from the remaining type, so the '
+                        'prompt count may stay at 8.',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                    ),
                   const Divider(height: 24),
                   const Text('Safety Interceptor & Mode:',
                       style: TextStyle(fontWeight: FontWeight.bold)),

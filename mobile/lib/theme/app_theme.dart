@@ -289,9 +289,18 @@ class AppTheme {
       chipTheme: const ChipThemeData(
         backgroundColor: Color(0xFFF7F5F0),
         selectedColor: Color(0xFFE4EBF3),
+        // Selected chip bg is pale: label/check must stay dark, not white.
+        labelStyle: TextStyle(color: Color(0xFF1A283B)),
+        secondaryLabelStyle: TextStyle(color: Color(0xFF1A283B)),
+        checkmarkColor: Color(0xFF1A283B),
         side: BorderSide(color: Color(0xFFD8DEE6)),
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(6))),
+      ),
+      snackBarTheme: const SnackBarThemeData(
+        backgroundColor: Color(0xFF1A283B),
+        contentTextStyle: TextStyle(color: Colors.white, fontSize: 13),
+        actionTextColor: Color(0xFF90CDF4),
       ),
       cardTheme: const CardThemeData(
         color: Colors.white,
@@ -392,9 +401,17 @@ class AppTheme {
       chipTheme: const ChipThemeData(
         backgroundColor: Color(0xFF1D2D42),
         selectedColor: Color(0xFF243A56),
+        labelStyle: TextStyle(color: Colors.white),
+        secondaryLabelStyle: TextStyle(color: Colors.white),
+        checkmarkColor: Colors.white,
         side: BorderSide(color: Color(0xFF2C405A)),
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.all(Radius.circular(6))),
+      ),
+      snackBarTheme: const SnackBarThemeData(
+        backgroundColor: Color(0xFF243A56),
+        contentTextStyle: TextStyle(color: Colors.white, fontSize: 13),
+        actionTextColor: Color(0xFF90CDF4),
       ),
       cardTheme: const CardThemeData(
         color: Color(0xFF162335),

@@ -258,7 +258,7 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
         SnackBar(
           content: const Text(
               'Custom prompt pair successfully added to benchmark dataset!'),
-          backgroundColor: AppThemeColors.successBorder(context),
+          backgroundColor: const Color(0xFF245E43),
           behavior: SnackBarBehavior.floating,
         ),
       );

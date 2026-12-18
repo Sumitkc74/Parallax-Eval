@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'config/public_demo.dart';
+import 'config/url_strategy.dart';
 import 'screens/dashboard_screen.dart';
+import 'screens/legal_compliance_screen.dart';
 import 'screens/not_found_screen.dart';
+import 'screens/prompt_inspector_screen.dart';
+import 'screens/red_team_screen.dart';
 import 'services/api_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
@@ -10,6 +14,11 @@ import 'widgets/public_demo_banner.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Web: path URLs for shareable routes, and semantics on by default
+  // (canvas rendering otherwise exposes almost nothing to assistive
+  // tech until the visitor finds the "Enable accessibility" button).
+  usePathUrls();
+  WidgetsFlutterBinding.ensureInitialized().ensureSemantics();
 
   // Release guard: fail fast with a clear error if this release build was
   // configured with a loopback/emulator API URL (localhost/127.0.0.1/
@@ -49,10 +58,14 @@ class ParallaxEvalApp extends StatelessWidget {
             ],
           ),
           debugShowCheckedModeBanner: false,
-          initialRoute: '/',
+          // No initialRoute: on web the URL path is the initial
+          // route, so /inspector etc. survive refresh/share.
           routes: {
             '/': (context) => const DashboardScreen(),
             '/dashboard': (context) => const DashboardScreen(),
+            '/inspector': (context) => const PromptInspectorScreen(),
+            '/red-team': (context) => const RedTeamScreen(),
+            '/legal': (context) => const LegalComplianceScreen(),
           },
           onUnknownRoute: (settings) => MaterialPageRoute(
             builder: (_) => NotFoundScreen(routeName: settings.name),

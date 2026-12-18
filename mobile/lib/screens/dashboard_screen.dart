@@ -620,11 +620,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       style: const TextStyle(fontSize: 13)),
                   onTap: () {
                     Navigator.pop(context);
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const PromptInspectorScreen()),
-                    );
+                    Navigator.pushNamed(context, '/inspector');
                   },
                 ),
                 ListTile(
@@ -651,10 +647,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       style: TextStyle(fontSize: 13)),
                   onTap: () {
                     Navigator.pop(context);
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const RedTeamScreen()),
-                    );
+                    Navigator.pushNamed(context, '/red-team');
                   },
                 ),
                 if (!PublicDemoConfig.enabled)
@@ -687,11 +680,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         );
                       },
                       onOpenInspector: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const PromptInspectorScreen()),
-                        );
+                        Navigator.pushNamed(context, '/inspector');
                       },
                     );
                   },
@@ -703,12 +692,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       style: TextStyle(fontSize: 13)),
                   onTap: () {
                     Navigator.pop(context);
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) =>
-                              const LegalComplianceScreen(initialTabIndex: 0)),
-                    );
+                    Navigator.pushNamed(context, '/legal');
                   },
                 ),
                 ListTile(
@@ -913,11 +897,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     );
                   },
                   onOpenInspector: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const PromptInspectorScreen()),
-                    );
+                    Navigator.pushNamed(context, '/inspector');
                   },
                 );
               },

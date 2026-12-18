@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <!--
     If you are serving your web app in a path other than the root, change the
@@ -61,8 +61,32 @@
   </script>
   <!-- This script adds the flutter initialization JS code -->
   <script src="flutter.js" defer></script>
+  <style>
+    /* Loading state: shown until Flutter boots (cold starts can take
+       a while); removed by the first frame replacing body content. */
+    #loading {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 16px;
+      background: #F2EFE9; color: #1A283B;
+      font-family: Georgia, serif; font-size: 18px;
+    }
+    #loading .spinner {
+      width: 36px; height: 36px; border-radius: 50%;
+      border: 4px solid #D8DEE6; border-top-color: #1A283B;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      #loading .spinner { animation: none; }
+    }
+  </style>
 </head>
 <body>
+  <div id="loading" role="status" aria-label="Loading Parallax-Eval">
+    <div class="spinner" aria-hidden="true"></div>
+    <div>Loading Parallax-Eval…</div>
+  </div>
+  <noscript>Parallax-Eval needs JavaScript enabled to run.</noscript>
   <script>
     window.addEventListener('load', function(ev) {
       // Download main.dart.js
@@ -73,6 +97,8 @@
         onEntrypointLoaded: function(engineInitializer) {
           engineInitializer.initializeEngine().then(function(appRunner) {
             appRunner.runApp();
+            var loading = document.getElementById('loading');
+            if (loading) loading.remove();
           });
         }
       });

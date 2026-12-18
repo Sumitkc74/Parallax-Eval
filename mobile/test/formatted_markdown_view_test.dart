@@ -97,6 +97,9 @@ print("safe")
 
       expect(find.byType(FormattedMarkdownView), findsOneWidget);
       expect(find.byType(Table), findsOneWidget);
+      // Regression: flex columns collapsed to 1-char wide inside the
+      // horizontal scroll view (SBOM table unreadable on desktop).
+      expect(tester.getSize(find.byType(Table)).width, greaterThan(150));
       expect(find.byType(Divider), findsNothing); // No divider in this doc
     });
   });

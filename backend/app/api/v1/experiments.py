@@ -1,4 +1,5 @@
 import hashlib
+import math
 import json
 import uuid
 from datetime import datetime, timezone
@@ -302,6 +303,24 @@ async def create_experiment(
                 ),
             )
     config_dict["ai_call_estimate"] = estimate_ai_calls(entries, config_dict)
+    if is_public_demo() and entries:
+        # Preflight: a cap below the expected call count can only
+        # produce a public PARTIAL run that visitors cannot delete.
+        # Reject before creating anything. (Non-demo budget-capped
+        # partial runs remain an intentional feature.)
+        expected = math.ceil(
+            config_dict["ai_call_estimate"]["expected_ai_calls"]
+        )
+        cap = payload.max_ai_calls
+        if cap is not None and cap < expected:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Max AI calls ({cap}) is below the estimated "
+                    f"{expected} calls needed for {len(entries)} prompts; "
+                    "raise the cap or leave it blank."
+                ),
+            )
     if not entries:
         raise HTTPException(
             status_code=422,

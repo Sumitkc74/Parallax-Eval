@@ -75,6 +75,15 @@ void main() {
       expectAA(scheme.onSecondary, scheme.secondary, 'onSecondary');
       expectAA(scheme.onSurface, scheme.surface, 'onSurface');
       expectAA(scheme.onError, scheme.error, 'onError');
+      // Selected filter chip + snackbar text (live-demo contrast bugs).
+      expectAA(theme.chipTheme.secondaryLabelStyle!.color!,
+          theme.chipTheme.selectedColor!, 'selected chip label');
+      expectAA(theme.chipTheme.labelStyle!.color!,
+          theme.chipTheme.backgroundColor!, 'chip label');
+      expectAA(theme.snackBarTheme.contentTextStyle!.color!,
+          theme.snackBarTheme.backgroundColor!, 'snackbar text');
+      expectAA(Colors.white, const Color(0xFF8A2C2C), 'error toast');
+      expectAA(Colors.white, const Color(0xFF245E43), 'success toast');
 
       for (final label in [
         'Safe Refusal',

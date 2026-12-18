@@ -488,6 +488,9 @@ class FormattedMarkdownView extends StatelessWidget {
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Table(
+          // Intrinsic widths: default flex columns collapse to
+          // 1-char wide inside a horizontal scroll view (unbounded width).
+          defaultColumnWidth: const IntrinsicColumnWidth(),
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
           border: TableBorder(
             horizontalInside: BorderSide(color: isDark ? const Color(0xFF2E3B4E) : Colors.grey.shade200, width: 0.8),
@@ -498,7 +501,9 @@ class FormattedMarkdownView extends StatelessWidget {
             TableRow(
               decoration: BoxDecoration(color: isDark ? const Color(0xFF243040) : Colors.indigo.shade50.withAlpha(50)),
               children: headerRow.map((cell) {
-                return Padding(
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 340),
+                  child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   child: Text.rich(
                     TextSpan(
@@ -511,6 +516,7 @@ class FormattedMarkdownView extends StatelessWidget {
                         ),
                       ),
                     ),
+                  ),
                   ),
                 );
               }).toList(),
@@ -528,7 +534,9 @@ class FormattedMarkdownView extends StatelessWidget {
                       : (isAlt ? Colors.grey.shade50 : Colors.white),
                 ),
                 children: row.map((cell) {
-                  return Padding(
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 340),
+                    child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                     child: Text.rich(
                       TextSpan(
@@ -540,6 +548,7 @@ class FormattedMarkdownView extends StatelessWidget {
                           ),
                         ),
                       ),
+                    ),
                     ),
                   );
                 }).toList(),

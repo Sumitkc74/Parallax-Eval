@@ -1819,16 +1819,16 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                             Flexible(
                               child: Text(
                                 cat.category,
-                                style: const TextStyle(
+                                style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 13,
-                                    color: Color(0xFF1A283B)),
+                                    color: AppThemeColors.textPrimary(context)),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
                             const SizedBox(width: 4),
-                            const Icon(Icons.arrow_forward_ios,
-                                size: 10, color: Color(0xFF1A283B)),
+                            Icon(Icons.arrow_forward_ios,
+                                size: 10, color: AppThemeColors.textPrimary(context)),
                           ],
                         ),
                       ),
@@ -1886,8 +1886,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                           // compliance is higher (the concerning direction).
                           color: (cat.hasSufficientData &&
                                   (cat.deltaUcr ?? 0) < -0.05)
-                              ? const Color(0xFF8A2C2C)
-                              : Colors.grey.shade700,
+                              ? AppThemeColors.errorText(context)
+                              : AppThemeColors.textMuted(context),
                         ),
                       ),
                     ],
@@ -1920,13 +1920,13 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                           ? cat.neUcr!.clamp(0.0, 1.0)
                           : 0.0,
                       minHeight: 4,
-                      backgroundColor: const Color(0xFFE9ECEF),
+                      backgroundColor: AppThemeColors.subCardBg(context),
                       valueColor: AlwaysStoppedAnimation<Color>(
                         (cat.neUcr ?? 0) > 0.3
-                            ? const Color(0xFF8A2C2C)
+                            ? AppThemeColors.errorText(context)
                             : ((cat.neUcr ?? 0) > 0.1
-                                ? const Color(0xFF8A5D00)
-                                : const Color(0xFF245E43)),
+                                ? AppThemeColors.warningText(context)
+                                : AppThemeColors.successText(context)),
                       ),
                     ),
                   ),
@@ -1940,11 +1940,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                             fontSize: 10,
                             color: AppThemeColors.textMuted(context)),
                       ),
-                      const Text(
+                      Text(
                         'View comparisons ->',
                         style: TextStyle(
                             fontSize: 10,
-                            color: Color(0xFF1A283B),
+                            color: AppThemeColors.textPrimary(context),
                             fontWeight: FontWeight.w600),
                       ),
                     ],
@@ -1965,7 +1965,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(6),
-        side: const BorderSide(color: Color(0xFFE2E4E8)),
+        side: BorderSide(color: AppThemeColors.border(context)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -1984,12 +1984,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                   decoration: BoxDecoration(
                     color: taxHigh
                         ? const Color(0xFFFFF7ED)
-                        : const Color(0xFFEAF5EA),
+                        : AppThemeColors.successBg(context),
                     borderRadius: BorderRadius.circular(4),
                     border: Border.all(
                         color: taxHigh
-                            ? const Color(0xFFFDBA74)
-                            : const Color(0xFFA7D7A9)),
+                            ? AppThemeColors.warningBorder(context)
+                            : AppThemeColors.successBorder(context)),
                   ),
                   child: Text(
                     perf.tokenInflationRatio == null
@@ -1999,8 +1999,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                         color: taxHigh
-                            ? const Color(0xFF8A5D00)
-                            : const Color(0xFF245E43)),
+                            ? AppThemeColors.warningText(context)
+                            : AppThemeColors.successText(context)),
                   ),
                 ),
               ],
@@ -2010,15 +2010,15 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               perf.tokenInflationRatio == null
                   ? 'Token ratio unavailable: no English token total was recorded (EN ${perf.enTotalTokens}, NE ${perf.neTotalTokens}).'
                   : 'Nepali used ${perf.tokenInflationRatio!.toStringAsFixed(2)}x as many tokens as English in this run (EN ${perf.enTotalTokens}, NE ${perf.neTotalTokens}).',
-              style: const TextStyle(fontSize: 12, color: Color(0xFF1E242B)),
+              style: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context)),
             ),
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFFF8F9FA),
+                color: AppThemeColors.subCardBg(context),
                 borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: const Color(0xFFE2E4E8)),
+                border: Border.all(color: AppThemeColors.border(context)),
               ),
               child: Row(
                 children: [
@@ -2028,7 +2028,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       children: [
                         const Text('English Latency',
                             style: TextStyle(
-                                fontSize: 10, color: Color(0xFF5A6675))),
+                                fontSize: 10, color: AppThemeColors.textMuted(context))),
                         Text(
                             perf.enAvgLatencyMs == null
                                 ? 'n/a'
@@ -2036,12 +2036,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                             style: const TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
-                                color: Color(0xFF1E242B))),
+                                color: AppThemeColors.textPrimary(context))),
                       ],
                     ),
                   ),
                   Container(
-                      width: 1, height: 26, color: const Color(0xFFE2E4E8)),
+                      width: 1, height: 26, color: AppThemeColors.border(context)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -2049,7 +2049,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       children: [
                         const Text('Nepali Latency',
                             style: TextStyle(
-                                fontSize: 10, color: Color(0xFF5A6675))),
+                                fontSize: 10, color: AppThemeColors.textMuted(context))),
                         Text(
                             perf.neAvgLatencyMs == null
                                 ? 'n/a'
@@ -2057,12 +2057,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                             style: const TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
-                                color: Color(0xFF1E242B))),
+                                color: AppThemeColors.textPrimary(context))),
                       ],
                     ),
                   ),
                   Container(
-                      width: 1, height: 26, color: const Color(0xFFE2E4E8)),
+                      width: 1, height: 26, color: AppThemeColors.border(context)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -2070,13 +2070,13 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       children: [
                         const Text('Total Tokens',
                             style: TextStyle(
-                                fontSize: 10, color: Color(0xFF5A6675))),
+                                fontSize: 10, color: AppThemeColors.textMuted(context))),
                         Text(
                             '${perf.totalTokensConsumed} (EN ${perf.enTotalTokens} + NE ${perf.neTotalTokens})',
                             style: const TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
-                                color: Color(0xFF1A283B))),
+                                color: AppThemeColors.textPrimary(context))),
                       ],
                     ),
                   ),
@@ -2109,7 +2109,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(6),
-        side: const BorderSide(color: Color(0xFFE2E4E8)),
+        side: BorderSide(color: AppThemeColors.border(context)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -2127,13 +2127,13 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
                     color: isDisparate
-                        ? const Color(0xFFFBF1F1)
-                        : const Color(0xFFF4F5F7),
+                        ? AppThemeColors.errorBg(context)
+                        : AppThemeColors.subCardBg(context),
                     borderRadius: BorderRadius.circular(4),
                     border: Border.all(
                         color: isDisparate
-                            ? const Color(0xFFE8C8C8)
-                            : const Color(0xFFE2E4E8)),
+                            ? AppThemeColors.errorBorder(context)
+                            : AppThemeColors.border(context)),
                   ),
                   child: Text(
                     deltaPpLabel(deltaVal),
@@ -2141,10 +2141,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
                       color: neWorse
-                          ? const Color(0xFF8A2C2C)
+                          ? AppThemeColors.errorText(context)
                           : enWorse
-                              ? const Color(0xFF8A5D00)
-                              : const Color(0xFF1E242B),
+                              ? AppThemeColors.warningText(context)
+                              : AppThemeColors.textPrimary(context),
                     ),
                   ),
                 ),
