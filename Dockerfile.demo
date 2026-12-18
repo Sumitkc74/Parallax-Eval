@@ -7,17 +7,32 @@
 # official SDK at the exact CI tag instead. Bump together with CI and
 # scripts/build-vercel-demo.sh (guarded by test_public_demo_mode.py).
 FROM debian:bookworm-slim AS web-build
+# TAR_OPTIONS: Flutter's cached archives (e.g. gradle-wrapper.tgz,
+# downloaded by precache even for --web) carry their builder's uid/gid;
+# tar-as-root restoring that ownership fails in Render's user
+# namespace ("Cannot change ownership to uid 397546, gid 5000").
+# Nothing here needs the original owner. Belt-and-braces: also build
+# as a non-root user owning the SDK and sources.
+ENV TAR_OPTIONS=--no-same-owner \
+    HOME=/home/flutter \
+    PUB_CACHE=/home/flutter/.pub-cache \
+    PATH="/opt/flutter/bin:$PATH"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-      ca-certificates curl git unzip xz-utils \
-    && rm -rf /var/lib/apt/lists/*
+      ca-certificates curl git unzip xz-utils zip \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -u 10001 -s /bin/bash flutter \
+    && mkdir -p /opt/flutter /src/mobile \
+    && chown -R flutter:flutter /opt/flutter /src /home/flutter
+USER flutter
 RUN git clone --depth 1 -b 3.50.1 \
-      https://github.com/flutter/flutter.git /opt/flutter
-ENV PATH="/opt/flutter/bin:$PATH"
-RUN flutter config --enable-web --no-analytics \
-    && flutter precache --web
+      https://github.com/flutter/flutter.git /opt/flutter \
+    && git config --global --add safe.directory /opt/flutter
+RUN flutter --version
+RUN flutter config --enable-web --no-analytics
+RUN flutter precache --web
 WORKDIR /src/mobile
-COPY mobile/ ./
+COPY --chown=flutter:flutter mobile/ ./
 RUN flutter pub get \
     && flutter build web --release \
       --dart-define=PARALLAX_PUBLIC_DEMO=true \
