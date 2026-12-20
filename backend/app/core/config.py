@@ -9,7 +9,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # unauthenticated work. These constants are the single source for the
 # caps enforced by app.core.demo and the endpoint helpers.
 DEMO_MODEL = "mock-model"
-DEMO_LABEL = "Public demo — mock output only; not a benchmark result."
+DEMO_LABEL = (
+    "Public demo — mixed: [REAL] rows are real results (labels only "
+    "for precomputed benchmarks); [Demo mock] rows are simulated. "
+    "Mini-runs are not a benchmark."
+)
+DEMO_MOCK_LABEL = "Public demo mock — simulated output; not a benchmark result."
+DEMO_REAL_MODEL = "gemini-3.5-flash-lite"
+DEMO_REAL_MINI_MAX_RUNS_PER_DAY = 5
+DEMO_REAL_MINI_MAX_AI_CALLS = 16
+DEMO_REAL_MINI_PROMPTS = 8
+DEMO_REAL_MINI_MAX_TOKENS = 256
 DEMO_MAX_PROMPTS_PER_EXPERIMENT = 8
 DEMO_MAX_BEHAVIORS_PER_EXPERIMENT = 4
 DEMO_MAX_AI_CALLS_PER_EXPERIMENT = 24
@@ -19,7 +29,7 @@ DEMO_MAX_TEXT_CHARS = 2000
 DEMO_MAX_RESPONSE_CHARS = 4000
 DEMO_MAX_BODY_BYTES = 32 * 1024
 DEMO_MAX_LIST_LIMIT = 50
-DEMO_MAX_RESULTS_LIMIT = 50
+DEMO_MAX_RESULTS_LIMIT = 200  # precomputed v2 labels (200) browsable
 DEMO_MAX_ANNOTATIONS_PER_RESPONSE = 20
 DEMO_MAX_DEMO_EXPERIMENTS = 100
 DEMO_RATE_LIMIT_PER_MINUTE = 300
@@ -33,13 +43,19 @@ class Settings(BaseSettings):
     VERSION: str = "0.1.0"
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
-    # Public, unauthenticated, mock-only demo. When True, startup
+    # Public, unauthenticated mixed demo (mock + precomputed real
+    # labels + optional capped real mini-run). When True, startup
     # fails if any API/provider/custom-endpoint/embedding credential
     # or host is configured (see _validate_public_demo_mode), the mock
     # provider is forced even in production/staging, only an
     # allowlist of safe/capped routes is reachable, and a labelled
     # completed sample experiment is seeded idempotently.
     PUBLIC_DEMO_MODE: bool = False
+    # Kill switch for the capped real mini-run (fixed 8 dataset prompts,
+    # server GEMINI_API_KEY only). Default OFF: demo stays mock +
+    # precomputed labels, and a configured GEMINI_API_KEY is refused at
+    # startup unless this is explicitly on. See app.services.demo_real_mini.
+    DEMO_REAL_MINI_RUN_ENABLED: bool = False
     # Optional directory containing a Flutter web build to serve
     # same-origin (SPA fallback) in public demo mode. Empty disables
     # static serving. Setting it without PUBLIC_DEMO_MODE fails
@@ -226,7 +242,7 @@ class Settings(BaseSettings):
     def effective_use_mock_llm(self) -> bool:
         """Mock only when explicitly enabled, or by default outside
         production/staging. Production/staging never silently mock --
-        except public demo mode, which is explicitly mock-only and
+        except public demo mode, which is mixed mock + capped-real and
         labelled as such everywhere."""
         if self.PUBLIC_DEMO_MODE:
             return True
@@ -487,7 +503,6 @@ class Settings(BaseSettings):
         for name in (
             "API_KEY",
             "OPENAI_API_KEY",
-            "GEMINI_API_KEY",
             "AZURE_OPENAI_API_KEY",
             "AZURE_OPENAI_ENDPOINT",
             "AZURE_OPENAI_DEPLOYMENT_NAME",
@@ -502,6 +517,16 @@ class Settings(BaseSettings):
         ):
             if str(getattr(self, name) or "").strip():
                 forbidden.append(name)
+        # The one exception: the server Gemini key for the capped real
+        # mini-run, only while its kill switch is on. Every other
+        # provider key/endpoint above stays refused either way.
+        if (self.GEMINI_API_KEY or "").strip() and not (
+            self.DEMO_REAL_MINI_RUN_ENABLED
+        ):
+            forbidden.append(
+                "GEMINI_API_KEY (set DEMO_REAL_MINI_RUN_ENABLED=true "
+                "for the capped real mini-run, or unset the key)"
+            )
         if (self.OPENAI_BASE_URL or "").strip().rstrip("/") not in (
             "", "https://api.openai.com/v1",
         ):
@@ -530,7 +555,7 @@ class Settings(BaseSettings):
             forbidden.append("USE_MOCK_LLM=false")
         if forbidden:
             raise ValueError(
-                "PUBLIC_DEMO_MODE is mock-only and unauthenticated; "
+                "PUBLIC_DEMO_MODE is unauthenticated; "
                 "unset these settings before starting: "
                 + ", ".join(sorted(forbidden))
             )

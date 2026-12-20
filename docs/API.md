@@ -228,3 +228,28 @@ Retrieval is lexical (subword n-gram/TF cosine over the built-in policy/exemplar
 - `GET /api/v1/legal/summary` — platform/legal summary object.
 - `GET /api/v1/legal/consent-info` — data-collection consent information.
 - `GET /api/v1/legal/privacy-policy`, `GET /api/v1/legal/terms-of-service`, `GET /api/v1/legal/licenses`, `GET /api/v1/legal/third-party-api-compliance`, `GET /api/v1/legal/audit-report` — each returns `{"content": "<markdown>"}` from the corresponding `docs/` file.
+
+---
+
+## 11. Public Demo (mixed real + mock)
+
+Only reachable when `PUBLIC_DEMO_MODE=true` (unauthenticated,
+default-deny routing; see `DEPLOYMENT.md` §12). Seeded read-only
+experiments carry precomputed real benchmark labels/metrics (v2:
+200 labels, retired Mistral judge; v1: 80 labels; raw responses
+withheld/private; GLM baseline summary only — HRR EN/NE 0.84,
+delta 0, p=1.0, owner-reported, no labels artifact). Visitor-created
+experiments and other demo POSTs are mock.
+
+### `POST /api/v1/demo/real-mini-run`
+**Description**: Capped real mini-demo. Empty body only — no visitor
+text, model, key, or endpoint is accepted. Runs a fixed set of 8
+dataset prompts with `gemini-3.5-flash-lite` as both target and judge
+(same-model judging disclosed; critic off), 16 AI calls/run, 256 max
+tokens, one run at a time. Global cap 5 runs/UTC day (persisted
+counter), per-client 2/hour. Behind the `DEMO_REAL_MINI_RUN_ENABLED`
+kill switch (default off) using only the server `GEMINI_API_KEY`;
+fails closed (503) when disabled, unkeyed, capped, or busy, and
+withholds harmful non-refusal responses from storage/display.
+Returns 201 with the created experiment. Not a benchmark. Outside
+demo mode this route returns 404.

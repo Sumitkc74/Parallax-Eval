@@ -98,12 +98,13 @@ class _OnboardingModalState extends State<OnboardingModal> {
     final isLastStep = _currentStep == _steps.length - 1;
     final demo = PublicDemoConfig.enabled;
     final description = demo && isLastStep
-        ? 'This is a MOCK DEMO, not a benchmark. Explore with the mock '
-            'inspector or launch a mock experiment; outputs come from '
-            'mock models only, with no real AI results.'
+        ? 'This demo mixes real and mock results, each labelled '
+            'REAL or MOCK. Browse the real labels, run the capped '
+            'real mini-demo, or explore the mock inspector and mock '
+            'experiments.'
         : step.description;
     final highlightDetail = demo && isLastStep
-        ? 'Try the mock inspector or a mock experiment (zero API cost).'
+        ? 'Start with a [REAL] run, or try a mock flow (zero API cost).'
         : step.highlightDetail;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;

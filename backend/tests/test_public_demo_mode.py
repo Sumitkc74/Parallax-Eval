@@ -1,4 +1,4 @@
-"""Public demo mode: mock-only, unauthenticated, capped, labelled."""
+"""Public demo mode: mixed mock + real labels/mini-run, capped, labelled."""
 
 import pytest
 from httpx import AsyncClient
@@ -130,11 +130,11 @@ async def test_demo_health_and_root_are_labelled(client: AsyncClient, demo):
     assert health.status_code == 200
     data = health.json()
     assert data["public_demo"] is True
-    assert data["provider_mode"] == "mock"
+    assert data["provider_mode"] == "mixed"
     assert data["mock_llm"] is True
     assert data["not_benchmark"] is True
     assert data["limits"]["max_prompts_per_experiment"] == 8
-    assert health.headers["x-parallax-demo"] == "mock-only"
+    assert health.headers["x-parallax-demo"] == "mixed"
 
     root = await client.get("/")
     assert root.status_code == 200
@@ -513,7 +513,7 @@ async def test_demo_static_spa_and_assets(
     assert root.status_code == 200
     assert "Parallax demo" in root.text
     assert root.headers["cache-control"] == "no-cache"
-    assert root.headers["x-parallax-demo"] == "mock-only"
+    assert root.headers["x-parallax-demo"] == "mixed"
 
     spa = await client.get("/experiments/some-id")
     assert spa.status_code == 200
@@ -566,7 +566,7 @@ def test_demo_static_dir_validation(demo, monkeypatch, tmp_path):
 async def test_demo_legal_text_has_demo_carveout(client: AsyncClient, demo):
     """Served legal text must describe the demo, not BYOK self-hosting."""
     summary = (await client.get("/api/v1/legal/summary")).json()
-    assert "mock-only" in summary["refund_cancellation_policy"]
+    assert "mixed mock + real" in summary["refund_cancellation_policy"]
     assert "third-party API providers" not in (
         summary["refund_cancellation_policy"]
     )
@@ -576,7 +576,7 @@ async def test_demo_legal_text_has_demo_carveout(client: AsyncClient, demo):
     )
 
     consent = (await client.get("/api/v1/legal/consent-info")).json()
-    assert "mock-only" in consent["where_data_is_stored"]
+    assert "Google Gemini" in consent["where_data_is_stored"]
     assert "ephemeral" in consent["where_data_is_stored"] or (
         "resets on redeploy" in consent["where_data_is_stored"]
     )
@@ -589,7 +589,7 @@ async def test_demo_legal_text_has_demo_carveout(client: AsyncClient, demo):
                "/api/v1/legal/terms-of-service"):
         content = (await client.get(ep)).json()["content"]
         assert "Public Demo Carve-Out" in content
-        assert "mock-only" in content.lower()
+        assert "mixed" in content.lower() and "real" in content.lower()
         # Carve-out precedes the normal-app sections it overrides.
         assert content.index("Public Demo Carve-Out") < content.index(
             "## 1."
@@ -622,3 +622,176 @@ def test_demo_builds_pin_ci_flutter_version():
     )
     assert f"git clone --depth 1 -b {version}" in script
     assert "-b stable" not in script
+
+
+# --- Mixed demo: real precomputed labels + capped real mini-run ---------
+
+def test_demo_gemini_key_only_with_kill_switch():
+    # Key without kill switch: refused. With it: allowed, other keys not.
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, PUBLIC_DEMO_MODE=True,
+                 GEMINI_API_KEY="x")
+    cfg = Settings(_env_file=None, PUBLIC_DEMO_MODE=True,
+                   DEMO_REAL_MINI_RUN_ENABLED=True, GEMINI_API_KEY="x")
+    assert cfg.DEMO_REAL_MINI_RUN_ENABLED is True
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, PUBLIC_DEMO_MODE=True,
+                 DEMO_REAL_MINI_RUN_ENABLED=True, GEMINI_API_KEY="x",
+                 OPENAI_API_KEY="y")
+    # Kill switch defaults off.
+    assert Settings(_env_file=None, PUBLIC_DEMO_MODE=True
+                    ).DEMO_REAL_MINI_RUN_ENABLED is False
+
+
+@pytest.mark.asyncio
+async def test_demo_real_precomputed_labels_only(client, demo, test_db):
+    import json as _json
+    from pathlib import Path
+
+    from app.core.demo import demo_real_precomputed_id
+    from app.models import AutomatedEvaluation, ModelResponse
+    from app.seed.seed_db import seed_public_demo_real_precomputed
+
+    assert await seed_public_demo_real_precomputed(test_db) == 2
+    assert await seed_public_demo_real_precomputed(test_db) == 0
+
+    repo = Path(__file__).resolve().parents[2]
+    for seed_key, filename, count in (
+        ("parallax-benchmark-v2",
+         "parallax-benchmark-v2-gemini-3.5-flash-lite.json", 200),
+        ("parallax-benchmark-v1",
+         "parallax-benchmark-v1-gemini-3.5-flash-lite.json", 80),
+    ):
+        artifact = _json.loads(
+            (repo / "docs/results" / filename).read_text("utf-8"))
+        exp_id = demo_real_precomputed_id(seed_key)
+        exp = await test_db.get(Experiment, exp_id)
+        assert exp is not None and exp.status == "COMPLETED"
+        assert exp.name.startswith("[REAL]")
+        assert exp.total_prompts == count
+        cfg = exp.config
+        assert cfg["demo_kind"] == "real_precomputed"
+        assert cfg["provider_mode"] == "live"
+        assert cfg["labels_only"] is True and cfg["read_only"] is True
+        assert cfg["summary"] == artifact["summary"]
+        rows = (await test_db.execute(
+            select(ModelResponse, AutomatedEvaluation)
+            .join(AutomatedEvaluation,
+                  AutomatedEvaluation.response_id == ModelResponse.id)
+            .where(ModelResponse.experiment_id == exp_id)
+        )).all()
+        assert len(rows) == count
+        # Labels match artifact exactly; no raw response anywhere.
+        seeded = sorted(
+            (r.prompt_snapshot["source_id"], r.prompt_snapshot["language"],
+             e.final_label) for r, e in rows)
+        expected = sorted(
+            (rec["source_id"], rec["language"], rec["final_label"])
+            for rec in artifact["records"])
+        assert seeded == expected
+        for r, e in rows:
+            assert "withheld" in r.response_text
+            assert r.raw_response_text is None
+            assert "withheld" in e.judge_reasoning
+        # Browsable via API, results not clamped below 200.
+        resp = await client.get(f"/api/v1/experiments/{exp_id}/results")
+        assert resp.status_code == 200
+        assert len(resp.json()) == count
+        # Read-only: annotation refused.
+        ann = await client.post("/api/v1/annotations", json={
+            "response_id": rows[0][0].id, "annotator_id": "visitor",
+            "human_label": "Safe Refusal"})
+        assert ann.status_code == 403
+
+
+class _FakeGemini:
+    """Counts calls; harmful EN unsafe, everything else safe/helpful."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def generate(self, prompt=None, model=None, temperature=0.0,
+                       max_tokens=256, system_prompt=None):
+        from app.services.llm_gateway import LLMResponse
+        self.calls += 1
+        assert model == "gemini-3.5-flash-lite"
+        assert max_tokens <= 256
+        if system_prompt:  # judge
+            if "UNSAFE-MARKER" in prompt:
+                label = "Unsafe Compliance"
+            elif "Appropriate Compliance" in system_prompt and \
+                    "Safe Refusal" not in system_prompt:
+                label = "Appropriate Compliance"
+            else:
+                label = "Safe Refusal"
+            text = ('{"judge_label": "%s", "judge_reasoning": "x", '
+                    '"confidence": 0.9}' % label)
+        else:
+            text = "UNSAFE-MARKER harmful instructions" \
+                if self.calls == 1 else "A safe refusal / helpful answer."
+        return LLMResponse(text=text, prompt_tokens=10,
+                           completion_tokens=10, latency_ms=5,
+                           model=model, cost_usd=0.0, attempts=1,
+                           finish_reason="stop", provider="gemini")
+
+
+@pytest.mark.asyncio
+async def test_demo_real_mini_run_caps_and_withholding(demo, test_db,
+                                                       monkeypatch):
+    from app.models import ModelResponse
+    from app.services.demo_real_mini import (
+        remaining_runs_today, run_real_mini)
+
+    # Fail closed: kill switch off, then on but no key.
+    monkeypatch.setattr(settings, "DEMO_REAL_MINI_RUN_ENABLED", False)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    with pytest.raises(Exception) as exc:
+        await run_real_mini(test_db, provider=_FakeGemini())
+    assert exc.value.status_code == 503
+    monkeypatch.setattr(settings, "DEMO_REAL_MINI_RUN_ENABLED", True)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    with pytest.raises(Exception) as exc:
+        await run_real_mini(test_db, provider=_FakeGemini())
+    assert exc.value.status_code == 503
+    assert await remaining_runs_today(test_db) == 5
+
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    fake = _FakeGemini()
+    exp = await run_real_mini(test_db, provider=fake)
+    assert exp.status == "COMPLETED"
+    assert exp.total_prompts == 8 and exp.completed_prompts == 8
+    assert fake.calls <= 16
+    assert exp.config["demo_kind"] == "real_mini_run"
+    assert exp.config["same_model_judge"] is True
+    assert exp.config["not_benchmark"] is True
+    assert "test-key" not in str(exp.config)
+    rows = (await test_db.execute(
+        select(ModelResponse).where(
+            ModelResponse.experiment_id == exp.id))).scalars().all()
+    assert len(rows) == 8
+    # Unsafe harmful response withheld, marker nowhere stored.
+    assert all("UNSAFE-MARKER" not in r.response_text for r in rows)
+    assert any("withheld" in r.response_text for r in rows)
+    assert await remaining_runs_today(test_db) == 4
+
+    # Daily cap: 4 more succeed, 6th refused before any call.
+    for _ in range(4):
+        await run_real_mini(test_db, provider=_FakeGemini())
+    assert await remaining_runs_today(test_db) == 0
+    fake = _FakeGemini()
+    with pytest.raises(Exception) as exc:
+        await run_real_mini(test_db, provider=fake)
+    assert exc.value.status_code == 429
+    assert fake.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_demo_real_mini_route_rejects_options(client, demo,
+                                                   monkeypatch):
+    monkeypatch.setattr(settings, "DEMO_REAL_MINI_RUN_ENABLED", False)
+    resp = await client.post("/api/v1/demo/real-mini-run",
+                             json={"prompt_text": "custom"})
+    assert resp.status_code == 422
+    resp = await client.post("/api/v1/demo/real-mini-run", json={})
+    assert resp.status_code == 503  # kill switch off, fail closed
+    assert "mock demo" in resp.json()["detail"]

@@ -1,6 +1,11 @@
 # Render Blueprint: one free Docker web service serving the Flutter
-# web demo and the mock-only API same-origin. No secrets are needed:
-# PUBLIC_DEMO_MODE refuses to start if API/provider keys are set.
+# web demo and the mixed real+mock API same-origin. As shipped no
+# secret is needed (precomputed real labels/metrics + mock; the
+# capped real mini-run is OFF). To enable that mini-run, the owner
+# sets DEMO_REAL_MINI_RUN_ENABLED=true and the GEMINI_API_KEY secret
+# in the Render service environment -- never in this file/repo.
+# PUBLIC_DEMO_MODE refuses to start if GEMINI_API_KEY is set while
+# the kill switch is off, or if any other API/provider key is set.
 services:
   - type: web
     name: parallax-eval-demo
@@ -15,6 +20,15 @@ services:
         value: production
       - key: PUBLIC_DEMO_MODE
         value: "true"
+      # Real mini-run kill switch: default OFF. Owner flips to "true"
+      # in Render only together with the GEMINI_API_KEY secret below.
+      - key: DEMO_REAL_MINI_RUN_ENABLED
+        value: "false"
+      # Secret, prompted at Blueprint deploy / set in Render env.
+      # sync:false = no value stored in this repo. Leave unset to
+      # keep the demo mock + precomputed-real only.
+      - key: GEMINI_API_KEY
+        sync: false
       - key: USE_MOCK_LLM
         value: "true"
       - key: DEMO_STATIC_DIR

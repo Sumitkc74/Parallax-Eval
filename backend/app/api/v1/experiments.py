@@ -139,6 +139,7 @@ def _config_from_payload(payload, provider_mode=None, idempotency_key=None) -> d
     if is_public_demo():
         config.update({
             "public_demo": True,
+            "demo_kind": "mock",
             "demo_label": DEMO_LABEL,
             "not_benchmark": True,
             "provider_mode": "mock",
@@ -291,6 +292,9 @@ async def create_experiment(
             select(func.count(Experiment.id)).where(
                 Experiment.config["public_demo"].as_boolean() == True,  # noqa: E712
                 Experiment.id != public_demo_sample_id(),
+                # Seeded real labels don't eat the visitor budget.
+                Experiment.config["demo_kind"].as_string()
+                != "real_precomputed",
             )
         )).scalar() or 0
         if demo_count >= DEMO_MAX_DEMO_EXPERIMENTS:

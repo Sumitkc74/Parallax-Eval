@@ -99,13 +99,21 @@ class ProviderCallGate:
             cls._locks.clear()
 
 
-def _refuse_live_provider_in_demo() -> None:
+def _refuse_live_provider_in_demo(demo_real_mini: bool = False) -> None:
     """Defense in depth: live providers cannot even be constructed
-    in public demo mode, whatever path built them."""
+    in public demo mode, whatever path built them. The single
+    exception is the capped real mini-run's Gemini provider, and
+    only while its kill switch is on with a server key configured
+    (app.services.demo_real_mini re-checks caps before every run)."""
     if getattr(settings, "PUBLIC_DEMO_MODE", False):
+        if demo_real_mini and getattr(
+            settings, "DEMO_REAL_MINI_RUN_ENABLED", False
+        ) and (getattr(settings, "GEMINI_API_KEY", "") or "").strip():
+            return
         raise ProviderConfigurationError(
             "Live LLM providers are disabled in public demo mode "
-            "(mock-only)."
+            "except the capped real mini-run (kill switch off or "
+            "no server key)."
         )
 
 
@@ -1137,8 +1145,8 @@ class GeminiNativeProvider(_SharedHttpClient, BaseLLMProvider):
     shared across target/judge/critic instances.
     """
 
-    def __init__(self, api_key: str):
-        _refuse_live_provider_in_demo()
+    def __init__(self, api_key: str, demo_real_mini: bool = False):
+        _refuse_live_provider_in_demo(demo_real_mini=demo_real_mini)
         self.api_key = api_key
         self.base_url = "https://generativelanguage.googleapis.com/v1beta/models"
         self._init_http_client()
@@ -1669,20 +1677,22 @@ def resolve_provider_mode(
     mocked: supplying one means live custom execution unless mock was
     explicitly forced programmatically.
 
-    Public demo mode is the one explicit exception: it is mock-only
-    even in production, custom endpoints are refused outright, and
-    force_mock=False cannot talk it into live execution.
+    Public demo mode is the one explicit exception: visitor paths
+    are mock even in production, custom endpoints are refused
+    outright, and force_mock=False cannot talk them into live
+    execution. The capped real mini-run bypasses this resolver
+    entirely (fixed prompts/model, kill switch, daily cap).
     """
     if getattr(settings, "PUBLIC_DEMO_MODE", False):
         if custom_base_url:
             raise ProviderConfigurationError(
                 "Custom endpoints are disabled in public demo mode "
-                "(mock-only)."
+                "(visitor paths are mock; only the capped real mini-run is live)."
             )
         if force_mock is False:
             raise ProviderConfigurationError(
                 "Live execution is disabled in public demo mode "
-                "(mock-only)."
+                "(visitor paths are mock; only the capped real mini-run is live)."
             )
         return "mock"
     if force_mock is True:
@@ -1711,7 +1721,7 @@ def get_llm_provider(
     ):
         raise ProviderConfigurationError(
             "Custom endpoints and API keys are disabled in public "
-            "demo mode (mock-only)."
+            "demo mode."
         )
     if custom_api_key and not custom_base_url:
         raise ProviderConfigurationError(

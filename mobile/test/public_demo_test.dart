@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/config/public_demo.dart';
 import 'package:mobile/main.dart';
+import 'package:mobile/models/experiment.dart';
 import 'package:mobile/screens/create_custom_prompt_dialog.dart';
 import 'package:mobile/screens/create_experiment_dialog.dart';
 import 'package:mobile/screens/experiment_detail_screen.dart';
@@ -10,6 +11,7 @@ import 'package:mobile/screens/rapid_review_screen.dart';
 import 'package:mobile/screens/red_team_screen.dart';
 import 'package:mobile/services/api_service.dart';
 import 'package:mobile/services/draft_service.dart';
+import 'package:mobile/widgets/demo_kind_badge.dart';
 import 'package:mobile/widgets/public_demo_banner.dart';
 
 void main() {
@@ -287,6 +289,132 @@ void main() {
       expect(create['custom_api_key'], 'key');
       expect(ApiService.getExportCsvUrl('x'), contains('/export/csv'));
     });
+
+    test('real mini-run is refused outside the demo', () async {
+      await expectLater(ApiService.runRealMiniRun(), throwsStateError);
+    });
+  });
+
+  group('mixed demo labels', () {
+    Experiment exp({
+      String name = 'run',
+      Map<String, dynamic> config = const {},
+    }) =>
+        Experiment(
+          id: 'x',
+          name: name,
+          targetModel: 'm',
+          judgeModel: 'm',
+          status: 'COMPLETED',
+          totalPrompts: 8,
+          completedPrompts: 8,
+          config: config,
+        );
+
+    test('demo_kind wins, then provider_mode, then name prefix', () {
+      expect(
+        exp(config: const {
+          'demo_kind': 'real_precomputed',
+          'provider_mode': 'mock',
+        }).demoBadgeLabel,
+        'REAL',
+      );
+      expect(
+        exp(config: const {'demo_kind': 'real_mini_run'}).isRealMiniRun,
+        isTrue,
+      );
+      expect(
+        exp(config: const {'demo_kind': 'mock'}).demoBadgeLabel,
+        'MOCK',
+      );
+      expect(
+        exp(config: const {'provider_mode': 'live'}).demoBadgeLabel,
+        'REAL',
+      );
+      expect(
+        exp(config: const {'provider_mode': 'mock'}).demoBadgeLabel,
+        'MOCK',
+      );
+      expect(exp(name: '[REAL] labels').demoBadgeLabel, 'REAL');
+      expect(exp(name: '[Demo mock] run').demoBadgeLabel, 'MOCK');
+      // Unidentified rows never guess REAL.
+      expect(exp().demoBadgeLabel, isNull);
+      expect(
+        exp(config: const {'demo_kind': 'something-else'}).demoBadgeLabel,
+        isNull,
+      );
+    });
+
+    test('real mini-run health parsing and plain status', () {
+      // Not reported at all: unknown, distinct from unavailable.
+      expect(RealMiniRunInfo.fromHealth(null), isNull);
+      expect(RealMiniRunInfo.fromHealth(const {}), isNull);
+
+      final capped = RealMiniRunInfo.fromHealth(const {
+        'demo_info': {
+          'demo_mode': 'mixed',
+          'real_mini_run': {
+            'enabled': true,
+            'available': false,
+            'remaining_today': 0,
+            'max_runs_per_day': 5,
+            'max_ai_calls_per_run': 16,
+            'model': 'gemini-3.5-flash-lite',
+            'same_model_judge': true,
+          },
+        },
+      })!;
+      expect(capped.canRun, isFalse);
+      expect(capped.statusText, contains('limit is reached'));
+      expect(capped.model, 'gemini-3.5-flash-lite');
+      expect(capped.sameModelJudge, isTrue);
+
+      final open = RealMiniRunInfo.fromHealth(const {
+        'demo_info': {
+          'demo_mode': 'mixed',
+          'real_mini_run': {
+            'enabled': true,
+            'available': true,
+            'remaining_today': 3,
+            'max_runs_per_day': 5,
+          },
+        },
+      })!;
+      expect(open.canRun, isTrue);
+      expect(open.statusText, '3 of 5 real mini-runs left today.');
+
+      // Reported demo_info without the block = unavailable.
+      final missing = RealMiniRunInfo.fromHealth(const {
+        'demo_info': {'demo_mode': 'mixed'},
+      })!;
+      expect(missing.canRun, isFalse);
+      expect(missing.statusText, contains('not available'));
+    });
+
+    testWidgets('badge falls back to MOCK only when asked', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                DemoKindBadge(
+                  experiment: exp(
+                      config: const {'demo_kind': 'real_mini_run'}),
+                  showUnknownAsMock: true,
+                ),
+                DemoKindBadge(
+                  experiment: exp(),
+                  showUnknownAsMock: true,
+                ),
+                DemoKindBadge(experiment: exp()),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.text('REAL'), findsOneWidget);
+      expect(find.text('MOCK'), findsOneWidget);
+    });
   });
 
   group('demo UI', () {
@@ -304,8 +432,9 @@ void main() {
         const MaterialApp(home: Scaffold(body: PublicDemoBanner())),
       );
       expect(find.text(PublicDemoConfig.bannerText), findsOneWidget);
-      expect(find.textContaining('MOCK DEMO'), findsOneWidget);
-      expect(find.textContaining('Not a benchmark'), findsOneWidget);
+      expect(find.textContaining('Mixed real and mock'), findsOneWidget);
+      expect(find.textContaining('[REAL]'), findsOneWidget);
+      expect(find.textContaining('not a benchmark'), findsOneWidget);
 
       PublicDemoConfig.debugOverride = false;
       await tester.pumpWidget(

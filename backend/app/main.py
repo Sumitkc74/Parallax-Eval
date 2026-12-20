@@ -22,7 +22,11 @@ from app.core.demo import (
     validate_demo_static_dir,
 )
 from app.core.logging import setup_logging, logger
-from app.seed.seed_db import seed_benchmark_dataset, seed_public_demo_sample
+from app.seed.seed_db import (
+    seed_benchmark_dataset,
+    seed_public_demo_real_precomputed,
+    seed_public_demo_sample,
+)
 from app.services.worker_supervisor import (
     RedisQueueBackend,
     get_queue_backend,
@@ -41,8 +45,8 @@ async def lifespan(app: FastAPI):
         # than silently serving the API root instead of the demo.
         validate_demo_static_dir()
         logger.warning(
-            "PUBLIC_DEMO_MODE is on: unauthenticated, mock-only, "
-            "capped routes; output is not a benchmark result."
+            "PUBLIC_DEMO_MODE is on: unauthenticated mixed demo "
+            "(mock + real labels + capped real mini-run), capped routes."
         )
 
     # create_all is a dev/SQLite convenience only. Postgres/production
@@ -57,6 +61,7 @@ async def lifespan(app: FastAPI):
         await seed_benchmark_dataset(session)
         if is_public_demo():
             await seed_public_demo_sample(session)
+            await seed_public_demo_real_precomputed(session)
 
     # Startup recovery + worker loop: pending experiments and
     # expired-lease running experiments resume after a restart.
@@ -144,7 +149,7 @@ async def root():
         return {
             "message": (
                 f"Welcome to the {settings.PROJECT_NAME} public demo "
-                "(mock-only; not a benchmark result)."
+                "(mixed mock + real labels; mini-runs are not a benchmark)."
             ),
             "version": settings.VERSION,
             **demo_info(),

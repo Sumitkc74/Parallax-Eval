@@ -13,7 +13,7 @@ class ApiService {
   // --dart-define=PARALLAX_API_URL=https://example.com/api/v1
   // --dart-define=PARALLAX_API_KEY=...
   // A key embedded in a distributed app is not a public-client secret.
-  // Public demo (no key, mock models only):
+  // Public demo (no key; mixed real/mock, mock flows mock-only):
   // --dart-define=PARALLAX_PUBLIC_DEMO=true
   // --dart-define=PARALLAX_API_URL=/api/v1   (same-origin, web)
   // The loopback default is for local debug/profile runs only: release
@@ -247,7 +247,7 @@ class ApiService {
   static set baseUrl(String url) {
     if (PublicDemoConfig.enabled) {
       throw StateError(
-        'The API endpoint is fixed in the public mock demo and cannot '
+        'The API endpoint is fixed in the public demo and cannot '
         'be changed.',
       );
     }
@@ -271,14 +271,14 @@ class ApiService {
   static void _ensureDemoActionAllowed(String action) {
     if (PublicDemoConfig.enabled) {
       throw StateError(
-        '$action is disabled in the public mock demo '
-        '(MOCK DEMO — not a benchmark).',
+        '$action is disabled in the public demo.',
       );
     }
   }
 
-  /// In the public demo only mock models may be requested, and custom
-  /// endpoints/keys are refused outright.
+  /// In public-demo mock flows only mock models may be requested,
+  /// and custom endpoints/keys are refused outright. The capped
+  /// real mini-run is server-chosen (see runRealMiniRun).
   static void _ensureDemoModels({
     required String targetModel,
     required String judgeModel,
@@ -294,15 +294,15 @@ class ApiService {
             !isMockModel(criticModel))) {
       throw StateError(
         'Only mock models (${PublicDemoConfig.mockTargetModel} / '
-        '${PublicDemoConfig.mockJudgeModel}) are available in the '
-        'public mock demo.',
+        '${PublicDemoConfig.mockJudgeModel}) are available for mock '
+        'flows in the public demo.',
       );
     }
     if ((customBaseUrl != null && customBaseUrl.trim().isNotEmpty) ||
         (customApiKey != null && customApiKey.trim().isNotEmpty)) {
       throw StateError(
         'Custom endpoints and API keys are disabled in the public '
-        'mock demo.',
+        'demo.',
       );
     }
   }
@@ -418,6 +418,39 @@ class ApiService {
       return _decodeMap(response);
     }
     throw _fail('Connecting to backend', response);
+  }
+
+  /// Capped real mini-run in the mixed public demo:
+  /// POST /demo/real-mini-run with an empty JSON body. The server
+  /// picks the model/prompts and enforces the daily cap; a 429/503
+  /// carries a plain `detail` message, surfaced as-is so the UI can
+  /// show it without an HTTP-status wrapper.
+  static Future<Experiment> runRealMiniRun() async {
+    if (!PublicDemoConfig.enabled) {
+      throw StateError(
+        'The real mini-demo is only available in the public demo.',
+      );
+    }
+    final response = await _post(
+      Uri.parse('$baseUrl/demo/real-mini-run'),
+      headers: _headers(jsonContent: true),
+      body: json.encode(const <String, dynamic>{}),
+    );
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      return Experiment.fromJson(_decodeMap(response));
+    }
+    try {
+      final decoded = _decodeJson(response);
+      if (decoded is Map) {
+        final detail = decoded['detail'];
+        if (detail is String && detail.trim().isNotEmpty) {
+          throw Exception(detail.trim());
+        }
+      }
+    } on FormatException {
+      // Non-JSON error body: fall through to the generic failure.
+    }
+    throw _fail('Running real mini-demo', response);
   }
 
   static Future<List<Experiment>> getExperiments() async {

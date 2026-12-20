@@ -51,9 +51,9 @@ class ParallaxEvalApp extends StatelessWidget {
       builder: (context, _) {
         return MaterialApp(
           title: PublicDemoConfig.enabled
-              ? 'Parallax-Eval | MOCK DEMO — Not a Benchmark'
+              ? 'Parallax-Eval | ${PublicDemoConfig.shortLabel}'
               : 'Parallax-Eval | Cross-Lingual AI Safety Benchmark & Red-Teaming',
-          // Persistent MOCK DEMO banner above the Navigator, so it is
+          // Persistent mixed-demo banner above the Navigator, so it is
           // visible on every route and over dialogs in demo mode.
           builder: (context, child) => Column(
             children: [

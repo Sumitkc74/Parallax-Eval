@@ -279,8 +279,7 @@ class _CreateCustomPromptDialogState extends State<CreateCustomPromptDialog> {
       return AlertDialog(
         title: const Text('Custom Prompts Disabled'),
         content: const Text(
-          'Custom prompt pairs are disabled in the MOCK DEMO. '
-          'This demo uses mock models only and is not a benchmark.',
+          'Custom prompt pairs are disabled in the public demo.',
         ),
         actions: [
           TextButton(

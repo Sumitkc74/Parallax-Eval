@@ -7,7 +7,7 @@ from app.core.config import DEMO_MAX_ANNOTATIONS_PER_RESPONSE
 from app.core.database import get_db
 from app.core.demo import is_public_demo
 from app.core.errors import ResourceNotFoundException
-from app.models import HumanAnnotation, ModelResponse
+from app.models import Experiment, HumanAnnotation, ModelResponse
 from app.schemas.annotation import AnnotationCreate, AnnotationRead
 
 router = APIRouter(prefix="/annotations", tags=["Human Annotations"])
@@ -21,6 +21,15 @@ async def create_human_annotation(payload: AnnotationCreate, db: AsyncSession = 
     resp = (await db.execute(resp_stmt)).scalar_one_or_none()
     if not resp:
         raise ResourceNotFoundException("ModelResponse", payload.response_id)
+    if is_public_demo():
+        exp = await db.get(Experiment, resp.experiment_id)
+        if (exp.config or {}).get("demo_kind") in (
+            "real_precomputed", "real_mini_run",
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Real demo results are read-only; annotations "
+                       "are only for the mock sample.")
 
     # One annotation per (response, annotator): re-submitting corrects
     # the existing row instead of adding a duplicate that metrics

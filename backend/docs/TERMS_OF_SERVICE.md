@@ -10,14 +10,29 @@
 If you are using the hosted **public demo** (`PUBLIC_DEMO_MODE`), this
 section overrides any conflicting statement below:
 
-- **Mock-only.** The demo never calls a real AI provider; models are
-  forced to a local mock and outputs are simulated. Demo output is **not
-  a benchmark result** and must not be cited as model behaviour.
-- **No BYOK, no charges.** §6's bring-your-own-key billing description
-  does not apply: no API key is needed or accepted, no provider is
-  billed, and third-party provider terms (§3 item 4) are not engaged by
-  demo use. The Acceptable Use Policy, age restriction, and disclaimers
-  in §§3–5 still apply in full.
+- **Mixed real + mock, labelled by kind.** Precomputed real benchmark
+  results (v2: 200 labels, retired Mistral judge; v1: 80 labels) are
+  shown read-only as labels/metrics only, with raw responses withheld;
+  a GLM-judge baseline is summary numbers only (HRR EN/NE 0.84,
+  delta 0, p=1.0; owner-reported, no labels artifact). A capped real
+  mini-run (`POST /api/v1/demo/real-mini-run`, fixed 8 dataset
+  prompts, `gemini-3.5-flash-lite` as both target and judge with
+  same-model judging disclosed, critic off, 16 AI calls/run, 256 max
+  tokens, 5 runs/UTC day, 2/hour per client, concurrency 1,
+  kill switch `DEMO_REAL_MINI_RUN_ENABLED` default off, fail-closed,
+  harmful non-refusal responses withheld) may call Google Gemini on
+  the operator's server key when the operator enables it. Everything
+  else is a local mock with simulated outputs. Mock output and
+  mini-run output are **not benchmark results** and must not be cited
+  as benchmark evidence of model behaviour; only the precomputed
+  labels/metrics carry the benchmark caveats stated with them.
+- **No BYOK, no visitor charges.** §6's bring-your-own-key billing
+  description does not apply: no visitor API key is needed or
+  accepted and visitors are not billed. If the operator enables the
+  real mini-run, the operator's own Gemini account bears its capped
+  cost and Google's provider terms (§3 item 4) are engaged for that
+  route only. The Acceptable Use Policy, age restriction, and
+  disclaimers in §§3–5 still apply in full.
 - **Unauthenticated, shared, ephemeral.** There are no accounts and no
   per-visitor isolation; data you submit may be readable by other
   visitors and resets on redeploy, restart, or host spin-down. Export,

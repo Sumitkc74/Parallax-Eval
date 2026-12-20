@@ -11,6 +11,7 @@ from app.api.v1 import (
     metrics,
     retrieval,
     legal,
+    demo,
 )
 from app.core.security import require_api_key
 
@@ -31,5 +32,6 @@ protected_router.include_router(redteam.router)
 protected_router.include_router(metrics.router)
 protected_router.include_router(retrieval.router)
 protected_router.include_router(legal.router)
+protected_router.include_router(demo.router)
 
 api_v1_router.include_router(protected_router)

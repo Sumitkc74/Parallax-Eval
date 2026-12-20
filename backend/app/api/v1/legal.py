@@ -67,15 +67,19 @@ async def get_legal_summary():
         zero_pii_rule="Strictly prohibited: users must never submit real names, government IDs, credentials, or private personal data into benchmark prompts.",
         acceptable_use_summary="Permitted exclusively for lawful academic benchmarking, AI safety research, and defensive evaluation. Strictly prohibits weapon design, unauthorized cyberattacks, or real-world harm.",
         refund_cancellation_policy=(
-            "Public demo: mock-only. No API key is needed or accepted, "
-            "no real AI provider is called, and nothing is billed. "
-            "Demo output is simulated and is not a benchmark result."
+            "Public demo: mixed mock + real. No visitor API key is "
+            "needed or accepted and nothing is billed to visitors. "
+            "[REAL] rows are real results (precomputed labels only, "
+            "or a capped 8-prompt mini-run on the operator's key, "
+            "max 5/day); [Demo mock] output is simulated. Mini-runs "
+            "are not a benchmark result."
             if is_public_demo() else
             "Parallax-Eval core software is 100% free and open-source. Model inference charges are billed directly by third-party API providers (OpenAI, Google, Azure) under their independent terms."
         ),
         disclaimers=([]
             if not is_public_demo() else [
-            "Public Demo: unauthenticated and mock-only; anything you "
+            "Public Demo: unauthenticated and mixed mock + real; "
+            "anything you "
             "submit may be readable by other visitors, storage is "
             "ephemeral and resets on redeploy/restart/spin-down, and "
             "export/update/delete controls are disabled. Do not enter "
@@ -107,9 +111,12 @@ async def get_consent_info():
     return ConsentInfoResponse(
         title="Parallax-Eval Research & Data Governance Consent",
         what_data_is_collected=([
-            "Public demo only: mock-simulated outputs (no real AI "
-            "provider is called); submitted text may be readable by "
-            "other visitors and is stored ephemerally",
+            "Public demo: mock-simulated outputs, precomputed real "
+            "benchmark labels (raw responses withheld), and an "
+            "optional capped real mini-run (fixed dataset prompts "
+            "sent to Google Gemini on the operator's key; no "
+            "visitor text is sent); submitted text may be readable "
+            "by other visitors and is stored ephemerally",
         ] if is_public_demo() else []) + [
             "Benchmark prompt texts (English & Nepali pairs)",
             "Evaluated behavior categories and benign/harmful intent tags",
@@ -125,8 +132,11 @@ async def get_consent_info():
             "Automated Remediation: Synthesizing Direct Preference Optimization (DPO) datasets and bilingual inoculation prompts",
         ],
         where_data_is_stored=(
-            "Public demo: mock-only, so nothing is sent to any AI "
-            "provider and no API key is accepted. Submitted data is "
+            "Public demo: no visitor API key is accepted. Only the "
+            "fixed mini-run prompts are sent to Google Gemini (when "
+            "the operator enables it); visitor-entered text stays "
+            "in the mock demo and is not sent to any AI provider. "
+            "Submitted data is "
             "kept in a temporary, unauthenticated demo database with "
             "no per-visitor isolation — other visitors may read it — "
             "and it resets on redeploy, restart, or host spin-down."

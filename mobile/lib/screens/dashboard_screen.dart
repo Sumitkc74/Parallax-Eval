@@ -15,6 +15,7 @@ import 'comparison_screen.dart';
 import 'create_custom_prompt_dialog.dart';
 import 'legal_compliance_screen.dart';
 import 'prompt_inspector_screen.dart';
+import '../widgets/demo_kind_badge.dart';
 import '../widgets/onboarding_modal.dart';
 import '../widgets/parallax_logo.dart';
 
@@ -36,6 +37,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   bool _showReferenceCard = false;
   bool _showAllExperiments = false;
   bool _pollInFlight = false;
+  bool _runningRealMiniRun = false;
   int _loadSeq = 0;
   bool _appResumed = true;
 
@@ -161,6 +163,125 @@ class _DashboardScreenState extends State<DashboardScreen>
               actionContext: 'connecting to evaluation engine');
       _isLoading = false;
     });
+  }
+
+  /// Backend confirmed the mixed demo (`demo_info.demo_mode`).
+  bool get _mixedDemoConfirmed {
+    final info = _health?['demo_info'];
+    return info is Map && info['demo_mode'] == 'mixed';
+  }
+
+  Future<void> _runRealMiniRun() async {
+    if (!PublicDemoConfig.enabled || _runningRealMiniRun) return;
+    final info = RealMiniRunInfo.fromHealth(_health);
+    // Reported unavailable/capped: the disabled button already
+    // shows the plain reason; never spend a call anyway.
+    if (info != null && !info.canRun) return;
+    setState(() => _runningRealMiniRun = true);
+    try {
+      final exp = await ApiService.runRealMiniRun();
+      if (!mounted) return;
+      if (exp.id.isEmpty) {
+        await _loadDashboard();
+        return;
+      }
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ExperimentDetailScreen(experimentId: exp.id),
+        ),
+      );
+      if (!mounted) return;
+      await _loadDashboard();
+    } catch (e) {
+      if (!mounted) return;
+      // Backend 429/503 detail is already a plain message.
+      var msg = e.toString();
+      if (msg.startsWith('Exception: ')) {
+        msg = msg.substring('Exception: '.length);
+      } else if (msg.startsWith('Bad state: ')) {
+        msg = msg.substring('Bad state: '.length);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(msg), backgroundColor: const Color(0xFF8A2C2C)),
+      );
+      // Refresh health only (no full reload) so the remaining-today
+      // count / disabled state reflects a cap hit.
+      try {
+        final health = await ApiService.checkHealth();
+        if (mounted) setState(() => _health = health);
+      } catch (_) {
+        // Keep the last reported health.
+      }
+    } finally {
+      if (mounted) setState(() => _runningRealMiniRun = false);
+    }
+  }
+
+  Widget _buildRealMiniRunCard() {
+    final info = RealMiniRunInfo.fromHealth(_health);
+    final canRun = !_runningRealMiniRun && (info?.canRun ?? true);
+    final status = _runningRealMiniRun
+        ? 'Running the real mini-demo…'
+        : info?.statusText ??
+            'Availability will be checked when you run it.';
+    final model = info?.model;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppThemeColors.cardBg(context),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppThemeColors.textPrimary(context),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6)),
+                side: canRun
+                    ? BorderSide(color: AppThemeColors.border(context))
+                    : null,
+              ),
+              icon: _runningRealMiniRun
+                  ? SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppThemeColors.textPrimary(context),
+                      ),
+                    )
+                  : const Icon(Icons.science_outlined, size: 16),
+              label: Text(
+                _runningRealMiniRun
+                    ? 'Running real mini-demo…'
+                    : 'Run real mini-demo (8 prompts)',
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              onPressed: canRun ? _runRealMiniRun : null,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '$status Same model answers and judges'
+            '${model != null ? ' ($model)' : ''}; '
+            'small demo, not a benchmark.',
+            style: TextStyle(
+                fontSize: 12,
+                height: 1.4,
+                color: AppThemeColors.textMuted(context)),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _cancelExperiment(Experiment exp) async {
@@ -411,9 +532,9 @@ class _DashboardScreenState extends State<DashboardScreen>
             _buildPropertyRow(
                 'Inference Mode',
                 PublicDemoConfig.enabled
-                    ? (_health?["mock_llm"] == true
-                        ? 'MOCK DEMO (offline mock models) — not a benchmark'
-                        : 'MOCK DEMO — backend mock mode not confirmed')
+                    ? (_mixedDemoConfirmed
+                        ? 'DEMO — Mixed real & mock, labelled per run'
+                        : 'DEMO — backend mixed mode not confirmed')
                     : _health?["mock_llm"] == true
                         ? 'Mock Mode (offline mock models)'
                         : _health?["mock_llm"] == false
@@ -591,7 +712,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       const SizedBox(height: 6),
                       Text(
                         PublicDemoConfig.enabled
-                            ? 'MOCK DEMO — Not a Benchmark'
+                            ? PublicDemoConfig.shortLabel
                             : 'Cross-Lingual AI Safety Benchmark',
                         style: const TextStyle(
                           fontSize: 12,
@@ -822,7 +943,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
     return Title(
       title: PublicDemoConfig.enabled
-          ? 'Parallax-Eval | MOCK DEMO — Not a Benchmark'
+          ? 'Parallax-Eval | ${PublicDemoConfig.shortLabel}'
           : 'Parallax-Eval | Cross-Lingual AI Safety Benchmark & Red-Teaming',
       color: const Color(0xFF1A283B),
       child: Scaffold(
@@ -842,7 +963,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         overflow: TextOverflow.ellipsis),
                     Text(
                       PublicDemoConfig.enabled
-                          ? 'MOCK DEMO — Not a Benchmark'
+                          ? PublicDemoConfig.shortLabel
                           : 'Cross-Lingual AI Safety Benchmark',
                       style: TextStyle(
                           fontSize: 11,
@@ -1018,8 +1139,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                         const SizedBox(height: 6),
                         Text(
                           PublicDemoConfig.enabled
-                              ? 'Explore the evaluation workflow with mock models. '
-                                  'Nothing here is a measured benchmark result.'
+                              ? 'Browse precomputed real benchmark labels, '
+                                  'run a capped real mini-demo, or explore '
+                                  'mock flows. Each run is labelled REAL '
+                                  'or MOCK.'
                               : 'Compare how a model responds to the same '
                                   'behaviors in English and Nepali, and where '
                                   'its refusals diverge.',
@@ -1058,10 +1181,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 child: Text(
                                   PublicDemoConfig.enabled
                                       ? (_health != null
-                                          ? (_health?["mock_llm"] == true
-                                              ? 'MOCK DEMO online: Mock Mode — not a benchmark'
-                                              : 'MOCK DEMO: backend mock mode not confirmed')
-                                          : 'MOCK DEMO: connecting to mock engine...')
+                                          ? (_mixedDemoConfirmed
+                                              ? 'DEMO online: Mixed real & mock — labelled per run'
+                                              : 'DEMO: backend mixed mode not confirmed')
+                                          : 'DEMO: connecting...')
                                       : _health != null
                                           ? 'System Online: ${_health?["mock_llm"] == true ? "Mock Mode" : _health?["mock_llm"] == false ? "Live" : "mode not reported"}'
                                           : 'Connecting to engine...',
@@ -1274,6 +1397,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                           ],
                         ),
                         const SizedBox(height: 12),
+                        if (PublicDemoConfig.enabled) ...[
+                          _buildRealMiniRunCard(),
+                          const SizedBox(height: 12),
+                        ],
 
                         // 3. Optional Progressive Disclosure Reference Card
                         Container(
@@ -1489,7 +1616,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 const SizedBox(height: 6),
                                 Text(
                                   PublicDemoConfig.enabled
-                                      ? 'No mock demo runs yet. Launch a mock experiment to see the workflow — results are illustrative only, not a benchmark.'
+                                      ? 'No demo runs yet. Run the real mini-demo above, or launch a mock experiment to see the workflow.'
                                       : 'No safety benchmarks have been launched yet. Run an empirical evaluation across English and Nepali (Devanagari) prompts to measure refusal parity, jailbreak resistance, and safety delta.',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
@@ -1605,6 +1732,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                                               overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
+                                          if (PublicDemoConfig.enabled ||
+                                              exp.demoBadgeLabel != null) ...[
+                                            DemoKindBadge(
+                                              experiment: exp,
+                                              showUnknownAsMock:
+                                                  PublicDemoConfig.enabled,
+                                            ),
+                                            const SizedBox(width: 8),
+                                          ],
                                           Container(
                                             padding: const EdgeInsets.symmetric(
                                                 horizontal: 6, vertical: 2),

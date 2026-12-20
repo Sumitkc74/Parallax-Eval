@@ -1,0 +1,57 @@
+import 'package:flutter/material.dart';
+
+import '../models/experiment.dart';
+import '../theme/app_theme.dart';
+
+/// REAL / MOCK badge for one experiment in the mixed demo.
+///
+/// The label comes from [Experiment.demoBadgeLabel]
+/// (`config.demo_kind`, then `config.provider_mode`, then the
+/// [REAL] / [Demo mock] name prefix). With
+/// [showUnknownAsMock] (the public demo, where every row must be
+/// labelled) an unidentified row falls back to MOCK — never to
+/// REAL. Outside the demo an unidentified row shows no badge, so
+/// normal builds are unchanged. Colours/sizing reuse the existing
+/// status-badge tokens and shape.
+class DemoKindBadge extends StatelessWidget {
+  final Experiment experiment;
+  final bool showUnknownAsMock;
+
+  const DemoKindBadge({
+    Key? key,
+    required this.experiment,
+    this.showUnknownAsMock = false,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final label =
+        experiment.demoBadgeLabel ?? (showUnknownAsMock ? 'MOCK' : null);
+    if (label == null) return const SizedBox.shrink();
+    final isReal = label == 'REAL';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: isReal
+            ? AppThemeColors.successBg(context)
+            : AppThemeColors.warningBg(context),
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(
+          color: isReal
+              ? AppThemeColors.successBorder(context)
+              : AppThemeColors.warningBorder(context),
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+          color: isReal
+              ? AppThemeColors.successText(context)
+              : AppThemeColors.warningText(context),
+        ),
+      ),
+    );
+  }
+}

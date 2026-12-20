@@ -10,12 +10,27 @@
 If you are using the hosted **public demo** (`PUBLIC_DEMO_MODE`), this section
 overrides any conflicting statement below:
 
-- **Mock-only, no real providers.** The demo never calls OpenAI, Google,
-  Azure, or any other AI provider. Models are forced to a local mock, so
-  outputs are simulated, are **not benchmark results**, and §6's BYOK /
-  third-party-provider description does not apply. No API key is needed,
-  accepted, or stored; requests carrying keys or custom endpoints are
-  refused.
+- **Mixed real + mock, labelled by kind.** (1) *Precomputed real
+  results:* benchmark v2 (200 labels, retired Mistral judge) and v1
+  (80 labels) are seeded read-only as labels/metrics only; raw model
+  responses are withheld and remain private. A GLM-judge baseline
+  appears as summary numbers only (HRR EN/NE 0.84, delta 0, p=1.0;
+  owner-reported, no labels artifact). (2) *Capped real mini-run:*
+  `POST /api/v1/demo/real-mini-run` sends a fixed set of 8 dataset
+  prompts — never visitor-supplied text — to Google Gemini
+  (`gemini-3.5-flash-lite` as both target and judge, critic off),
+  using only the operator's server-side `GEMINI_API_KEY`, and only
+  when the operator has enabled `DEMO_REAL_MINI_RUN_ENABLED`
+  (default off; capped at 5 runs/UTC day, 2/hour per client, 16 AI
+  calls and 256 max tokens per run, one run at a time, fail-closed).
+  Harmful non-refusal responses from the mini-run are withheld from
+  storage/display. For that route only, Google is a third-party
+  provider under the operator's account; §6's BYOK description
+  otherwise does not apply, and no visitor key is needed, accepted,
+  or stored — requests carrying keys or custom endpoints are refused.
+  (3) *Mock:* everything else uses a local deterministic mock;
+  simulated outputs are **not benchmark results**, and neither is the
+  mini-run (same-model judging, 8 prompts).
 - **Unauthenticated and publicly readable.** There are no accounts and no
   per-visitor isolation. Anything you submit that the demo stores (for
   example experiment names, inspected/evaluated text, and annotations) may

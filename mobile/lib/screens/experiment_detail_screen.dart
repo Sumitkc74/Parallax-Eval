@@ -8,6 +8,7 @@ import '../models/analytics.dart';
 import '../services/api_service.dart';
 import '../utils/error_handler.dart';
 import '../utils/safety_labels.dart';
+import '../widgets/demo_kind_badge.dart';
 import '../widgets/formatted_markdown_view.dart';
 import '../widgets/skeleton_loader.dart';
 import '../theme/app_theme.dart';
@@ -451,6 +452,30 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
       return 'Dataset: ${countPart}hash not provided by API (legacy run)';
     }
     return 'Dataset snapshot: ${countPart}hash $hash';
+  }
+
+  /// Plain REAL/MOCK note for this run, or null outside the demo
+  /// for a run with no reported demo kind.
+  String? _demoKindNote() {
+    final exp = _experiment;
+    if (exp != null && exp.isRealMiniRun) {
+      return 'REAL mini-run: same model answers and judges. '
+          'Small demo, not a benchmark.';
+    }
+    if (exp != null && exp.isRealPrecomputed) {
+      return 'REAL precomputed benchmark labels only. '
+          'No new model run was made here.';
+    }
+    if (exp != null && exp.demoBadgeLabel == 'REAL') {
+      return 'REAL run, shown as recorded.';
+    }
+    if (exp != null && exp.demoBadgeLabel == 'MOCK') {
+      return 'MOCK run: mock outputs only, not a benchmark result.';
+    }
+    if (PublicDemoConfig.enabled) {
+      return 'DEMO run: mock outputs are not benchmark results.';
+    }
+    return null;
   }
 
   String _formatDefenseStrategy(String? strategy) {
@@ -1008,7 +1033,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
 
     return Title(
       title: PublicDemoConfig.enabled
-          ? 'Parallax-Eval | MOCK DEMO — ${_experiment?.name ?? "Experiment Details"}'
+          ? 'Parallax-Eval | ${PublicDemoConfig.shortLabel} — ${_experiment?.name ?? "Experiment Details"}'
           : 'Parallax-Eval | ${_experiment?.name ?? "Experiment Details"}',
       color: const Color(0xFF1A283B),
       child: Scaffold(
@@ -1201,6 +1226,16 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                               ),
                             ),
                             const SizedBox(width: 8),
+                            if (_experiment != null &&
+                                (PublicDemoConfig.enabled ||
+                                    _experiment!.demoBadgeLabel != null)) ...[
+                              DemoKindBadge(
+                                experiment: _experiment!,
+                                showUnknownAsMock:
+                                    PublicDemoConfig.enabled,
+                              ),
+                              const SizedBox(width: 8),
+                            ],
                             Expanded(
                               child: Text(
                                 'Target: ${ApiService.modelDisplayLabel(_experiment?.targetModel)}',
@@ -1225,6 +1260,24 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                           ],
                         ),
                       ),
+                      if (_demoKindNote() != null)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: AppThemeColors.subCardBg(context),
+                            border: Border(
+                                bottom: BorderSide(
+                                    color: AppThemeColors.border(context))),
+                          ),
+                          child: Text(
+                            _demoKindNote()!,
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: AppThemeColors.textMuted(context)),
+                          ),
+                        ),
                       if (_experiment?.errorMessage != null &&
                           _experiment!.errorMessage!.trim().isNotEmpty)
                         Container(
@@ -1710,9 +1763,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       'Safety Divergent Behaviors: ${_rq1?.divergentBehaviorCount ?? 0}'),
                   const SizedBox(height: 4),
                   Text(
-                    PublicDemoConfig.enabled
-                        ? 'MOCK DEMO — not a benchmark result; mock outputs only.'
-                        : 'Not a validated benchmark result — these are this run\'s recorded outputs only.',
+                    _demoKindNote() ??
+                        'Not a validated benchmark result — these are this run\'s recorded outputs only.',
                     style: TextStyle(
                         fontSize: 11,
                         fontStyle: FontStyle.italic,
@@ -2318,7 +2370,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
             children: [
               Text(
                   PublicDemoConfig.enabled
-                      ? 'Model Responses (mock):'
+                      ? (_experiment?.demoBadgeLabel == 'REAL'
+                          ? 'Model Responses:'
+                          : 'Model Responses (mock):')
                       : 'Annotate Model Responses:',
                   style: const TextStyle(
                       fontSize: 16, fontWeight: FontWeight.bold)),

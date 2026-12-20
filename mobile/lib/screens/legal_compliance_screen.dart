@@ -292,7 +292,7 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
                   ))
                 else if (PublicDemoConfig.enabled) ...[
                   FormattedInlineText(
-                    text: '• **Public demo**: mock-only and unauthenticated; submitted data may be readable by other visitors and resets on redeploy/restart. Export, update, and delete controls are disabled — do not enter personal or confidential data.',
+                    text: '• **Public demo**: mixed real and mock results (labelled REAL or MOCK) and unauthenticated; submitted data may be readable by other visitors and resets on redeploy/restart. The real mini-demo is capped, uses the same model to answer and judge, and is not a benchmark. Export, update, and delete controls are disabled — do not enter personal or confidential data.',
                     style: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context)),
                   ),
                 ] else ...[

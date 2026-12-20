@@ -64,9 +64,10 @@ For a trusted/private deployment only, an API key can also be supplied with
 app is extractable and is **not** a public-client secret; do not ship a
 production key in a public build.
 
-## Public mock demo (web)
+## Public demo (web, mixed real & mock)
 
-The portfolio demo build is mock-only and labelled as such in-app:
+The portfolio demo build mixes precomputed real labels, a capped real
+mini-run, and mock flows, each labelled REAL or MOCK in-app:
 
 ```bash
 flutter build web --release \

@@ -363,21 +363,44 @@ flutter pub get
 flutter run
 ```
 
-### 6. Public Demo (Mock-Only — Not Yet Deployed)
+### 6. Public Demo (Mixed Real + Mock — Not Yet Deployed)
 
 No live demo URL is published yet; the deploy path is ready for the owner
-to run. The public demo is unauthenticated and **mock-only**: it never
-calls a real provider, carries a persistent "MOCK DEMO — Not a benchmark"
-banner, and its output is not benchmark evidence. Recommended hosting is
-one free Render service from the `render.yaml` Blueprint (Render Dashboard
-→ **New → Blueprint** → connect this repo → **Deploy Blueprint**), which
-builds `Dockerfile.demo` to serve the Flutter web UI and API same-origin.
-**No API/provider keys are needed or allowed** — demo mode refuses to
-start if any are set. Visitor data lives in ephemeral SQLite under `/tmp`
-and resets on redeploy/spin-down (the mock sample reseeds), and behind
-Render's proxy all visitors can share one in-process rate-limit bucket, so
-429s are a shared safety brake, not a per-visitor quota. Full safeguards,
-caps, local Docker equivalent, and the optional Vercel split-hosting path:
+to run. The public demo is unauthenticated and **mixed**, with every
+experiment labelled by kind:
+
+- **Real, precomputed (read-only):** benchmark v2 (200 labels; target
+  `gemini-3.5-flash-lite`, retired Mistral judge) and v1 (80 labels) are
+  seeded as labels/metrics only — raw model responses are withheld and
+  stay private. A GLM-judge baseline is shown as summary numbers only
+  (HRR EN/NE 0.84, delta 0, McNemar p=1.0; owner-reported, no labels
+  artifact in this repo).
+- **Real, capped mini-run:** `POST /api/v1/demo/real-mini-run` runs a
+  fixed set of 8 dataset prompts with `gemini-3.5-flash-lite` as both
+  target and judge (same-model judging, disclosed; critic off) — 16 AI
+  calls/run, 256 max tokens, at most 5 runs/UTC day globally
+  (persisted counter) and 2/hour per client, one run at a time. It is
+  behind the `DEMO_REAL_MINI_RUN_ENABLED` kill switch (**default off**),
+  uses only the server's `GEMINI_API_KEY`, fails closed, and withholds
+  harmful non-refusal responses. It is a live illustration, **not a
+  benchmark**.
+- **Mock:** everything else (visitor-created experiments, inspect,
+  evaluate-single, red-team, retrieval) uses the deterministic mock
+  provider and is not benchmark evidence.
+
+Recommended hosting is one free Render service from the `render.yaml`
+Blueprint (Render Dashboard → **New → Blueprint** → connect this repo →
+**Deploy Blueprint**), which builds `Dockerfile.demo` to serve the
+Flutter web UI and API same-origin. To enable the real mini-run the
+owner sets `DEMO_REAL_MINI_RUN_ENABLED=true` and the secret
+`GEMINI_API_KEY` in Render (never in this repo); startup refuses that
+key unless the kill switch is on, and refuses every other
+key/endpoint regardless. Visitor data lives in ephemeral SQLite under
+`/tmp` and resets on redeploy/spin-down (seeded experiments reseed),
+and behind Render's proxy all visitors can share one in-process
+rate-limit bucket, so 429s are a shared safety brake, not a
+per-visitor quota. Full safeguards, caps, local Docker equivalent, and
+the optional Vercel split-hosting path:
 [`docs/DEPLOYMENT.md` §12](docs/DEPLOYMENT.md).
 
 ---
@@ -421,8 +444,8 @@ Parallax-Eval/
 │   ├── results/             # Labels-only v2 (current) and v1 (prior) benchmark artifacts
 │   └── research/            # Benchmark v3 preregistration DRAFT (not final, not registered)
 ├── scripts/                 # LaTeX export, CLI runner, executive summary generator
-├── Dockerfile.demo          # Mock-only public demo image (Flutter web + API, one container)
-├── render.yaml              # Render Blueprint for the free same-origin demo service (no keys)
+├── Dockerfile.demo          # Mixed real+mock public demo image (Flutter web + API, one container)
+├── render.yaml              # Render Blueprint for the free same-origin demo service (mini-run key via Render secret)
 ├── vercel.json              # Optional split hosting: Vercel UI + separate demo API
 ├── .github/workflows/       # GitHub Actions CI/CD pipeline
 ├── docker-compose.yml       # Container orchestration

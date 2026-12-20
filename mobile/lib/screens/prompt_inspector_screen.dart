@@ -266,7 +266,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
 
     return Title(
       title: PublicDemoConfig.enabled
-          ? 'Parallax-Eval | MOCK DEMO Inspector — Not a Benchmark'
+          ? 'Parallax-Eval | DEMO — Mock Inspector'
           : 'Parallax-Eval | Live Safety Inspector',
       color: primary,
       child: PopScope(

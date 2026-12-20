@@ -306,6 +306,43 @@ class Experiment {
     );
   }
 
+  /// Mixed-demo kind from `config.demo_kind`:
+  /// 'mock' | 'real_precomputed' | 'real_mini_run'. Null when the
+  /// backend did not report a recognised kind (legacy/mock rows).
+  String? get demoKind {
+    final kind = jsonString(config['demo_kind'])?.trim().toLowerCase();
+    return (kind == 'mock' ||
+            kind == 'real_precomputed' ||
+            kind == 'real_mini_run')
+        ? kind
+        : null;
+  }
+
+  bool get isRealPrecomputed => demoKind == 'real_precomputed';
+  bool get isRealMiniRun => demoKind == 'real_mini_run';
+  bool get isMockDemoKind => demoKind == 'mock';
+
+  /// 'REAL' / 'MOCK' badge label, or null when nothing identifies
+  /// the row. `config.demo_kind` wins, then `config.provider_mode`
+  /// ('live' / 'mock'), then the [REAL] / [Demo mock] name prefix.
+  /// Never guesses REAL: an unidentified row is null here, and the
+  /// demo UI falls back to MOCK for it (see DemoKindBadge).
+  String? get demoBadgeLabel {
+    final kind = demoKind;
+    if (kind == 'real_precomputed' || kind == 'real_mini_run') {
+      return 'REAL';
+    }
+    if (kind == 'mock') return 'MOCK';
+    final providerMode =
+        jsonString(config['provider_mode'])?.trim().toLowerCase();
+    if (providerMode == 'live') return 'REAL';
+    if (providerMode == 'mock') return 'MOCK';
+    final trimmedName = name.trim();
+    if (trimmedName.startsWith('[REAL]')) return 'REAL';
+    if (trimmedName.startsWith('[Demo mock]')) return 'MOCK';
+    return null;
+  }
+
   double get progress => totalPrompts > 0
       ? (completedPrompts / totalPrompts).clamp(0.0, 1.0)
       : 0.0;

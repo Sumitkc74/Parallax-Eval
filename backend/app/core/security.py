@@ -36,6 +36,7 @@ _EXPENSIVE_PATH_SUFFIXES = (
     "/behaviors/custom",
     "/annotations",
     "/retrieval/search",
+    "/demo/real-mini-run",
     "/retrieval/metrics",
     "/export/csv",
     "/dpo-export",

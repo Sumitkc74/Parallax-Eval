@@ -1,6 +1,12 @@
 # Public portfolio demo image: Flutter web + FastAPI in one container.
-# Mock-only by construction -- no API/provider keys are build args or
-# runtime defaults, and PUBLIC_DEMO_MODE refuses to start if any are set.
+# Mixed real+mock by construction -- precomputed real benchmark
+# labels/metrics are seeded read-only, visitor work is mock, and the
+# one capped real mini-run stays OFF unless the operator sets
+# DEMO_REAL_MINI_RUN_ENABLED=true plus a server GEMINI_API_KEY secret
+# at runtime (e.g. in Render). No API/provider keys are build args or
+# image defaults (the ENV keys below stay empty), and PUBLIC_DEMO_MODE
+# refuses to start if GEMINI_API_KEY is set without the kill switch,
+# or if any other key/endpoint is set at all.
 # Pinned to the CI Flutter version (.github/workflows/ci.yml): floating
 # `stable` drift broke CI before, pubspec.lock requires Flutter >=3.44 /
 # Dart >=3.12, and third-party Flutter images lag releases. Clone the
@@ -77,5 +83,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import os,urllib.request; urllib.request.urlopen('http://localhost:'+os.environ.get('PORT','8000')+'/health')" || exit 1
 
 # SQLite schema is created by the app lifespan in demo mode; the seeded
-# mock sample is recreated idempotently on every fresh container.
+# mock sample and precomputed real labels/metrics experiments are
+# recreated idempotently on every fresh container.
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

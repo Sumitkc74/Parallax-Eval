@@ -256,7 +256,7 @@ class ExperimentEstimateRead(BaseModel):
     guardrail_interception_unknown: bool = False
     breakdown: Dict[str, Any] = {}
     assumptions: List[str] = []
-    # Public demo labelling (mock-only, not a benchmark result).
+    # Public demo labelling (mixed demo; mock rows not a benchmark).
     public_demo: bool = False
     provider_mode: Optional[str] = None
     demo_label: Optional[str] = None

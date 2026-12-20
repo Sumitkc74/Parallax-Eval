@@ -346,37 +346,67 @@ HTTP only to `10.0.2.2`, `127.0.0.1` and `localhost`; every other
 host must use HTTPS. See `mobile/README.md` for the local-only
 debug override for a LAN backend.
 
-## 12. Public portfolio demo (mock-only)
+## 12. Public portfolio demo (mixed real + mock)
 
 **Status: not yet deployed.** No live demo URL is published in this
 repository; the steps below are the owner's deploy path, and the URL is
 added to the portfolio only after the deployed service is verified.
 
-The public demo is a separate, unauthenticated, **mock-only** mode for
-portfolio visitors. It is not a benchmark and never calls a real
-provider: the UI carries a persistent "MOCK DEMO — Not a benchmark"
-banner, models are forced to `mock-model`, and a seeded completed
-sample ("Public demo sample (mock — not a benchmark)", 8 prompts) is
-created idempotently on startup.
+The public demo is a separate, unauthenticated, **mixed** mode for
+portfolio visitors, with every experiment labelled by kind:
+
+- **Real, precomputed (read-only):** benchmark v2 (200 labels; target
+  `gemini-3.5-flash-lite`, retired Mistral judge) and v1 (80 labels)
+  are seeded idempotently on startup as labels/metrics only. Raw model
+  responses are withheld and stay private — they are never seeded or
+  served. A GLM-judge baseline is shown as summary numbers only
+  (HRR EN/NE 0.84, delta 0, McNemar p=1.0; owner-reported, no labels
+  artifact in this repo).
+- **Real, capped mini-run:** `POST /api/v1/demo/real-mini-run` runs a
+  fixed set of 8 dataset prompts (empty body; no visitor text, model,
+  key, or endpoint accepted) with `gemini-3.5-flash-lite` as both
+  target and judge — same-model judging, disclosed in the UI/config —
+  and the critic off. Hard caps: 16 AI calls/run, 256 max tokens,
+  5 runs/UTC day globally (persisted counter), 2/hour per client,
+  concurrency 1 (one run at a time). It fails closed: kill switch off,
+  key missing, cap reached, or a run already in progress all refuse
+  without calling the provider. Harmful non-refusal responses are
+  withheld from storage/display (label/metrics only). The mini-run is
+  a live illustration, **not a benchmark**.
+- **Mock:** everything else — visitor-created experiments, inspect,
+  evaluate-single, red-team, annotations, lexical retrieval — uses
+  the deterministic mock provider (`mock-model`), including the seeded
+  completed sample ("Public demo sample (mock — not a benchmark)",
+  8 prompts). Mock output is not benchmark evidence.
 
 Safeguards (`PUBLIC_DEMO_MODE=true`):
 
-- Startup **fails** if `API_KEY`, any OpenAI/Gemini/Azure/embedding
-  key or endpoint, custom-endpoint allowlist, Redis, OTEL export, or
-  `USE_MOCK_LLM=false` is configured. No key is embedded in the web
+- Kill switch: the real mini-run is **off by default**
+  (`DEMO_REAL_MINI_RUN_ENABLED=false`). The only provider key demo
+  mode may hold is the server-side `GEMINI_API_KEY`, and startup
+  **refuses it unless the kill switch is on** — a stray key can never
+  silently enable live calls. Startup also fails if `API_KEY`, any
+  OpenAI/Azure/embedding key or endpoint, custom-endpoint allowlist,
+  Redis, OTEL export, or `USE_MOCK_LLM=false` is configured, whether
+  or not the mini-run is enabled. No key is embedded in the web
   build, and requests carrying `X-API-Key`/`Authorization` or custom
-  endpoint/key fields are refused.
-- Default-deny routing: safe reads plus capped mock POSTs only
-  (experiment estimate/create, inspect, evaluate-single, red-team,
-  annotations, lexical retrieval search). Delete/update/custom
-  behavior/seed/translate/clone/cancel/export/metrics/docs are
-  disabled.
-- Caps: ≤4 behaviors / ≤8 prompts per experiment (broad selections
-  are deterministically narrowed to a balanced harmful/benign set),
-  ≤24 AI calls, ≤256 tokens, ≤2 red-team iterations, 32 KiB bodies,
-  pagination ≤50, 100 visitor experiments total, daily mock caps
-  1000 calls / 250k tokens, rate limits 300/min general and
-  30/min expensive. The limiter is in-process and keys on the
+  endpoint/key fields are refused. The Gemini key is a Render secret
+  set by the owner; it must never be committed (see `render.yaml`:
+  `sync: false`, no value in the repo).
+- Default-deny routing: safe reads plus capped POSTs only (mock
+  experiment estimate/create, inspect, evaluate-single, red-team,
+  annotations, lexical retrieval search, and the real mini-run
+  above). Delete/update/custom behavior/seed/translate/clone/cancel/
+  export/metrics/docs are disabled, so the precomputed real
+  experiments cannot be altered by visitors.
+- Mock caps: ≤4 behaviors / ≤8 prompts per experiment (broad
+  selections are deterministically narrowed to a balanced
+  harmful/benign set), ≤24 AI calls, ≤256 tokens, ≤2 red-team
+  iterations, 32 KiB bodies, pagination ≤50, 100 visitor experiments
+  total, daily mock caps 1000 calls / 250k tokens, rate limits
+  300/min general and 30/min expensive. Real mini-run caps are the
+  stricter set above (5/day persisted, 2/hour per client,
+  concurrency 1). The limiter is in-process and keys on the
   connection's client address (`request.client.host`); it deliberately
   does **not** trust `X-Forwarded-For` or similar headers, which any
   direct client could spoof to evade limits. Behind a hosting proxy
@@ -394,21 +424,33 @@ Safeguards (`PUBLIC_DEMO_MODE=true`):
 (`PARALLAX_PUBLIC_DEMO=true`, `PARALLAX_API_URL=/api/v1`) and serves
 it from the FastAPI app (`DEMO_STATIC_DIR=/app/demo-web`) with an
 ephemeral SQLite DB in `/tmp`; visitor data resets on redeploy/spin
-down, and the mock sample reseeds. `render.yaml` is a ready
-Blueprint (free plan, Docker, health check `/health`).
+down, and the seeded mock sample plus precomputed real labels/metrics
+reseed. `render.yaml` is a ready Blueprint (free plan, Docker, health
+check `/health`) with the mini-run kill switch defaulting to `false`
+and `GEMINI_API_KEY` declared `sync: false` (prompted/secret, no
+value in the repo).
 
-Owner steps (nothing secret to supply):
+Owner steps:
 
 1. Push this repo state to GitHub (demo files included).
 2. Render Dashboard → **New → Blueprint** → connect the repo/branch →
-   **Deploy Blueprint**. No environment values need editing; do not
-   add API/provider keys.
-3. Wait for `/health` to pass, open the service URL, confirm the
-   MOCK DEMO banner and seeded sample, then add that URL as the
-   portfolio **Live Demo** link. Free services spin down when idle,
-   so the first visit after idle is slow.
+   **Deploy Blueprint**. As shipped this is mock + precomputed-real
+   only; no secret is required and the mini-run stays off.
+3. To enable the capped real mini-run, set in the Render service's
+   environment (Dashboard → service → **Environment**), never in the
+   repo: `DEMO_REAL_MINI_RUN_ENABLED=true` and `GEMINI_API_KEY` to the
+   secret Gemini key. Both are required together — the key alone
+   fails startup, and the switch alone leaves the route fail-closed.
+   To stop live calls at any time, set
+   `DEMO_REAL_MINI_RUN_ENABLED=false` (and remove the key); the demo
+   keeps serving precomputed labels and mock.
+4. Wait for `/health` to pass, open the service URL, confirm the
+   real/mock kind labels and seeded experiments, then add that URL as
+   the portfolio **Live Demo** link. Free services spin down when
+   idle, so the first visit after idle is slow.
 
-Local equivalent (no deploy):
+Local equivalent (no deploy; mini-run off unless both env vars are
+passed explicitly):
 
 ```bash
 docker build -f Dockerfile.demo -t parallax-demo .
@@ -422,5 +464,6 @@ docker run --rm -p 8000:8000 parallax-demo
 demo on Vercel. Owner must supply one non-secret value in Vercel:
 `PARALLAX_API_URL=https://<demo-api-host>/api/v1`, and set the API's
 `CORS_ORIGINS` to the exact Vercel origin (JSON list, https). The
-same-origin Render option above avoids this entirely and is the
-recommended path.
+`GEMINI_API_KEY` secret and kill switch belong only on the API
+service, never in Vercel. The same-origin Render option above avoids
+this entirely and is the recommended path.

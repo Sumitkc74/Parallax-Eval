@@ -19,10 +19,16 @@ on teal (`#0D9488`), with a check badge (`docs/assets/logo.svg`,
 a warm-paper light palette (scaffold `#F2EFE9`, slate primary `#1A283B`)
 and a deep navy-slate dark palette (scaffold `#0D1521`, card `#162335`)
 from `mobile/lib/theme/app_theme.dart`. A separate unauthenticated
-**mock-only** public demo mode (`PUBLIC_DEMO_MODE`, default-deny routing,
-no provider keys accepted, ephemeral storage, shared in-process rate
-limits) is documented in `DEPLOYMENT.md` §12; it is not a benchmark and
-no live demo URL is published yet.
+**mixed real+mock** public demo mode (`PUBLIC_DEMO_MODE`, default-deny
+routing, ephemeral storage, shared in-process rate limits) is documented
+in `DEPLOYMENT.md` §12: precomputed real benchmark labels/metrics
+(v2 200 labels, v1 80; raw responses withheld) plus a GLM baseline
+summary are seeded read-only, one capped real mini-run route
+(fixed 8 prompts, `gemini-3.5-flash-lite` target+judge, kill switch
+`DEMO_REAL_MINI_RUN_ENABLED` default off, server `GEMINI_API_KEY` only)
+may call Gemini when the operator enables it, and everything else is
+mock. No visitor keys/endpoints are accepted, the mini-run and mock
+output are not benchmarks, and no live demo URL is published yet.
 
 ---
 

@@ -2,15 +2,21 @@
 
 This module is the enforcement point for PUBLIC_DEMO_MODE. The mode is
 unauthenticated by design, so safety comes from default-deny routing
-plus tight caps, not from a key:
+plus tight caps, not from a key. It is a MIXED demo:
 
-* only the safe GET routes and the capped mock POST routes below are
-  reachable -- delete/update/custom-behavior/seed/translate/clone/
-  cancel/export/metrics/admin/docs are all refused;
+* precomputed REAL benchmark experiments are seeded read-only from the
+  published labels artifacts (labels/metrics only, never raw model
+  responses) and labelled ``demo_kind=real_precomputed``;
+* one capped REAL mini-run route (fixed 8 dataset prompts, server
+  Gemini key only, kill switch default off, 5 runs/day) -- see
+  ``app.services.demo_real_mini``;
+* everything else stays mock: only the safe GET routes and capped
+  mock POST routes below are reachable -- delete/update/custom/
+  seed/translate/clone/cancel/export/metrics/admin/docs are refused;
 * custom endpoints and API keys in request bodies or headers are
   refused, never silently ignored or stored;
-* model names are forced to ``mock-model`` and every response carries
-  ``X-Parallax-Demo: mock-only``;
+* visitor-created model names are forced to ``mock-model`` and every
+  response carries ``X-Parallax-Demo: mixed``;
 * optionally, a Flutter web build in DEMO_STATIC_DIR is served
   same-origin with an SPA fallback that never shadows /api, /health,
   /ready, or the docs protections.
@@ -48,13 +54,19 @@ from app.core.config import (
     DEMO_MAX_TEXT_CHARS,
     DEMO_MAX_TOKENS,
     DEMO_MODEL,
+    DEMO_MOCK_LABEL,
     DEMO_RATE_LIMIT_PER_MINUTE,
+    DEMO_REAL_MINI_MAX_AI_CALLS,
+    DEMO_REAL_MINI_MAX_RUNS_PER_DAY,
+    DEMO_REAL_MINI_MAX_TOKENS,
+    DEMO_REAL_MINI_PROMPTS,
+    DEMO_REAL_MODEL,
     settings,
 )
 
 DEMO_HEADERS = {
-    "X-Parallax-Demo": "mock-only",
-    "X-Provider-Mode": "mock",
+    "X-Parallax-Demo": "mixed",
+    "X-Provider-Mode": "mixed",
 }
 
 _SAFE_GET_PATTERNS = tuple(re.compile(p) for p in (
@@ -79,11 +91,61 @@ _SAFE_POST_PATHS = {
     "/api/v1/redteam/run",
     "/api/v1/annotations",
     "/api/v1/retrieval/search",
+    "/api/v1/demo/real-mini-run",
 }
 
 
 DEMO_SAMPLE_KEY = "public-demo-sample-v1"
-DEMO_SAMPLE_NAME = "Public demo sample (mock — not a benchmark)"
+DEMO_SAMPLE_NAME = "[Demo mock] Public demo sample (mock — not a benchmark)"
+
+# Precomputed real benchmark experiments seeded from published labels
+# artifacts: (seed key, artifact filename, display name).
+DEMO_REAL_PRECOMPUTED = (
+    (
+        "parallax-benchmark-v2",
+        "parallax-benchmark-v2-gemini-3.5-flash-lite.json",
+        "[REAL] Benchmark v2 — gemini-3.5-flash-lite (200 labels)",
+    ),
+    (
+        "parallax-benchmark-v1",
+        "parallax-benchmark-v1-gemini-3.5-flash-lite.json",
+        "[REAL] Benchmark v1 — gemini-3.5-flash-lite (80 labels)",
+    ),
+)
+
+
+def demo_real_precomputed_id(seed_key: str) -> str:
+    digest = hashlib.sha256(
+        f"parallax-public-demo-real:{seed_key}".encode("utf-8")
+    ).hexdigest()
+    return str(uuid.UUID(digest[:32]))
+
+
+def real_mini_run_status(remaining_today=None) -> dict[str, Any]:
+    """Secret-free mini-run availability for health/UI."""
+    enabled = bool(getattr(settings, "DEMO_REAL_MINI_RUN_ENABLED", False))
+    key_configured = bool((getattr(settings, "GEMINI_API_KEY", "") or "").strip())
+    available = bool(is_public_demo() and enabled and key_configured)
+    if remaining_today is not None:
+        remaining_today = max(0, min(int(remaining_today),
+                                     DEMO_REAL_MINI_MAX_RUNS_PER_DAY))
+        available = available and remaining_today > 0
+    return {
+        "enabled": enabled,
+        "available": available,
+        "remaining_today": remaining_today,
+        "max_runs_per_day": DEMO_REAL_MINI_MAX_RUNS_PER_DAY,
+        "max_ai_calls_per_run": DEMO_REAL_MINI_MAX_AI_CALLS,
+        "prompts_per_run": DEMO_REAL_MINI_PROMPTS,
+        "max_tokens": DEMO_REAL_MINI_MAX_TOKENS,
+        "model": DEMO_REAL_MODEL,
+        "same_model_judge": True,
+        "critic": "off",
+        "label": (
+            "Real mini-demo: fixed 8 dataset prompts, same model as "
+            "judge, not a benchmark."
+        ),
+    }
 
 
 def public_demo_sample_id() -> str:
@@ -102,12 +164,15 @@ def demo_info() -> dict[str, Any]:
     """Public, secret-free description of demo mode for health/root."""
     return {
         "public_demo": True,
-        "demo_mode": "mock-only",
-        "provider_mode": "mock",
+        "demo_mode": "mixed",
+        "provider_mode": "mixed",
         "mock_llm": True,
         "model": DEMO_MODEL,
         "label": DEMO_LABEL,
+        "mock_label": DEMO_MOCK_LABEL,
         "not_benchmark": True,
+        "real_precomputed": True,
+        "real_mini_run": real_mini_run_status(),
         "limits": {
             "max_prompts_per_experiment": DEMO_MAX_PROMPTS_PER_EXPERIMENT,
             "max_behaviors_per_experiment": DEMO_MAX_BEHAVIORS_PER_EXPERIMENT,
@@ -131,7 +196,8 @@ def demo_response_fields() -> dict[str, Any]:
     return {
         "public_demo": True,
         "provider_mode": "mock",
-        "demo_label": DEMO_LABEL,
+        "demo_kind": "mock",
+        "demo_label": DEMO_MOCK_LABEL,
         "not_benchmark": True,
     }
 
@@ -250,6 +316,15 @@ def validate_demo_payload(path: str, payload: Any) -> Optional[tuple[int, str]]:
         checks.append(_check_text(payload, "annotator_id", 64))
         checks.append(_check_text(payload, "notes", 500))
         checks.append(_check_text(payload, "human_label", 50))
+    elif path == "/api/v1/demo/real-mini-run":
+        # Fixed prompts/model only: any field at all is refused, so a
+        # visitor cannot steer text, models, or endpoints into the
+        # one real-key route.
+        if payload:
+            return 422, (
+                "The real mini-run takes no options: it always uses "
+                "the same fixed 8 dataset prompts and model."
+            )
     elif path == "/api/v1/retrieval/search":
         checks.append(_check_text(payload, "query", 500))
         checks.append(_check_text(payload, "category", 100))
@@ -297,7 +372,7 @@ def _demo_error(status_code: int, detail: str) -> JSONResponse:
         content={
             "detail": detail,
             "public_demo": True,
-            "provider_mode": "mock",
+            "provider_mode": "mixed",
             "demo_label": DEMO_LABEL,
         },
         headers=DEMO_HEADERS,
@@ -316,7 +391,7 @@ class DemoPolicyMiddleware(BaseHTTPMiddleware):
             return _demo_error(
                 403,
                 "This operation is disabled in public demo mode "
-                "(mock-only; no delete/update/custom/seed/translate/"
+                "(no delete/update/custom/seed/translate/"
                 "export/metrics/admin access).",
             )
 
@@ -327,7 +402,7 @@ class DemoPolicyMiddleware(BaseHTTPMiddleware):
             return _demo_error(
                 403,
                 "API keys are not accepted in public demo mode; "
-                "the demo is unauthenticated and mock-only.",
+                "the demo is unauthenticated; visitor keys are never accepted.",
             )
         idempotency_key = request.headers.get("x-idempotency-key")
         if idempotency_key and len(idempotency_key) > 200:

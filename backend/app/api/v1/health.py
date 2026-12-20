@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.demo import demo_info, is_public_demo
+from app.core.demo import demo_info, is_public_demo, real_mini_run_status
 from app.core.logging import logger
 
 router = APIRouter(tags=["Health"])
@@ -24,6 +24,19 @@ async def health_check():
     }
     if is_public_demo():
         payload.update(demo_info())
+        try:
+            from app.core.database import async_session_maker
+            from app.services.demo_real_mini import remaining_runs_today
+
+            async with async_session_maker() as session:
+                remaining = await remaining_runs_today(session)
+            payload["real_mini_run"] = real_mini_run_status(remaining)
+            payload["demo_info"] = {
+                **demo_info(),
+                "real_mini_run": payload["real_mini_run"],
+            }
+        except Exception:
+            payload["demo_info"] = demo_info()
     return payload
 
 

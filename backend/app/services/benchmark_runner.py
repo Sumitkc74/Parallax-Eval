@@ -161,7 +161,7 @@ def validate_benchmark_config(
                     "alternative).")
     if getattr(cfg, "PUBLIC_DEMO_MODE", False):
         raise BenchmarkRunError(
-            "PUBLIC_DEMO_MODE=true is mock-only; set it to false in "
+            PUBLIC_DEMO_MODE=true is a capped public demo; set it to false in "
             "backend/.env before running the benchmark")
     if cfg.effective_use_mock_llm():
         raise BenchmarkRunError(

@@ -91,8 +91,7 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
           child: Padding(
             padding: EdgeInsets.all(24),
             child: Text(
-              'Human annotation is disabled in the MOCK DEMO. '
-              'This demo uses mock models only and is not a benchmark.',
+              'Human annotation is disabled in the public demo.',
               textAlign: TextAlign.center,
             ),
           ),

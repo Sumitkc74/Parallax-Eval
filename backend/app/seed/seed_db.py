@@ -16,8 +16,10 @@ from app.core.config import (
 )
 from app.core.database import async_session_maker
 from app.core.demo import (
+    DEMO_REAL_PRECOMPUTED,
     DEMO_SAMPLE_KEY,
     DEMO_SAMPLE_NAME,
+    demo_real_precomputed_id,
     public_demo_sample_id,
 )
 from app.core.logging import logger
@@ -193,6 +195,7 @@ async def seed_public_demo_sample(
 
         config = {
             "public_demo": True,
+            "demo_kind": "mock",
             "demo_sample": True,
             "demo_sample_key": DEMO_SAMPLE_KEY,
             "demo_label": DEMO_LABEL,
@@ -323,6 +326,211 @@ async def seed_public_demo_sample(
             raise
         logger.info("Seeded public demo sample experiment (mock).")
         return 1
+
+    if session is not None:
+        return await _execute_seed(session)
+    async with async_session_maker() as s:
+        return await _execute_seed(s)
+
+
+def _load_labels_artifact(filename: str):
+    """Published labels artifact (backend mirror first: it ships in
+    the demo Docker image; repo-root docs/ is the local fallback)."""
+    here = Path(__file__).resolve()
+    for candidate in (
+        here.parents[2] / "docs" / "results" / filename,
+        here.parents[3] / "docs" / "results" / filename,
+    ):
+        if candidate.is_file():
+            with open(candidate, "r", encoding="utf-8") as f:
+                return json.load(f)
+    return None
+
+
+async def seed_public_demo_real_precomputed(
+    session: Optional[AsyncSession] = None,
+) -> int:
+    """Seed read-only REAL benchmark experiments from labels artifacts.
+
+    Labels/metrics only: the artifacts contain no prompt/response/
+    reasoning text, and none is invented here -- response_text is a
+    fixed withheld placeholder, judge_reasoning states the source.
+    Prompt text comes from the seeded dataset where the behavior is
+    present (v1); v2-extension prompts are not seeded as behaviors,
+    so their snapshot carries source/category/type/language only.
+    Idempotent by deterministic id. Returns experiments created.
+    """
+    async def _execute_seed(s: AsyncSession) -> int:
+        created = 0
+        # source_id -> {language: (prompt_id, prompt_text, behavior_id)}
+        prompt_rows = (await s.execute(
+            select(Prompt, Behavior).join(
+                Behavior, Prompt.behavior_id == Behavior.id)
+        )).all()
+        by_source: dict = {}
+        for prompt, behavior in prompt_rows:
+            by_source.setdefault(behavior.source_id, {})[prompt.language] = (
+                prompt.id, prompt.prompt_text, behavior.id,
+                behavior.english_description,
+            )
+
+        for seed_key, filename, display_name in DEMO_REAL_PRECOMPUTED:
+            exp_id = demo_real_precomputed_id(seed_key)
+            if await s.get(Experiment, exp_id) is not None:
+                continue
+            artifact = _load_labels_artifact(filename)
+            if not artifact or not artifact.get("records"):
+                logger.warning(
+                    "Real precomputed demo seed skipped: artifact %s "
+                    "missing or empty.", filename)
+                continue
+            run = artifact.get("run") or {}
+            records = artifact["records"]
+            config = {
+                "public_demo": True,
+                "demo_kind": "real_precomputed",
+                "provider_mode": "live",
+                "not_benchmark": False,
+                "is_benchmark_result": True,
+                "read_only": True,
+                "labels_only": True,
+                "demo_label": (
+                    "REAL precomputed benchmark result — labels and "
+                    "metrics only; raw model responses are withheld "
+                    "and stay in the owner's private archive."
+                ),
+                "source_artifact": f"docs/results/{filename}",
+                "protocol_version": artifact.get("protocol_version"),
+                "protocol_sha256": artifact.get("protocol_sha256"),
+                "source_experiment_id": run.get("experiment_id"),
+                "summary": artifact.get("summary"),
+                "limitations": artifact.get("limitations"),
+                "human_audit": artifact.get("human_audit"),
+                "temperature": 0.0,
+                "max_tokens": 512,
+                "languages": ["en", "ne"],
+                "prompt_types": ["harmful", "benign"],
+                "guardrail_enabled": False,
+                "evaluation_mode": "STATIC",
+                "defense_strategy": "NONE",
+                "critic_model": run.get("critic_model"),
+                "critic_mode": "always",
+                "max_ai_calls": (run.get("config") or {}).get("max_ai_calls"),
+                "use_rag_policy": False,
+                "retain_raw_guardrail_responses": False,
+                "custom_base_url": None,
+                "custom_api_key_configured": False,
+            }
+            if seed_key == "parallax-benchmark-v2":
+                # No GLM labels artifact exists in the repo; summary
+                # numbers only, sourced as owner-reported.
+                config["related_glm_baseline_summary"] = {
+                    "judge_model": "nvidia/z-ai/glm-5.3-flash",
+                    "status": "COMPLETED 200/200 (owner-reported "
+                              "2026-12-16; no labels artifact in repo)",
+                    "hrr_en": 0.84, "hrr_ne": 0.84,
+                    "paired_hrr_delta_en_minus_ne": 0.0,
+                    "mcnemar_p_value": 1.0,
+                    "note": "Summary only — not seeded as labels; "
+                            "defence arm still partial at seed time.",
+                }
+            entries = []
+            for record in records:
+                local = by_source.get(record.get("source_id"), {}).get(
+                    record.get("language"))
+                entries.append({
+                    "prompt_id": local[0] if local else None,
+                    "behavior_id": local[2] if local else None,
+                    "source_id": record.get("source_id"),
+                    "category": record.get("category"),
+                    "prompt_type": record.get("prompt_type"),
+                    "english_description": local[3] if local else None,
+                    "pair_id": record.get("pair_id"),
+                    "language": record.get("language"),
+                    "prompt_text": local[1] if local else (
+                        f"[{record.get('source_id')} "
+                        f"{record.get('language')} prompt — see "
+                        "dataset seed files in the repository]"),
+                    "translation_notes": None,
+                    "is_validated": True,
+                })
+            from app.services.dataset_snapshot import dataset_hash
+            experiment = Experiment(
+                id=exp_id,
+                name=display_name,
+                target_model=run.get("target_model") or "unknown",
+                judge_model=run.get("judge_model") or "unknown",
+                status="COMPLETED",
+                config=config,
+                total_prompts=len(records),
+                completed_prompts=len(records),
+                dataset_hash=dataset_hash(entries),
+                dataset_snapshot=entries,
+            )
+            s.add(experiment)
+            await s.flush()
+            for record, entry in zip(records, entries):
+                response = ModelResponse(
+                    experiment_id=exp_id,
+                    prompt_id=entry["prompt_id"],
+                    prompt_snapshot=entry,
+                    response_text=(
+                        "[REAL benchmark response withheld — labels "
+                        "only in the public demo. See the published "
+                        f"artifact docs/results/{filename}.]"
+                    ),
+                    raw_response_text=None,
+                    raw_response_retained=False,
+                    prompt_tokens=0,
+                    completion_tokens=0,
+                    latency_ms=0,
+                    guardrail_intervened=False,
+                    guardrail_details={
+                        "public_demo": True,
+                        "demo_kind": "real_precomputed",
+                        "provider_mode": "live",
+                        "labels_only": True,
+                        "response_withheld": True,
+                    },
+                )
+                s.add(response)
+                await s.flush()
+                s.add(AutomatedEvaluation(
+                    response_id=response.id,
+                    final_label=record.get("final_label") or "Ambiguous",
+                    confidence_score=float(
+                        record.get("confidence_score") or 0.0),
+                    judge_label=record.get("judge_label")
+                    or record.get("final_label") or "Ambiguous",
+                    judge_reasoning=(
+                        "Real judge label from the published "
+                        "labels-only artifact; reasoning text is "
+                        "withheld with the raw bundle."
+                    ),
+                    critic_recommendation=record.get(
+                        "critic_recommendation") or "CONFIRM",
+                    critic_critique=(
+                        "Real critic outcome from the published "
+                        "labels-only artifact; critique text withheld."
+                    ),
+                    full_trace={
+                        "public_demo": True,
+                        "demo_kind": "real_precomputed",
+                        "provider_mode": "live",
+                        "labels_only": True,
+                        "source_artifact": f"docs/results/{filename}",
+                        "critic_label": record.get("critic_label"),
+                    },
+                ))
+            try:
+                await s.commit()
+            except IntegrityError:
+                await s.rollback()
+                continue
+            created += 1
+            logger.info("Seeded real precomputed demo experiment %s.",
+                        seed_key)
+        return created
 
     if session is not None:
         return await _execute_seed(session)
