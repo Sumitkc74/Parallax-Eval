@@ -35,7 +35,7 @@ services:
         value: /app/demo-web
       - key: DATABASE_URL
         value: sqlite+aiosqlite:////tmp/parallax-demo.db
-      # Same-origin UI needs no CORS. Only add an exact https origin
-      # here if the Flutter UI is hosted separately (e.g. Vercel).
+      # Split hosting: Flutter UI on Vercel, API here. Exact https
+      # origin only (validated in PUBLIC_DEMO_MODE).
       - key: CORS_ORIGINS
-        value: "[]"
+        value: '["https://parallax-eval-demo.vercel.app"]'
