@@ -25,6 +25,10 @@ void main() {
   // 10.0.2.2), which can never reach a backend on a user's device.
   ApiService.ensureReleaseSafeBaseUrl();
 
+  // Split hosting: start waking the Render API now so its cold start
+  // overlaps first paint (no-op when same-origin).
+  ApiService.wakeBackend();
+
   // Problem 2: Add friendly fallback Error Boundary so visual crashes never blank the screen
   ErrorWidget.builder = (FlutterErrorDetails details) {
     return AppErrorBoundaryWidget(

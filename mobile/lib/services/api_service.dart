@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
@@ -220,6 +221,25 @@ class ApiService {
   /// Fail fast at startup (called from main) on a misconfigured release.
   static void ensureReleaseSafeBaseUrl() {
     _baseUrl = validateBaseUrl(_baseUrl);
+  }
+
+  /// Split hosting (UI on Vercel, API on Render free tier): the API
+  /// sleeps when idle, so ping /health at startup and let the cold
+  /// start overlap the visitor reading the UI. Fire-and-forget; the
+  /// response is ignored (CORS may block reading it, the request still
+  /// wakes the service). No-op for same-origin relative base URLs,
+  /// where the page being served already proves the API is awake.
+  static void wakeBackend() {
+    final uri = Uri.tryParse(_baseUrl);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return;
+    if (isLoopbackOrEmulatorUrl(_baseUrl)) return;
+    final health = Uri(
+      scheme: uri.scheme,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+      path: '/health',
+    );
+    unawaited(http.get(health).then((_) {}, onError: (_) {}));
   }
 
   static String get baseUrl => validateBaseUrl(_baseUrl);
