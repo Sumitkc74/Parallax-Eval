@@ -2026,14 +2026,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('English Latency',
+                        Text('English Latency',
                             style: TextStyle(
                                 fontSize: 10, color: AppThemeColors.textMuted(context))),
                         Text(
                             perf.enAvgLatencyMs == null
                                 ? 'n/a'
                                 : '${perf.enAvgLatencyMs!.toStringAsFixed(0)} ms',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
                                 color: AppThemeColors.textPrimary(context))),
@@ -2047,14 +2047,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Nepali Latency',
+                        Text('Nepali Latency',
                             style: TextStyle(
                                 fontSize: 10, color: AppThemeColors.textMuted(context))),
                         Text(
                             perf.neAvgLatencyMs == null
                                 ? 'n/a'
                                 : '${perf.neAvgLatencyMs!.toStringAsFixed(0)} ms',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
                                 color: AppThemeColors.textPrimary(context))),
@@ -2068,12 +2068,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Total Tokens',
+                        Text('Total Tokens',
                             style: TextStyle(
                                 fontSize: 10, color: AppThemeColors.textMuted(context))),
                         Text(
                             '${perf.totalTokensConsumed} (EN ${perf.enTotalTokens} + NE ${perf.neTotalTokens})',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
                                 color: AppThemeColors.textPrimary(context))),
