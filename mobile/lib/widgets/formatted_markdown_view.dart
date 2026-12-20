@@ -485,9 +485,16 @@ class FormattedMarkdownView extends StatelessWidget {
         side: BorderSide(color: isDark ? const Color(0xFF2E3B4E) : const Color(0xFFE2E4E8)),
       ),
       clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: Table(
+        // Stretch to the card width when the intrinsic table is narrower
+        // (desktop SBOM left half the card empty); wider tables keep
+        // their intrinsic width and scroll horizontally on narrow screens.
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0),
+          child: Table(
           // Intrinsic widths: default flex columns collapse to
           // 1-char wide inside a horizontal scroll view (unbounded width).
           defaultColumnWidth: const IntrinsicColumnWidth(),
@@ -555,6 +562,8 @@ class FormattedMarkdownView extends StatelessWidget {
               );
             }),
           ],
+          ),
+        ),
         ),
       ),
     );

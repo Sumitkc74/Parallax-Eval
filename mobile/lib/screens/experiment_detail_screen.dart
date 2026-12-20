@@ -1140,6 +1140,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
           ],
           bottom: TabBar(
             controller: _tabController,
+            // Long tab labels overflow/clip at 360px in a fixed TabBar.
+            isScrollable: true,
             tabs: const [
               Tab(icon: Icon(Icons.compare_arrows), text: 'RQ1 Comparisons'),
               Tab(icon: Icon(Icons.analytics), text: 'RQ1 Analytics'),
@@ -1975,9 +1977,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Tokenization Tax (Sub-word Fragmentation)',
-                    style:
-                        TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                const Expanded(
+                  child: Text('Tokenization Tax (Sub-word Fragmentation)',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                ),
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -2119,9 +2123,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(title,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, fontSize: 13)),
+                Expanded(
+                  child: Text(title,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 13)),
+                ),
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

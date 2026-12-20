@@ -882,7 +882,11 @@ class _DashboardScreenState extends State<DashboardScreen>
                 });
               },
             ),
-            IconButton(
+            // Below 480px the walkthrough stays in the drawer and
+            // pull-to-refresh covers reload; 4 icon buttons would
+            // crush the logo/title at 360px.
+            if (screenWidth >= 480)
+              IconButton(
               icon: const Icon(Icons.help_outline, size: 20),
               tooltip: 'Guided Walkthrough / Help',
               onPressed: () {
@@ -902,7 +906,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                 );
               },
             ),
-            IconButton(
+            if (screenWidth >= 480)
+              IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh Experiments',
               onPressed: _loadDashboard,

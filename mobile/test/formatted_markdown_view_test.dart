@@ -102,5 +102,35 @@ print("safe")
       expect(tester.getSize(find.byType(Table)).width, greaterThan(150));
       expect(find.byType(Divider), findsNothing); // No divider in this doc
     });
+
+    testWidgets('table stretches to container width on desktop', (tester) async {
+      const doc = '| Package | License |\n| :--- | :--- |\n| fastapi | MIT |';
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: FormattedMarkdownView(data: doc, shrinkWrap: true)),
+        ),
+      );
+      // Default test surface is 800 wide; table should fill the card
+      // (minus card margins), not sit at intrinsic width on the left.
+      expect(tester.getSize(find.byType(Table)).width, greaterThan(750));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('wide table scrolls instead of overflowing at 360px', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const doc = '| Package | Version Range | License | Primary Purpose / Role |\n'
+          '| :--- | :--- | :--- | :--- |\n'
+          '| fastapi | >=0.165.0,<0.166.0 | MIT | Web framework for the API |';
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: FormattedMarkdownView(data: doc, shrinkWrap: true)),
+        ),
+      );
+      expect(find.byType(Table), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

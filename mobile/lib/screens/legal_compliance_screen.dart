@@ -97,7 +97,8 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
       color: AppThemeColors.primarySlate(context),
       child: Scaffold(
         appBar: AppBar(
-        title: const Text('Governance, Legal and Compliance Hub'),
+        title: const Text('Governance, Legal and Compliance Hub',
+            overflow: TextOverflow.ellipsis),
         bottom: TabBar(
           controller: _tabController,
           isScrollable: true,
