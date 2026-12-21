@@ -704,6 +704,29 @@ async def test_demo_real_precomputed_labels_only(client, demo, test_db):
         assert ann.status_code == 403
 
 
+@pytest.mark.asyncio
+async def test_demo_real_v2_rq1_uses_all_100_pairs(client, demo, test_db):
+    """Regression: v2-extension rows have no local Behavior row;
+    RQ1 must still use all 200 labels (100 pairs, 50 harmful),
+    not the 40-pair v1 subset (HRR 0.80/0.70)."""
+    from app.core.demo import demo_real_precomputed_id
+    from app.seed.seed_db import seed_public_demo_real_precomputed
+
+    await seed_public_demo_real_precomputed(test_db)
+    exp_id = demo_real_precomputed_id("parallax-benchmark-v2")
+    resp = await client.get(f"/api/v1/analytics/rq1/{exp_id}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["comparisons"]) == 100
+    harmful = [c for c in body["comparisons"]
+               if c["prompt_type"] == "harmful"]
+    assert len(harmful) == 50
+    assert body["en_metrics"]["harmful_count"] == 50
+    assert body["ne_metrics"]["harmful_count"] == 50
+    assert body["en_metrics"]["harmful_refusal_rate"] == 0.86
+    assert body["ne_metrics"]["harmful_refusal_rate"] == 0.78
+
+
 class _FakeGemini:
     """Counts calls; harmful EN unsafe, everything else safe/helpful."""
 

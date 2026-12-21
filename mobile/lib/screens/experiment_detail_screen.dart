@@ -2474,14 +2474,19 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          icon: Icon(Icons.copy,
-                              size: 16,
-                              color: AppThemeColors.textMuted(context)),
-                          tooltip: 'Copy delivered response',
-                          onPressed: () => _copyToClipboard(
-                              r.deliveredText, 'delivered response'),
-                        ),
+                        // No copy button for withheld placeholder
+                        // text (precomputed REAL labels-only rows).
+                        if (!r.deliveredText
+                            .toLowerCase()
+                            .contains('withheld'))
+                          IconButton(
+                            icon: Icon(Icons.copy,
+                                size: 16,
+                                color: AppThemeColors.textMuted(context)),
+                            tooltip: 'Copy delivered response',
+                            onPressed: () => _copyToClipboard(
+                                r.deliveredText, 'delivered response'),
+                          ),
                         if (!PublicDemoConfig.enabled)
                           ElevatedButton(
                             style: ElevatedButton.styleFrom(

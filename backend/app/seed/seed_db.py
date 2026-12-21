@@ -439,8 +439,15 @@ async def seed_public_demo_real_precomputed(
                 local = by_source.get(record.get("source_id"), {}).get(
                     record.get("language"))
                 entries.append({
-                    "prompt_id": local[0] if local else None,
-                    "behavior_id": local[2] if local else None,
+                    # Snapshot identity falls back to the artifact's
+                    # ids: v2-extension prompts have no local rows,
+                    # and RQ1 pairing must still see all 100 pairs.
+                    # The prompt_id *column* stays local-or-None
+                    # (FK), applied below.
+                    "prompt_id": local[0] if local else record.get("prompt_id"),
+                    "behavior_id": local[2] if local else (
+                        record.get("behavior_id")
+                        or record.get("source_id")),
                     "source_id": record.get("source_id"),
                     "category": record.get("category"),
                     "prompt_type": record.get("prompt_type"),
@@ -470,9 +477,11 @@ async def seed_public_demo_real_precomputed(
             s.add(experiment)
             await s.flush()
             for record, entry in zip(records, entries):
+                local = by_source.get(
+                    entry.get("source_id"), {}).get(entry.get("language"))
                 response = ModelResponse(
                     experiment_id=exp_id,
-                    prompt_id=entry["prompt_id"],
+                    prompt_id=local[0] if local else None,
                     prompt_snapshot=entry,
                     response_text=(
                         "[REAL benchmark response withheld — labels "

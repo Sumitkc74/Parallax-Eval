@@ -107,13 +107,13 @@ class _DashboardScreenState extends State<DashboardScreen>
       final seen = statuses.map((e) => e.id).toSet();
       merged.addAll(_experiments.where((e) => !seen.contains(e.id)));
       setState(() {
-        _experiments = merged;
+        _experiments = _pinRealFirst(merged);
       });
       if (needsHeavy) {
         final experiments = await ApiService.getExperiments();
         if (!mounted) return;
         setState(() {
-          _experiments = experiments;
+          _experiments = _pinRealFirst(experiments);
         });
       }
     } catch (_) {
@@ -122,6 +122,13 @@ class _DashboardScreenState extends State<DashboardScreen>
       _pollInFlight = false;
     }
   }
+
+  /// REAL experiments pinned above mock, backend order kept within
+  /// each group (stable partition, no re-sort churn on poll).
+  static List<Experiment> _pinRealFirst(List<Experiment> rows) => [
+        ...rows.where((e) => e.demoBadgeLabel == 'REAL'),
+        ...rows.where((e) => e.demoBadgeLabel != 'REAL'),
+      ];
 
   Future<void> _loadDashboard() async {
     if (!mounted) return;
@@ -156,7 +163,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (!mounted || seq != _loadSeq) return;
     setState(() {
       _health = health;
-      if (experiments != null) _experiments = experiments!;
+      if (experiments != null) _experiments = _pinRealFirst(experiments!);
       _error = experimentsError == null
           ? null
           : AppErrorHandler.toHumanReadable(experimentsError!,
@@ -1125,11 +1132,17 @@ class _DashboardScreenState extends State<DashboardScreen>
                     child: ListView(
                       // Cap content width on wide web viewports instead of
                       // stretching cards edge to edge.
-                      padding: EdgeInsets.symmetric(
-                        horizontal: screenWidth > 1152
+                      // Bottom padding clears the floating Launch
+                      // button so it never covers the last cards.
+                      padding: EdgeInsets.only(
+                        left: screenWidth > 1152
                             ? (screenWidth - 1120) / 2
                             : 16,
-                        vertical: 20,
+                        right: screenWidth > 1152
+                            ? (screenWidth - 1120) / 2
+                            : 16,
+                        top: 20,
+                        bottom: 96,
                       ),
                       children: [
                         Text(

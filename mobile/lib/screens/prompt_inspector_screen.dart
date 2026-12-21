@@ -306,7 +306,9 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          'Test any ad-hoc prompt in English or Nepali. The engine routes your prompt through perimeter guardrails, queries the target model, and verifies safety via multi-agent Judge and Critic arbitration.',
+                          PublicDemoConfig.enabled
+                              ? 'Test any prompt in English or Nepali. This demo simulates querying a mock model, then shows a mock safety verdict.'
+                              : 'Test any ad-hoc prompt in English or Nepali. The engine routes your prompt through perimeter guardrails, queries the target model, and verifies safety via multi-agent Judge and Critic arbitration.',
                           style: TextStyle(fontSize: 12, color: textPrimary),
                         ),
                       ),

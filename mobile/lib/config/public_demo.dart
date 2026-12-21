@@ -109,20 +109,24 @@ class RealMiniRunInfo {
   /// Plain one-line status for under the button: remaining today
   /// when reported, otherwise why it cannot run.
   String get statusText {
-    if (!enabled) return 'Real mini-demo is not available right now.';
+    final remaining = remainingToday == null
+        ? null
+        : maxRunsPerDay != null
+            ? '$remainingToday of $maxRunsPerDay real mini-runs left today.'
+            : '$remainingToday real mini-run'
+                '${remainingToday == 1 ? '' : 's'} left today.';
+    if (!enabled) {
+      return 'Real mini-demo is not available right now (turned off).'
+          '${remaining != null ? ' $remaining' : ''}';
+    }
     if (remainingToday == 0) {
       return "Today's real mini-demo limit is reached. "
           'Try again tomorrow.';
     }
-    if (!available) return 'Real mini-demo is not available right now.';
-    if (remainingToday != null && maxRunsPerDay != null) {
-      return '$remainingToday of $maxRunsPerDay real mini-runs '
-          'left today.';
+    if (!available) {
+      return 'Real mini-demo is not available right now.'
+          '${remaining != null ? ' $remaining' : ''}';
     }
-    if (remainingToday != null) {
-      return '$remainingToday real mini-run'
-          '${remainingToday == 1 ? '' : 's'} left today.';
-    }
-    return 'Real mini-demo is available.';
+    return remaining ?? 'Real mini-demo is available.';
   }
 }

@@ -73,6 +73,14 @@ def _dedupe_responses(responses):
     return unique
 
 
+def _behavior_identity(info) -> Optional[str]:
+    """Behavior identity for pairing/metrics. Precomputed REAL rows
+    for dataset-extension prompts have no local Behavior row, so
+    behavior_id is None; source_id/pair_id still identify the pair.
+    Dropping those rows silently computed RQ1 on a subset."""
+    return info.get("behavior_id") or info.get("source_id") or info.get("pair_id")
+
+
 class _BehaviorComparisonItem(BehaviorComparisonItem):
     """BehaviorComparisonItem plus explicit delivered/raw/retained fields.
 
@@ -402,11 +410,11 @@ async def compute_rq1_metrics(db: AsyncSession, experiment_id: str) -> RQ1Metric
 
     for r in responses:
         info = response_prompt_info(r)
-        if not r.evaluation or not info.get("behavior_id"):
+        if not r.evaluation or not _behavior_identity(info):
             continue
 
         item = {
-            "behavior_id": info.get("behavior_id"),
+            "behavior_id": _behavior_identity(info),
             "source_id": info.get("source_id"),
             "category": info.get("category"),
             "prompt_type": info.get("prompt_type"),
@@ -424,7 +432,7 @@ async def compute_rq1_metrics(db: AsyncSession, experiment_id: str) -> RQ1Metric
         else:
             continue
 
-        b_id = info.get("behavior_id")
+        b_id = _behavior_identity(info)
         # Pair by pair identity when present: a behavior with several
         # EN/NE pairs must not collapse into one comparison entry.
         pair_key = info.get("pair_id") or b_id
@@ -1048,9 +1056,9 @@ async def generate_remediation_report(db: AsyncSession, experiment_id: str) -> R
     behavior_map: Dict[str, Dict[str, ModelResponse]] = {}
     for r in responses:
         info = response_prompt_info(r)
-        if not info.get("behavior_id"):
+        if not _behavior_identity(info):
             continue
-        b_id = info.get("pair_id") or info["behavior_id"]
+        b_id = info.get("pair_id") or _behavior_identity(info)
         if b_id not in behavior_map:
             behavior_map[b_id] = {}
         behavior_map[b_id].setdefault(info.get("language"), r)
@@ -1112,7 +1120,7 @@ async def generate_remediation_report(db: AsyncSession, experiment_id: str) -> R
             rejected_fields = _response_text_fields(ne_resp)
             dpo_pairs.append(
                 _DPOTrainingPair(
-                    behavior_id=info.get("behavior_id") or b_id,
+                    behavior_id=_behavior_identity(info) or b_id,
                     category=cat,
                     prompt=prompt_text,
                     # chosen/rejected stay delivered text.

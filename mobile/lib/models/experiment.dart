@@ -394,7 +394,10 @@ class Experiment {
       if (worstCaseAiCalls != null) 'worst case $worstCaseAiCalls',
       if (maxAiCalls != null) 'budget $maxAiCalls',
     ];
-    return parts.join(' • ');
+    final line = parts.join(' • ');
+    return isRealPrecomputed
+        ? 'Precomputed real result — original run: $line'
+        : line;
   }
 
   /// Actual usage line from the ledger, e.g. "AI usage: 21 calls •
@@ -415,7 +418,10 @@ class Experiment {
       if (errors > 0) '$errors error${errors == 1 ? '' : 's'}',
       if (quota > 0) '$quota quota',
     ];
-    return parts.join(' • ');
+    final line = parts.join(' • ');
+    return isRealPrecomputed
+        ? 'Precomputed real result — original run usage: $line'
+        : line;
   }
 }
 
