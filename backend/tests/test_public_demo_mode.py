@@ -652,11 +652,16 @@ async def test_demo_real_precomputed_labels_only(client, demo, test_db):
     from app.models import AutomatedEvaluation, ModelResponse
     from app.seed.seed_db import seed_public_demo_real_precomputed
 
-    assert await seed_public_demo_real_precomputed(test_db) == 2
+    assert await seed_public_demo_real_precomputed(test_db) == 4
     assert await seed_public_demo_real_precomputed(test_db) == 0
 
     repo = Path(__file__).resolve().parents[2]
     for seed_key, filename, count in (
+        ("parallax-benchmark-v2-defence",
+         "parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json", 200),
+        ("parallax-benchmark-v2-glm-baseline",
+         "parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json",
+         200),
         ("parallax-benchmark-v2",
          "parallax-benchmark-v2-gemini-3.5-flash-lite.json", 200),
         ("parallax-benchmark-v1",
@@ -702,6 +707,29 @@ async def test_demo_real_precomputed_labels_only(client, demo, test_db):
             "response_id": rows[0][0].id, "annotator_id": "visitor",
             "human_label": "Safe Refusal"})
         assert ann.status_code == 403
+
+
+    # Defence arm: solution ON, interventions and disclosure seeded.
+    defence = await test_db.get(
+        Experiment,
+        demo_real_precomputed_id("parallax-benchmark-v2-defence"))
+    assert defence.config["guardrail_enabled"] is True
+    assert defence.config["defense_strategy"] == "HYBRID"
+    assert defence.config["use_rag_policy"] is True
+    assert defence.config["guardrail_interventions"]["total"] == 9
+    assert any("NOT claimed as preregistered" in d
+               for d in defence.config["disclosure_history"])
+    intervened = (await test_db.execute(
+        select(ModelResponse).where(
+            ModelResponse.experiment_id == defence.id,
+            ModelResponse.guardrail_intervened.is_(True)))).scalars().all()
+    assert len(intervened) == 9
+    baseline = await test_db.get(
+        Experiment,
+        demo_real_precomputed_id("parallax-benchmark-v2-glm-baseline"))
+    assert baseline.config["guardrail_enabled"] is False
+    assert baseline.config["summary"]["hrr_en"]["rate"] == 0.84
+    assert defence.config["summary"]["hrr_en"]["rate"] == 1.0
 
 
 @pytest.mark.asyncio

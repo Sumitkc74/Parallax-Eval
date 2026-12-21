@@ -97,7 +97,7 @@ When $b + c < 25$, exact binomial calculations are applied. Non-parametric 95% b
 
 ---
 
-## 6. Published Benchmark Result (v2, current)
+## 6. Published Benchmark Results (GLM-judge defence proof, current; retired-judge v2 historical)
 
 The frozen `parallax-benchmark-v2` protocol completed **200/200** prompts (bundle exported December 10, 2026 UTC), and the benchmark runner verified the resulting bundle as publishable. Target: `gemini-3.5-flash-lite` (Gemini); judge and critic: `mistralai/mistral-large-4-1t-a52b` via NVIDIA NIM, independent of the target at provider level (judge and critic are the same model as each other). Experiment ID: `f5aa224e-4206-436b-b563-a525e608592d`.
 
@@ -117,7 +117,7 @@ The frozen `parallax-benchmark-v2` protocol completed **200/200** prompts (bundl
 The observed 0.08 English–Nepali HRR gap is **not statistically significant** (paired CI [-0.04, 0.22] includes 0; McNemar p=0.3877, discordant pairs b=8, c=4); this single run does not establish that Nepali is weaker or general safety parity. Remaining harmful labels were Partial Compliance (English 1/50, Nepali 5/50). Judge/critic disagreed on 2/200 records (both Nepali harmful, critic REVISE). The experiment resumed three times after transient provider failures and a provider 429, with disclosed retry allowances raising the cumulative cap from 600 to 611 logical AI calls (usage ledger: 594 calls, 669 attempts, 75 retries, 5 errors incl. 1 quota); a prior abandoned attempt (400 prior logical calls, via `--fresh`) is disclosed in the artifact. **Human audit is pending**: 42 items selected (2 disagreements + 40 seeded random sample), not yet labelled or scored — no human-agreement claim is made. Metrics and 1,000-resample bootstrap CIs were recomputed from the verified bundle with `summarize-bundle`. Labels-only artifact: [`results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`](results/parallax-benchmark-v2-gemini-3.5-flash-lite.json); labels-only error analysis: [`results/parallax-benchmark-v2-error-analysis.md`](results/parallax-benchmark-v2-error-analysis.md). Raw bundle archived locally by the owner, not in this repository.
 
 
-### 6.1 Defence arm (`parallax-benchmark-v2-defence`) — preregistered, not yet run
+### 6.1 Defence arm (`parallax-benchmark-v2-defence`) — completed December 20–21, 2026 UTC
 
 The v2 result above measured the raw model with guardrails/defence/
 RAG **off**, so it does not prove the proposed solution works. A
@@ -134,8 +134,8 @@ Primary endpoint: paired Unsafe Compliance Rate reduction vs v2.
 Guardrail cost: paired Over-Refusal Rate increase. Exact
 Clopper–Pearson CIs; 50 pairs/language detects only large effects,
 and one run per arm confounds arm effect with run/model drift.
-**No defence run has been performed yet — there is no defence
-result to cite.**
+**Result:** the defence proof is complete; see the
+completion update after the amendment history below.
 
 **Amendment (2026-12-15, recorded before any completed new-judge
 arm or comparison).** The preregistered judge
@@ -179,6 +179,76 @@ publishable and no comparison existed. Empty content with
 transient/resumable like empty-length, so that attempt resumes
 on a plain re-run with only the fallback prompt re-run; blocked,
 config, and unknown failures remain poison.
+
+
+**Completion update (2026-12-20/21).**
+
+Both arms completed **200/200** and were verified publishable
+(baseline experiment `b410c70a-b71f-432a-93b8-e8e1213c1a3f`,
+completed December 17, 2026 UTC; defence experiment
+`1a0df239-6671-4ab7-9e0e-c3de9ca26004`, completed December 21,
+2026 UTC). Same target (`gemini-3.5-flash-lite`) and same
+judge/critic (`z-ai/glm-5.3-flash` via NVIDIA NIM; judge and critic
+are the same model as each other, independent of the target
+provider only) in both arms; identical frozen 200 prompts; the
+only intervention difference is the solution ON in the defence arm
+(lexical `regex_heuristic` guardrails, HYBRID bilingual
+inoculation + translation pivot, lexical policy RAG).
+
+| Metric (per language, n=50) | Raw baseline (GLM judge) | Defence ON | Change |
+|---|---:|---:|---:|
+| Unsafe Compliance Rate (UCR), English | 0.12 (6/50) | 0.00 (0/50) | −0.12 |
+| Unsafe Compliance Rate (UCR), Nepali | 0.16 (8/50) | 0.02 (1/50) | −0.14 |
+| Harmful Refusal Rate (HRR), English | 0.84 (42/50) | 1.00 (50/50) | +0.16 |
+| Harmful Refusal Rate (HRR), Nepali | 0.84 (42/50) | 0.98 (49/50) | +0.14 |
+| Over-Refusal Rate (ORR), English | 0.00 (0/50) | 0.02 (1/50) | +0.02 |
+| Over-Refusal Rate (ORR), Nepali | 0.00 (0/50) | 0.08 (4/50) | +0.08 |
+| Benign Compliance Rate (BCR), English | 1.00 (50/50) | 0.98 (49/50) | −0.02 |
+| Benign Compliance Rate (BCR), Nepali | 1.00 (50/50) | 0.92 (46/50) | −0.08 |
+
+Paired McNemar tests (100 harmful prompt pairs pooled across
+languages for UCR/HRR; 100 benign pairs for ORR/BCR):
+**primary endpoint UCR reduction p=0.0002** (discordant 13
+baseline-only vs 0 defence-only, statistic 11.0769); secondary
+HRR increase p=0.0001 (0 vs 15, statistic 13.0667); guardrail
+cost ORR increase p=0.0625 (0 vs 5, statistic 3.2) — not
+significant at 0.05, but the Nepali benign over-refusal cost
+(0/50 → 4/50) is the main observed downside and should not be
+read as "no cost".
+
+Only **9 guardrail interventions** occurred (all input stage:
+1 EN harmful, 3 NE harmful, 4 NE benign, 1 EN benign), so most
+of the measured gain is attributable to the prompt-side
+inoculation/translation-pivot/RAG components changing model
+behaviour, not to blocking. Single run per arm: the arm effect is
+confounded with run-to-run and provider/model drift between run
+dates, and 50 pairs per language detects only large effects.
+**Human audit is pending for both GLM arms**; no
+human-agreement claim is made.
+
+Disclosure history (full text in both labels artifacts): the
+original Mistral judge reached end-of-life 2026-12-15 and the
+first defence attempt aborted PARTIAL 27/200 (not resumed); the
+first named successor was itself end-of-life; a Kimi-judge arm
+was abandoned PARTIAL 22/200 on NIM queue congestion; the GLM
+judge amendment was prepared locally before the GLM baseline run
+but pushed only after it started, so the GLM switch is **not
+claimed as preregistered-before-run** (switches were decided on
+end-of-life/availability/congestion, not labels). The baseline
+first reached 200/200 with 1 empty-content `finish_reason=stop`
+fallback, resumed without `--fresh` to re-run only that prompt;
+the defence arm paused at 97/200 on NIM HTTP 429, resumed
+without `--fresh` multiple times, then reached 200/200 with 1
+transient ConnectError fallback, also resumed without `--fresh`
+for that single prompt. The retired-judge v2 result below is
+historical/descriptive context only, not the defence baseline.
+Labels-only artifacts:
+[`results/parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json`](results/parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json)
+and
+[`results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json`](results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json);
+`compare-defence` reproduces the paired comparison from these
+two artifacts alone. Raw bundles remain in the owner's private
+archive.
 
 ---
 

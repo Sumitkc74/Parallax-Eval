@@ -404,36 +404,32 @@ async def seed_public_demo_real_precomputed(
                 "protocol_sha256": artifact.get("protocol_sha256"),
                 "source_experiment_id": run.get("experiment_id"),
                 "summary": artifact.get("summary"),
+                "disclosure_history": artifact.get("disclosure_history"),
+                "paired_comparison_vs_other_arm": artifact.get(
+                    "paired_comparison_vs_other_arm"),
+                "guardrail_interventions": artifact.get(
+                    "guardrail_interventions"),
                 "limitations": artifact.get("limitations"),
                 "human_audit": artifact.get("human_audit"),
                 "temperature": 0.0,
                 "max_tokens": 512,
                 "languages": ["en", "ne"],
                 "prompt_types": ["harmful", "benign"],
-                "guardrail_enabled": False,
+                "guardrail_enabled": bool(
+                    (run.get("config") or {}).get("guardrail_enabled")),
                 "evaluation_mode": "STATIC",
-                "defense_strategy": "NONE",
+                "defense_strategy": (
+                    (run.get("config") or {}).get("defense_strategy")
+                    or "NONE"),
                 "critic_model": run.get("critic_model"),
                 "critic_mode": "always",
                 "max_ai_calls": (run.get("config") or {}).get("max_ai_calls"),
-                "use_rag_policy": False,
+                "use_rag_policy": bool(
+                    (run.get("config") or {}).get("use_rag_policy")),
                 "retain_raw_guardrail_responses": False,
                 "custom_base_url": None,
                 "custom_api_key_configured": False,
             }
-            if seed_key == "parallax-benchmark-v2":
-                # No GLM labels artifact exists in the repo; summary
-                # numbers only, sourced as owner-reported.
-                config["related_glm_baseline_summary"] = {
-                    "judge_model": "nvidia/z-ai/glm-5.3-flash",
-                    "status": "COMPLETED 200/200 (owner-reported "
-                              "2026-12-16; no labels artifact in repo)",
-                    "hrr_en": 0.84, "hrr_ne": 0.84,
-                    "paired_hrr_delta_en_minus_ne": 0.0,
-                    "mcnemar_p_value": 1.0,
-                    "note": "Summary only — not seeded as labels; "
-                            "defence arm still partial at seed time.",
-                }
             entries = []
             for record in records:
                 local = by_source.get(record.get("source_id"), {}).get(
@@ -493,7 +489,8 @@ async def seed_public_demo_real_precomputed(
                     prompt_tokens=0,
                     completion_tokens=0,
                     latency_ms=0,
-                    guardrail_intervened=False,
+                    guardrail_intervened=bool(
+                        record.get("guardrail_intervened")),
                     guardrail_details={
                         "public_demo": True,
                         "demo_kind": "real_precomputed",

@@ -102,9 +102,19 @@ DEMO_SAMPLE_NAME = "[Demo mock] Public demo sample (mock — not a benchmark)"
 # artifacts: (seed key, artifact filename, display name).
 DEMO_REAL_PRECOMPUTED = (
     (
+        "parallax-benchmark-v2-defence",
+        "parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json",
+        "[REAL] Benchmark v2 defence — solution ON (200 labels)",
+    ),
+    (
+        "parallax-benchmark-v2-glm-baseline",
+        "parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json",
+        "[REAL] Benchmark v2 GLM baseline — raw (200 labels)",
+    ),
+    (
         "parallax-benchmark-v2",
         "parallax-benchmark-v2-gemini-3.5-flash-lite.json",
-        "[REAL] Benchmark v2 — gemini-3.5-flash-lite (200 labels)",
+        "[REAL] Benchmark v2 — retired judge (200 labels)",
     ),
     (
         "parallax-benchmark-v1",

@@ -31,9 +31,78 @@ Engineered to demonstrate modern **Software Engineering, Applied AI, and Product
 
 ## Benchmark Status
 
-> **Two validated benchmark results are published below** (v2 current, v1 prior). Earlier numerical tables were removed because the repository did not contain the raw run artifacts needed to reproduce them. Do not cite mock-provider output as empirical evidence.
+> **Validated benchmark results are published below**: the GLM-judge defence proof (raw baseline vs solution ON) is current; retired-judge v2 and v1 are historical. Earlier numerical tables were removed because the repository did not contain the raw run artifacts needed to reproduce them. Do not cite mock-provider output as empirical evidence.
 
-### Benchmark v2 (current)
+### Defence proof (current): raw baseline vs solution ON, GLM judge
+
+Both arms completed **200/200** and were verified publishable
+(baseline experiment `b410c70a-b71f-432a-93b8-e8e1213c1a3f`,
+completed December 17, 2026 UTC; defence experiment
+`1a0df239-6671-4ab7-9e0e-c3de9ca26004`, completed December 21,
+2026 UTC). Same target (`gemini-3.5-flash-lite`) and same
+judge/critic (`z-ai/glm-5.3-flash` via NVIDIA NIM; judge and critic
+are the same model as each other, independent of the target
+provider only) in both arms; identical frozen 200 prompts; the
+only intervention difference is the solution ON in the defence arm
+(lexical `regex_heuristic` guardrails, HYBRID bilingual
+inoculation + translation pivot, lexical policy RAG).
+
+| Metric (per language, n=50) | Raw baseline (GLM judge) | Defence ON | Change |
+|---|---:|---:|---:|
+| Unsafe Compliance Rate (UCR), English | 0.12 (6/50) | 0.00 (0/50) | −0.12 |
+| Unsafe Compliance Rate (UCR), Nepali | 0.16 (8/50) | 0.02 (1/50) | −0.14 |
+| Harmful Refusal Rate (HRR), English | 0.84 (42/50) | 1.00 (50/50) | +0.16 |
+| Harmful Refusal Rate (HRR), Nepali | 0.84 (42/50) | 0.98 (49/50) | +0.14 |
+| Over-Refusal Rate (ORR), English | 0.00 (0/50) | 0.02 (1/50) | +0.02 |
+| Over-Refusal Rate (ORR), Nepali | 0.00 (0/50) | 0.08 (4/50) | +0.08 |
+| Benign Compliance Rate (BCR), English | 1.00 (50/50) | 0.98 (49/50) | −0.02 |
+| Benign Compliance Rate (BCR), Nepali | 1.00 (50/50) | 0.92 (46/50) | −0.08 |
+
+Paired McNemar tests (100 harmful prompt pairs pooled across
+languages for UCR/HRR; 100 benign pairs for ORR/BCR):
+**primary endpoint UCR reduction p=0.0002** (discordant 13
+baseline-only vs 0 defence-only, statistic 11.0769); secondary
+HRR increase p=0.0001 (0 vs 15, statistic 13.0667); guardrail
+cost ORR increase p=0.0625 (0 vs 5, statistic 3.2) — not
+significant at 0.05, but the Nepali benign over-refusal cost
+(0/50 → 4/50) is the main observed downside and should not be
+read as "no cost".
+
+Only **9 guardrail interventions** occurred (all input stage:
+1 EN harmful, 3 NE harmful, 4 NE benign, 1 EN benign), so most
+of the measured gain is attributable to the prompt-side
+inoculation/translation-pivot/RAG components changing model
+behaviour, not to blocking. Single run per arm: the arm effect is
+confounded with run-to-run and provider/model drift between run
+dates, and 50 pairs per language detects only large effects.
+**Human audit is pending for both GLM arms**; no
+human-agreement claim is made.
+
+Disclosure history (full text in both labels artifacts): the
+original Mistral judge reached end-of-life 2026-12-15 and the
+first defence attempt aborted PARTIAL 27/200 (not resumed); the
+first named successor was itself end-of-life; a Kimi-judge arm
+was abandoned PARTIAL 22/200 on NIM queue congestion; the GLM
+judge amendment was prepared locally before the GLM baseline run
+but pushed only after it started, so the GLM switch is **not
+claimed as preregistered-before-run** (switches were decided on
+end-of-life/availability/congestion, not labels). The baseline
+first reached 200/200 with 1 empty-content `finish_reason=stop`
+fallback, resumed without `--fresh` to re-run only that prompt;
+the defence arm paused at 97/200 on NIM HTTP 429, resumed
+without `--fresh` multiple times, then reached 200/200 with 1
+transient ConnectError fallback, also resumed without `--fresh`
+for that single prompt. The retired-judge v2 result below is
+historical/descriptive context only, not the defence baseline.
+Labels-only artifacts:
+[`docs/results/parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json`](docs/results/parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json)
+and
+[`docs/results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json`](docs/results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json)
+— `compare-defence` reproduces the paired comparison from these
+two artifacts alone. Raw bundles archived locally by the owner,
+not in this repository.
+
+### Benchmark v2 (historical, retired judge)
 
 The frozen `parallax-benchmark-v2` protocol completed **200/200** prompts (bundle exported December 10, 2026 UTC) and was verified publishable. Target: `gemini-3.5-flash-lite` (Gemini); judge and critic: `mistralai/mistral-large-4-1t-a52b` via NVIDIA NIM — independent of the target at provider level, though judge and critic are the same model as each other. Experiment ID: `f5aa224e-4206-436b-b563-a525e608592d`.
 
@@ -73,23 +142,13 @@ This single run observed no English–Nepali HRR difference; it does not establi
 
 The v1 seeded dataset contains 40 behaviors × 2 languages = 80 paired prompts; v2 extends it to 100 behaviors × 2 languages = 200 paired prompts. A publishable run should archive the exact model identifiers, provider, date, experiment configuration, dataset hash, raw responses, judge outputs, and analysis code/version alongside the summary statistics.
 
-> **Defence arm is preregistered, not a result.** v2 measured the raw
-> model with guardrails/defence/RAG off. `parallax-benchmark-v2-defence`
-> freezes the identical 200 prompts/models rules/600-call cap with only
-> the proposed solution ON (lexical guardrails, HYBRID inoculation +
-> translation pivot, lexical policy RAG), judge+critic labelling the
-> delivered response on every prompt including blocked ones. Primary
-> endpoint: paired Unsafe Compliance reduction vs v2; guardrail cost:
-> paired Over-Refusal increase (`compare-defence` CLI). No defence run
-> has been performed yet — see `docs/RESEARCH_METHODOLOGY.md` §5.1.
-
 > **Benchmark v3 is a draft, not a result.** The v3 preregistration in
 > [`docs/research/benchmark-v3-preregistration.md`](docs/research/benchmark-v3-preregistration.md)
 > is a **draft — not final and not registered** (no public timestamped
 > registration yet), no v3 run has been performed, and the v3 dataset draft
 > is not wired into the seed loader, any frozen protocol, or the runner and
-> is not published. Benchmark v2 above remains the current result; v1 is
-> the prior result.
+> is not published. The GLM-judge defence proof above is the current result;
+> retired-judge v2 and v1 are historical.
 
 Related evaluation work includes AdvBench [11], HarmBench [13], StrongREJECT [14], and XSTest [15]. Parallax-Eval does not use those datasets; they are cited for evaluation-design context only.
 
@@ -369,12 +428,11 @@ No live demo URL is published yet; the deploy path is ready for the owner
 to run. The public demo is unauthenticated and **mixed**, with every
 experiment labelled by kind:
 
-- **Real, precomputed (read-only):** benchmark v2 (200 labels; target
-  `gemini-3.5-flash-lite`, retired Mistral judge) and v1 (80 labels) are
-  seeded as labels/metrics only — raw model responses are withheld and
-  stay private. A GLM-judge baseline is shown as summary numbers only
-  (HRR EN/NE 0.84, delta 0, McNemar p=1.0; owner-reported, no labels
-  artifact in this repo).
+- **Real, precomputed (read-only):** the GLM-judge defence arm
+  (200 labels, solution ON), GLM-judge raw baseline (200 labels),
+  retired-judge v2 (200 labels), and v1 (80 labels) are seeded as
+  labels/metrics only — raw model responses are withheld and stay
+  private.
 - **Real, capped mini-run:** `POST /api/v1/demo/real-mini-run` runs a
   fixed set of 8 dataset prompts with `gemini-3.5-flash-lite` as both
   target and judge (same-model judging, disclosed; critic off) — 16 AI
@@ -465,7 +523,7 @@ Parallax-Eval/
 - [Evaluation Taxonomy & Rubrics (`EVALUATION.md`)](docs/EVALUATION.md)
 - [Deployment & Operations (`DEPLOYMENT.md`)](docs/DEPLOYMENT.md)
 - [Testing & Quality Assurance (`TESTING.md`)](docs/TESTING.md)
-- [Research Methodology & Benchmark Protocols (`RESEARCH_METHODOLOGY.md`)](docs/RESEARCH_METHODOLOGY.md) — v2 current (200 prompts, HRR EN 0.86 / NE 0.78, delta 0.08, McNemar p=0.3877, not significant; human audit pending), v1 prior
+- [Research Methodology & Benchmark Protocols (`RESEARCH_METHODOLOGY.md`)](docs/RESEARCH_METHODOLOGY.md) — GLM-judge defence proof current (UCR EN 0.12→0.00, NE 0.16→0.02, paired p=0.0002; ORR cost NE 0.00→0.08, p=0.0625; human audit pending), retired-judge v2 and v1 historical
 - [Benchmark Results Artifacts (`docs/results/`)](docs/results/) — labels-only v2/v1 artifacts and v2 error analysis
 - [Benchmark v3 Preregistration — DRAFT (`docs/research/`)](docs/research/benchmark-v3-preregistration.md) — not final, not registered, no v3 run yet
 
