@@ -38,4 +38,4 @@ services:
       # Split hosting: Flutter UI on Vercel, API here. Exact https
       # origin only (validated in PUBLIC_DEMO_MODE).
       - key: CORS_ORIGINS
-        value: '["https://parallax-eval-demo.vercel.app"]'
+        value: '["https://parallax-eval-demo.vercel.app", "https://parallax-eval.sumitkc74.com.np"]'
