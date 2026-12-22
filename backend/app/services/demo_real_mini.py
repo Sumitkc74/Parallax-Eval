@@ -19,7 +19,7 @@ from settings only and never logged, stored, or returned.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
@@ -215,6 +215,11 @@ async def run_real_mini(db: AsyncSession, provider=None) -> Experiment:
             total_prompts=len(prompts),
             completed_prompts=0,
             started_at=now,
+            # Lease so the background worker never claims/refuses
+            # this synchronous run (it previously wrote a stale
+            # "only capped mock demo" error onto completed runs).
+            lease_owner="demo-real-mini",
+            lease_expires_at=now + timedelta(seconds=180),
             dataset_hash=dataset_hash(entries),
             dataset_snapshot=entries,
         )
@@ -329,8 +334,15 @@ async def run_real_mini(db: AsyncSession, provider=None) -> Experiment:
                 ))
                 completed += 1
                 experiment.completed_prompts = completed
+                experiment.lease_expires_at = (
+                    datetime.now(timezone.utc)
+                    + timedelta(seconds=180))
                 await db.commit()
             experiment.status = "COMPLETED"
+            # Clear any stale error written concurrently (e.g. the
+            # background worker refusing this non-mock run before
+            # the claimable/runner guards excluded mini-runs).
+            experiment.error_message = None
         except Exception as exc:
             # Never echo provider/key material; type name only.
             logger.warning(
@@ -341,6 +353,8 @@ async def run_real_mini(db: AsyncSession, provider=None) -> Experiment:
                 f"({type(exc).__name__}); today's run still counts "
                 "toward the daily cap.")
         experiment.completed_at = datetime.now(timezone.utc)
+        experiment.lease_owner = None
+        experiment.lease_expires_at = None
         config = dict(experiment.config or {})
         config["ai_calls_used"] = capped.calls
         experiment.config = config

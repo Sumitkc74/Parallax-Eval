@@ -193,6 +193,42 @@ async def execute_experiment(
                 logger.info(f"Experiment {experiment_id} already {experiment.status}; not running.")
                 return
 
+            if (sanitized_config or {}).get("demo_kind") == "real_mini_run":
+                # Owned synchronously by demo_real_mini.run_real_mini
+                # under its own lease; the background worker must
+                # never claim/refuse it while that lease is alive.
+                # A dead lease means the request died mid-run: fail
+                # it terminally instead of leaving it stuck.
+                lease_exp = experiment.lease_expires_at
+                if lease_exp is not None and lease_exp.tzinfo is None:
+                    lease_exp = lease_exp.replace(tzinfo=timezone.utc)
+                if (experiment.status == "RUNNING" and lease_exp
+                        and lease_exp >= datetime.now(timezone.utc)):
+                    logger.info(
+                        f"Experiment {experiment_id} is a live real "
+                        "mini-run; not running in background worker.")
+                    return
+                await session.execute(
+                    update(Experiment)
+                    .where(
+                        Experiment.id == experiment_id,
+                        Experiment.status.in_(["PENDING", "RUNNING"]),
+                    )
+                    .values(
+                        status="FAILED",
+                        lease_owner=None,
+                        lease_expires_at=None,
+                        completed_at=datetime.now(timezone.utc),
+                        error_message=(
+                            "Real mini-run was interrupted before "
+                            "it finished."),
+                        updated_at=datetime.now(timezone.utc),
+                    ),
+                    execution_options={"synchronize_session": False},
+                )
+                await session.commit()
+                return
+
             if getattr(settings, "PUBLIC_DEMO_MODE", False):
                 # A demo deployment must never execute a pre-existing
                 # non-demo/oversized/custom run that happens to be

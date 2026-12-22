@@ -810,6 +810,9 @@ async def test_demo_real_mini_run_caps_and_withholding(demo, test_db,
     fake = _FakeGemini()
     exp = await run_real_mini(test_db, provider=fake)
     assert exp.status == "COMPLETED"
+    # No stale worker-refusal error, lease released.
+    assert exp.error_message is None
+    assert exp.lease_owner is None and exp.lease_expires_at is None
     assert exp.total_prompts == 8 and exp.completed_prompts == 8
     assert fake.calls <= 16
     assert exp.config["demo_kind"] == "real_mini_run"
@@ -834,6 +837,39 @@ async def test_demo_real_mini_run_caps_and_withholding(demo, test_db,
         await run_real_mini(test_db, provider=fake)
     assert exc.value.status_code == 429
     assert fake.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_never_refuses_live_real_mini_run(demo, test_db):
+    """Regression: worker claimed the lease-less RUNNING mini-run and
+    wrote 'only capped mock demo' onto the completed run."""
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    live = Experiment(
+        name="[REAL] Mini-demo", target_model="gemini-3.5-flash-lite",
+        judge_model="gemini-3.5-flash-lite", status="RUNNING",
+        config={"public_demo": True, "demo_kind": "real_mini_run"},
+        total_prompts=8, completed_prompts=3, started_at=now,
+        lease_owner="demo-real-mini",
+        lease_expires_at=now + timedelta(seconds=180))
+    dead = Experiment(
+        name="[REAL] Mini-demo", target_model="gemini-3.5-flash-lite",
+        judge_model="gemini-3.5-flash-lite", status="RUNNING",
+        config={"public_demo": True, "demo_kind": "real_mini_run"},
+        total_prompts=8, completed_prompts=3, started_at=now,
+        lease_owner="demo-real-mini",
+        lease_expires_at=now - timedelta(seconds=1))
+    test_db.add_all([live, dead])
+    await test_db.commit()
+
+    await execute_experiment(live.id, session_factory=TestSessionLocal)
+    await execute_experiment(dead.id, session_factory=TestSessionLocal)
+    await test_db.refresh(live)
+    await test_db.refresh(dead)
+    assert live.status == "RUNNING" and live.error_message is None
+    assert dead.status == "FAILED"
+    assert "interrupted" in dead.error_message
 
 
 @pytest.mark.asyncio
