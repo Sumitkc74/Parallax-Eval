@@ -23,8 +23,11 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Overwrite sqlalchemy.url with dynamic application setting
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# The application DATABASE_URL is passed directly to SQLAlchemy
+# below, never through Alembic's ConfigParser: set_main_option /
+# get_main_option treat "%" as interpolation syntax, so a URL with
+# percent escapes (a %20 path, percent-encoded credentials) raised
+# "invalid interpolation syntax" at startup (2026-12-22 review).
 
 target_metadata = Base.metadata
 
@@ -58,7 +61,7 @@ def include_object(object_, name, type_, reflected, compare_to):
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
-    url = config.get_main_option("sqlalchemy.url")
+    url = settings.DATABASE_URL
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -90,8 +93,10 @@ async def run_async_migrations() -> None:
     if settings.DATABASE_URL.startswith("sqlite"):
         connect_args["check_same_thread"] = False
 
+    # Build the engine config dict directly so the URL never goes
+    # through ConfigParser interpolation (percent escapes above).
     connectable = async_engine_from_config(
-        config.get_section(config.config_ini_section, {}),
+        {"sqlalchemy.url": settings.DATABASE_URL},
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
         connect_args=connect_args,

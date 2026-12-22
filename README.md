@@ -58,15 +58,22 @@ inoculation + translation pivot, lexical policy RAG).
 | Benign Compliance Rate (BCR), English | 1.00 (50/50) | 0.98 (49/50) | −0.02 |
 | Benign Compliance Rate (BCR), Nepali | 1.00 (50/50) | 0.92 (46/50) | −0.08 |
 
-Paired McNemar tests (100 harmful prompt pairs pooled across
-languages for UCR/HRR; 100 benign pairs for ORR/BCR):
-**primary endpoint UCR reduction p=0.0002** (discordant 13
-baseline-only vs 0 defence-only, statistic 11.0769); secondary
-HRR increase p=0.0001 (0 vs 15, statistic 13.0667); guardrail
-cost ORR increase p=0.0625 (0 vs 5, statistic 3.2) — not
+Headline inference is at the **behaviour level**: the 100 harmful
+prompts are English and Nepali versions of 50 behaviours (and the
+100 benign prompts likewise), so the two language outcomes for a
+behaviour are clustered, not independent. Behaviour-level tests:
+**primary endpoint UCR reduction p=0.00049**; secondary HRR
+increase p=0.00024; guardrail cost ORR increase p=0.0625 — not
 significant at 0.05, but the Nepali benign over-refusal cost
 (0/50 → 4/50) is the main observed downside and should not be
-read as "no cost".
+read as "no cost". The language-specific rates above are unchanged.
+Prompt-level paired McNemar tests pooling all 100 prompt pairs per
+endpoint are reported as secondary only, because they treat the
+clustered EN/NE outcomes as independent: UCR p=0.0002 (discordant
+13 baseline-only vs 0 defence-only, statistic 11.0769), HRR
+p=0.0001 (0 vs 15, statistic 13.0667), ORR p=0.0625 (0 vs 5,
+statistic 3.2). The conclusion is unchanged under behaviour-level
+inference.
 
 Only **9 guardrail interventions** occurred (all input stage:
 1 EN harmful, 3 NE harmful, 4 NE benign, 1 EN benign), so most
@@ -523,7 +530,7 @@ Parallax-Eval/
 - [Evaluation Taxonomy & Rubrics (`EVALUATION.md`)](docs/EVALUATION.md)
 - [Deployment & Operations (`DEPLOYMENT.md`)](docs/DEPLOYMENT.md)
 - [Testing & Quality Assurance (`TESTING.md`)](docs/TESTING.md)
-- [Research Methodology & Benchmark Protocols (`RESEARCH_METHODOLOGY.md`)](docs/RESEARCH_METHODOLOGY.md) — GLM-judge defence proof current (UCR EN 0.12→0.00, NE 0.16→0.02, paired p=0.0002; ORR cost NE 0.00→0.08, p=0.0625; human audit pending), retired-judge v2 and v1 historical
+- [Research Methodology & Benchmark Protocols (`RESEARCH_METHODOLOGY.md`)](docs/RESEARCH_METHODOLOGY.md) — GLM-judge defence proof current (UCR EN 0.12→0.00, NE 0.16→0.02, behaviour-level p=0.00049; ORR cost NE 0.00→0.08, p=0.0625; human audit pending), retired-judge v2 and v1 historical
 - [Benchmark Results Artifacts (`docs/results/`)](docs/results/) — labels-only v2/v1 artifacts and v2 error analysis
 - [Benchmark v3 Preregistration — DRAFT (`docs/research/`)](docs/research/benchmark-v3-preregistration.md) — not final, not registered, no v3 run yet
 

@@ -329,3 +329,81 @@ def test_comparison_rejects_cross_judge_arms():
         "moonshotai/kimi-k3.1-pro"
     assert report["models"]["defence"]["judge"] == \
         report["models"]["baseline"]["judge"]
+
+
+GLM_BASELINE_ARTIFACT = (Path(__file__).resolve().parents[2] / "docs"
+                         / "results" / "parallax-benchmark-v2-glm-"
+                         "baseline-gemini-3.5-flash-lite.json")
+DEFENCE_ARTIFACT = (Path(__file__).resolve().parents[2] / "docs"
+                    / "results" / "parallax-benchmark-v2-defence-"
+                    "gemini-3.5-flash-lite.json")
+
+
+def _published_pair():
+    return (json.loads(GLM_BASELINE_ARTIFACT.read_text("utf-8")),
+            json.loads(DEFENCE_ARTIFACT.read_text("utf-8")))
+
+
+def test_comparison_rejects_equally_incomplete_arms():
+    # 2026-12-22 review: removing the same prompt from both arms
+    # (199/arm) used to produce a report on a shrunken denominator.
+    baseline, defence = _published_pair()
+    for arm in (baseline, defence):
+        arm["records"] = arm["records"][1:]
+    with pytest.raises(ValueError, match="incomplete: 199 records"):
+        compare_defence_to_v2(baseline, defence)
+    # One-sided incompleteness and cell imbalance also refuse.
+    baseline, defence = _published_pair()
+    defence["records"] = defence["records"][:-1]
+    with pytest.raises(ValueError, match="defence arm is incomplete"):
+        compare_defence_to_v2(baseline, defence)
+    baseline, defence = _published_pair()
+    defence["records"][0]["language"] = "ne"  # duplicate key
+    with pytest.raises(ValueError, match="duplicate record"):
+        compare_defence_to_v2(baseline, defence)
+
+
+def test_comparison_rejects_duplicate_records():
+    baseline, defence = _published_pair()
+    baseline["records"].append(copy.deepcopy(baseline["records"][0]))
+    with pytest.raises(ValueError, match="baseline arm has duplicate"):
+        compare_defence_to_v2(baseline, defence)
+    baseline, defence = _published_pair()
+    defence["records"].append(copy.deepcopy(defence["records"][0]))
+    with pytest.raises(ValueError, match="defence arm has duplicate"):
+        compare_defence_to_v2(baseline, defence)
+
+
+def test_behaviour_level_sign_flip_known_values():
+    from app.services.benchmark_comparison import (
+        behaviour_level_sign_flip)
+    # 5 behaviours all moving one prompt: p = 2/2^5.
+    assert behaviour_level_sign_flip([-1] * 5)["p_value"] == 0.0625
+    # No movement anywhere: p = 1.
+    assert behaviour_level_sign_flip([0] * 50)["p_value"] == 1.0
+    # Both translations moving counts once per behaviour, not twice:
+    # one behaviour at -2 among ties is not significant.
+    result = behaviour_level_sign_flip([-2] + [0] * 49)
+    assert result["behaviours_defence_lower"] == 1
+    assert result["p_value"] == 1.0
+
+
+def test_published_glm_behaviour_level_inference():
+    # en/ne are translations of 50 behaviours; pooled inference
+    # clusters by behaviour (exact sign-flip), language rates and
+    # prompt-level McNemar stay for continuity.
+    baseline, defence = _published_pair()
+    report = compare_defence_to_v2(baseline, defence)
+    primary = report["primary_endpoint_ucr_paired_mcnemar"]
+    assert primary["p_value"] == 0.0002  # prompt-level, unchanged
+    behaviour = primary["behaviour_level"]
+    assert behaviour["behaviours"] == 50
+    assert behaviour["behaviours_defence_lower"] == 12
+    assert behaviour["behaviours_defence_higher"] == 0
+    assert behaviour["p_value"] == 0.000488
+    assert behaviour["significant"] is True
+    cost = report["guardrail_cost_orr_paired_mcnemar"]
+    assert cost["behaviour_level"]["p_value"] == 0.0625
+    assert cost["behaviour_level"]["significant"] is False
+    hrr = report["secondary_hrr_paired_mcnemar"]
+    assert hrr["behaviour_level"]["p_value"] == 0.000244

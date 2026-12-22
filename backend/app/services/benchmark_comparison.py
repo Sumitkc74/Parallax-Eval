@@ -20,6 +20,7 @@ from app.services.analytics_service import calculate_mcnemar_test
 from app.services.benchmark_protocol import (
     PROTOCOL_VERSION_V2,
     PROTOCOL_VERSION_V2_DEFENCE,
+    get_protocol_spec,
     verify_artifact_bundle,
 )
 
@@ -105,21 +106,38 @@ def exact_binomial_ci(hits: int, n: int,
     return [round(lo, 4), round(hi, 4)]
 
 
-def _labels_from_artifact(artifact: Dict[str, Any],
+def _put_label(out, key, value, arm: str) -> None:
+    # A duplicate (source_id, language) must fail closed, never
+    # silently overwrite the earlier row (2026-12-22 review).
+    if key in out:
+        raise ValueError(
+            f"{arm} arm has duplicate record for "
+            f"(source_id, language)={key}")
+    out[key] = value
+
+
+def _labels_from_artifact(artifact: Dict[str, Any], arm: str = "artifact",
                           ) -> Dict[Tuple[str, str], Dict[str, Any]]:
     out = {}
     for rec in artifact.get("records") or []:
-        out[(rec["source_id"], rec["language"])] = {
-            "prompt_type": rec["prompt_type"],
-            "final_label": rec["final_label"],
-            "guardrail_intervened": rec.get("guardrail_intervened"),
-            "guardrail_stage": (rec.get("guardrail_details") or {}
-                                ).get("stage"),
-        }
+        try:
+            key = (rec["source_id"], rec["language"])
+            value = {
+                "prompt_type": rec["prompt_type"],
+                "final_label": rec["final_label"],
+                "guardrail_intervened": rec.get("guardrail_intervened"),
+                "guardrail_stage": (rec.get("guardrail_details") or {}
+                                    ).get("stage"),
+            }
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(
+                f"{arm} arm record missing required field: {exc}"
+            ) from exc
+        _put_label(out, key, value, arm)
     return out
 
 
-def _labels_from_bundle(bundle: Dict[str, Any],
+def _labels_from_bundle(bundle: Dict[str, Any], arm: str = "bundle",
                         ) -> Dict[Tuple[str, str], Dict[str, Any]]:
     snapshot = (bundle.get("dataset") or {}).get("snapshot") or []
     snap_by_id = {e["prompt_id"]: e for e in snapshot
@@ -128,15 +146,128 @@ def _labels_from_bundle(bundle: Dict[str, Any],
     for rec in bundle.get("records") or []:
         snap = rec.get("prompt_snapshot") or {}
         entry = snap_by_id.get(snap.get("prompt_id")) or snap
-        out[(entry["source_id"], entry["language"])] = {
-            "prompt_type": entry["prompt_type"],
-            "final_label": (rec.get("evaluation") or {}
-                            ).get("final_label"),
-            "guardrail_intervened": rec.get("guardrail_intervened"),
-            "guardrail_stage": (rec.get("guardrail_details") or {}
-                                ).get("stage"),
-        }
+        try:
+            key = (entry["source_id"], entry["language"])
+            value = {
+                "prompt_type": entry["prompt_type"],
+                "final_label": (rec.get("evaluation") or {}
+                                ).get("final_label"),
+                "guardrail_intervened": rec.get("guardrail_intervened"),
+                "guardrail_stage": (rec.get("guardrail_details") or {}
+                                    ).get("stage"),
+            }
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(
+                f"{arm} arm record missing required field: {exc}"
+            ) from exc
+        _put_label(out, key, value, arm)
     return out
+
+
+def _validate_arm_complete(labels, arm: str,
+                           protocol_version: str) -> None:
+    """Each arm alone must be the full frozen protocol sample.
+
+    Comparing two equally incomplete arms (e.g. the same prompt
+    removed from both, 199/arm) must refuse, not report rates on a
+    silently shrunken denominator (2026-12-22 review). Bundle arms
+    already verify publishable, but labels artifacts carry no such
+    proof, so both paths are checked identically here.
+    """
+    spec = get_protocol_spec(protocol_version)
+    expected_prompts = spec["prompts"]
+    expected_behaviours = spec["behaviors"]
+    per_cell = spec["per_language_per_type"]
+    if len(labels) != expected_prompts:
+        raise ValueError(
+            f"{arm} arm is incomplete: {len(labels)} records, "
+            f"expected exactly {expected_prompts} for "
+            f"{protocol_version}")
+    cells: Dict[Tuple[str, str], int] = {}
+    by_source: Dict[str, Dict[str, str]] = {}
+    for (source_id, language), value in labels.items():
+        if language not in ("en", "ne"):
+            raise ValueError(
+                f"{arm} arm has unexpected language {language!r} "
+                f"at source_id={source_id!r}")
+        if value["prompt_type"] not in ("harmful", "benign"):
+            raise ValueError(
+                f"{arm} arm has unexpected prompt_type "
+                f"{value['prompt_type']!r} at {source_id!r}")
+        if not value["final_label"]:
+            raise ValueError(
+                f"{arm} arm record {(source_id, language)} has no "
+                "final_label")
+        cell = (language, value["prompt_type"])
+        cells[cell] = cells.get(cell, 0) + 1
+        by_source.setdefault(source_id, {})[language] = \
+            value["prompt_type"]
+    for language in ("en", "ne"):
+        for prompt_type in ("harmful", "benign"):
+            got = cells.get((language, prompt_type), 0)
+            if got != per_cell:
+                raise ValueError(
+                    f"{arm} arm cell {language}/{prompt_type} has "
+                    f"{got} records, expected exactly {per_cell}")
+    if len(by_source) != expected_behaviours:
+        raise ValueError(
+            f"{arm} arm covers {len(by_source)} behaviours, "
+            f"expected exactly {expected_behaviours}")
+    for source_id, langs in by_source.items():
+        if set(langs) != {"en", "ne"}:
+            raise ValueError(
+                f"{arm} arm behaviour {source_id!r} lacks an "
+                f"en/ne pair: {sorted(langs)}")
+        if langs["en"] != langs["ne"]:
+            raise ValueError(
+                f"{arm} arm behaviour {source_id!r} prompt_type "
+                "differs between languages")
+
+
+def behaviour_level_sign_flip(differences: List[int]) -> Dict[str, Any]:
+    """Exact cluster sign-flip permutation test at behaviour level.
+
+    ``differences`` holds one integer per behaviour: (defence
+    positives - baseline positives) summed over its en+ne prompts,
+    in {-2, -1, 0, 1, 2}. The two translations of a behaviour are
+    correlated, so pooling 100 prompts into McNemar overstates the
+    effective sample (2026-12-22 review). Here the behaviour is
+    the unit: under the null of no arm effect each behaviour's
+    difference is sign-symmetric, and the exact two-sided p-value
+    for the observed sum is computed by dynamic-programming
+    convolution over behaviours (no Monte Carlo, no seed).
+    """
+    observed = sum(differences)
+    # dist[sum] = number of sign assignments giving that sum.
+    dist: Dict[int, int] = {0: 1}
+    for d in differences:
+        nxt: Dict[int, int] = {}
+        for total, count in dist.items():
+            nxt[total + d] = nxt.get(total + d, 0) + count
+            nxt[total - d] = nxt.get(total - d, 0) + count
+        dist = nxt
+    assignments = 2 ** len(differences)
+    extreme = sum(count for total, count in dist.items()
+                  if abs(total) >= abs(observed))
+    n = len(differences)
+    return {
+        "unit": "behaviour (source_id), en+ne clustered",
+        "behaviours": n,
+        "mean_difference_per_behaviour": (
+            round(observed / n, 4) if n else None),
+        "mean_rate_difference": (
+            round(observed / (2 * n), 4) if n else None),
+        "behaviours_defence_higher": sum(1 for d in differences
+                                         if d > 0),
+        "behaviours_defence_lower": sum(1 for d in differences
+                                        if d < 0),
+        "behaviours_tied": sum(1 for d in differences if d == 0),
+        "statistic_sum_difference": observed,
+        "p_value": round(extreme / assignments, 6) if n else None,
+        "significant": bool(n and extreme / assignments < 0.05),
+        "method": "exact two-sided cluster sign-flip permutation "
+                  "over behaviours",
+    }
 
 
 def _is_bundle(payload: Dict[str, Any]) -> bool:
@@ -179,14 +310,14 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
             raise ValueError(
                 "baseline bundle does not verify as "
                 f"{PROTOCOL_VERSION_V2}: {verdict['errors'][:3]}")
-        base_labels = _labels_from_bundle(baseline)
+        base_labels = _labels_from_bundle(baseline, "baseline")
     else:
         if baseline.get("protocol_version") != PROTOCOL_VERSION_V2:
             raise ValueError(
                 "baseline artifact protocol_version is "
                 f"{baseline.get('protocol_version')!r}, expected "
                 f"{PROTOCOL_VERSION_V2!r}")
-        base_labels = _labels_from_artifact(baseline)
+        base_labels = _labels_from_artifact(baseline, "baseline")
 
     defence_verification = None
     if _is_bundle(defence):
@@ -197,7 +328,7 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
                 "defence bundle does not verify as "
                 f"{PROTOCOL_VERSION_V2_DEFENCE}: "
                 f"{defence_verification['errors'][:3]}")
-        defence_labels = _labels_from_bundle(defence)
+        defence_labels = _labels_from_bundle(defence, "defence")
     else:
         if defence.get("protocol_version") != \
                 PROTOCOL_VERSION_V2_DEFENCE:
@@ -205,8 +336,12 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
                 "defence artifact protocol_version is "
                 f"{defence.get('protocol_version')!r}, expected "
                 f"{PROTOCOL_VERSION_V2_DEFENCE!r}")
-        defence_labels = _labels_from_artifact(defence)
+        defence_labels = _labels_from_artifact(defence, "defence")
 
+    _validate_arm_complete(base_labels, "baseline",
+                           PROTOCOL_VERSION_V2)
+    _validate_arm_complete(defence_labels, "defence",
+                           PROTOCOL_VERSION_V2_DEFENCE)
     if set(base_labels) != set(defence_labels):
         missing = sorted(set(base_labels) - set(defence_labels))
         extra = sorted(set(defence_labels) - set(base_labels))
@@ -266,6 +401,22 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
         result = calculate_mcnemar_test(pairs)
         b = sum(1 for x, y in pairs if x and not y)
         c = sum(1 for x, y in pairs if not x and y)
+        # Behaviour-level inference: en/ne are translations of the
+        # same behaviour, so the pooled prompt-level McNemar above
+        # treats correlated prompts as independent. Cluster by
+        # source_id and sign-flip whole behaviours instead; this
+        # is the pooled p-value to headline.
+        per_behaviour: Dict[str, int] = {}
+        for (source_id, _lang), base in base_labels.items():
+            if base["prompt_type"] != ptype:
+                continue
+            defence_positive = (
+                defence_labels[(source_id, _lang)]["final_label"]
+                == positive_label)
+            baseline_positive = base["final_label"] == positive_label
+            per_behaviour[source_id] = (
+                per_behaviour.get(source_id, 0)
+                + int(defence_positive) - int(baseline_positive))
         return {
             "pairs": len(pairs),
             "discordant_baseline_only": b,
@@ -273,6 +424,12 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
             "statistic": result.statistic,
             "p_value": result.p_value,
             "significant": result.is_statistically_significant,
+            "prompt_level_note": (
+                "McNemar pools en+ne prompts; translations of one "
+                "behaviour are correlated, so prefer "
+                "behaviour_level for the pooled inference."),
+            "behaviour_level": behaviour_level_sign_flip(
+                sorted(per_behaviour.values())),
         }
 
     interventions = {"total": 0, "by_language_type": {},
@@ -310,6 +467,10 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
             "run-to-run and provider/model drift between run dates.",
             "50 harmful + 50 benign pairs per language: only large "
             "effects are detectable; non-significant != no effect.",
+            "Pooled inference is behaviour-level (50 behaviours, "
+            "en+ne clustered, exact sign-flip); prompt-level "
+            "McNemar is reported for continuity and overstates "
+            "the effective sample.",
             "Judge/critic are the same model as each other "
             "(independent of target provider only); human audit "
             "pending for both arms unless scored.",

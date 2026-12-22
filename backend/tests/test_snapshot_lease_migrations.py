@@ -222,3 +222,54 @@ def test_alembic_upgrade_and_check(tmp_path):
     assert "pair_id" in prompt_cols
     resp_cols = {r[1] for r in conn.execute("PRAGMA table_info(model_responses)")}
     assert {"guardrail_intervened", "guardrail_details", "prompt_snapshot"} <= resp_cols
+
+
+
+def _alembic_env(database_url):
+    env = dict(os.environ)
+    env["DATABASE_URL"] = database_url
+    env["USE_MOCK_LLM"] = "true"
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+                "http_proxy", "https_proxy", "all_proxy"):
+        env.pop(var, None)
+    return env
+
+
+def test_alembic_url_with_percent_escapes(tmp_path):
+    # 2026-12-22 review: a %20 in the SQLite URL (and likewise
+    # percent-encoded credentials) died in ConfigParser
+    # interpolation when env.py routed the URL through
+    # set_main_option. The URL now goes directly to SQLAlchemy,
+    # which treats a SQLite path literally, so the directory here
+    # is literally named "my%20db".
+    backend = Path(__file__).resolve().parent.parent
+    pct_dir = tmp_path / "my%20db"
+    pct_dir.mkdir()
+    db_path = pct_dir / "mig.db"
+    url = f"sqlite+aiosqlite:///{db_path}"
+    assert "%20" in url
+    up = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=backend, env=_alembic_env(url),
+        capture_output=True, text=True, timeout=120,
+    )
+    assert up.returncode == 0, up.stderr
+    assert "interpolation" not in up.stderr
+    assert db_path.exists()
+
+
+def test_alembic_percent_encoded_credentials_not_interpolated():
+    # env.py must never route DATABASE_URL through ConfigParser:
+    # percent-encoded credentials (p%40ss%25word) are valid URL
+    # escapes SQLAlchemy decodes, but ConfigParser raised
+    # "invalid interpolation syntax" on them.
+    from sqlalchemy.engine import make_url
+    url = make_url(
+        "postgresql+asyncpg://user:p%40ss%25word"
+        "@localhost:5432/parallax")
+    assert url.password == "p@ss%word"
+    env_py = (Path(__file__).resolve().parent.parent
+              / "alembic" / "env.py").read_text(encoding="utf-8")
+    assert "config.set_main_option" not in env_py
+    assert "config.get_main_option" not in env_py
+    assert "settings.DATABASE_URL" in env_py
