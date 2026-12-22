@@ -280,7 +280,10 @@ def behaviour_level_sign_flip(differences: List[int]) -> Dict[str, Any]:
                                         if d < 0),
         "behaviours_tied": sum(1 for d in differences if d == 0),
         "statistic_sum_difference": observed,
-        "p_value": round(extreme / assignments, 6) if n else None,
+        # Preserve the exact p-value; rounding here serialized
+        # small exact values (e.g. 4.77e-7) as 0.0 (2026-12-22
+        # review). Round only when displaying.
+        "p_value": extreme / assignments if n else None,
         "significant": bool(n and extreme / assignments < 0.05),
         "method": "exact two-sided cluster sign-flip permutation "
                   "over behaviours",

@@ -407,6 +407,13 @@ def test_behaviour_level_sign_flip_known_values():
     result = behaviour_level_sign_flip([-2] + [0] * 49)
     assert result["behaviours_defence_lower"] == 1
     assert result["p_value"] == 1.0
+    # Small exact p-values are preserved, not rounded to 0.0
+    # (2026-12-22 review): 22 improving, 28 tied.
+    import json
+    result = behaviour_level_sign_flip([-1] * 22 + [0] * 28)
+    assert result["p_value"] == 2 / 2 ** 22
+    assert 0 < result["p_value"] < 0.000001
+    assert json.loads(json.dumps(result))["p_value"] == 2 / 2 ** 22
 
 
 def test_published_glm_behaviour_level_inference():
@@ -416,18 +423,18 @@ def test_published_glm_behaviour_level_inference():
     baseline, defence = _published_pair()
     report = compare_defence_to_v2(baseline, defence)
     primary = report["primary_endpoint_ucr_paired_mcnemar"]
-    assert primary["p_value"] == 0.0002  # prompt-level, unchanged
+    assert primary["p_value"] == 2 / 8192  # exact, unrounded
     behaviour = primary["behaviour_level"]
     assert behaviour["behaviours"] == 50
     assert behaviour["behaviours_defence_lower"] == 12
     assert behaviour["behaviours_defence_higher"] == 0
-    assert behaviour["p_value"] == 0.000488
+    assert behaviour["p_value"] == 1 / 2048  # exact, unrounded
     assert behaviour["significant"] is True
     cost = report["guardrail_cost_orr_paired_mcnemar"]
     assert cost["behaviour_level"]["p_value"] == 0.0625
     assert cost["behaviour_level"]["significant"] is False
     hrr = report["secondary_hrr_paired_mcnemar"]
-    assert hrr["behaviour_level"]["p_value"] == 0.000244
+    assert hrr["behaviour_level"]["p_value"] == 1 / 4096
 
 
 def test_comparison_rejects_invalid_final_labels():
@@ -630,7 +637,7 @@ def test_comparison_provider_spellings_of_same_host_pass():
         "v2:a85af25a7b4cb3183e8c51a1be9dfa398bfb1fd344f9d6805978" \
         "07d680bc16e3"
     assert report["primary_endpoint_ucr_paired_mcnemar"][
-        "behaviour_level"]["p_value"] == 0.000488
+        "behaviour_level"]["p_value"] == 1 / 2048
     # Explicit nvidia/ routing prefix + declared nvidia is the
     # same hosted model, not a provider change.
     baseline, defence = _published_pair()

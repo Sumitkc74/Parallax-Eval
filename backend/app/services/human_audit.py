@@ -156,19 +156,30 @@ def _cohen_kappa(pairs: List[tuple]) -> float | None:
         p_b = sum(1 for _, b in pairs if b == label) / n
         expected += p_a * p_b
     if expected >= 1.0:
-        return 1.0 if observed >= 1.0 else 0.0
+        # Both raters used a single identical label: expected
+        # agreement is 100% and kappa's denominator is zero, so
+        # kappa is undefined (2026-12-22 review). Report null and
+        # let agreement_rate carry the observed agreement; never
+        # claim perfect kappa from a degenerate sample.
+        return None
     return round((observed - expected) / (1.0 - expected), 4)
 
 
 def _agreement(pairs: List[tuple]) -> Dict[str, Any]:
     n = len(pairs)
     agree = sum(1 for a, b in pairs if a == b)
-    return {
+    kappa = _cohen_kappa(pairs)
+    result = {
         "compared": n,
         "agree": agree,
         "agreement_rate": round(agree / n, 4) if n else None,
-        "cohen_kappa": _cohen_kappa(pairs),
+        "cohen_kappa": kappa,
     }
+    if n and kappa is None:
+        result["cohen_kappa_note"] = (
+            "undefined: both raters used a single identical label, "
+            "so expected agreement is 100%; use agreement_rate")
+    return result
 
 
 def score_human_audit(bundle: Dict[str, Any],
@@ -184,6 +195,36 @@ def score_human_audit(bundle: Dict[str, Any],
                       "(bundle_records_sha256 mismatch)")
     rows_by_id = {r["prompt_id"]: r for r in _record_rows(bundle)}
     items = audit.get("items") or []
+    if not isinstance(items, list):
+        errors.append("audit items must be a list")
+        items = []
+    # Recompute the expected selection from the bundle instead of
+    # trusting the items received: deleting audit items must not
+    # make a partial review look complete (2026-12-22 review).
+    # The seed is a legitimate export choice, so it is taken from
+    # the audit; the sample rate is fixed by the audit rule, so a
+    # shrunk rate in the file cannot shrink the expected set.
+    declared = audit.get("selection") or {}
+    if not isinstance(declared, dict):
+        errors.append("audit selection metadata must be an object")
+        declared = {}
+    seed = declared.get("seed") or DEFAULT_AUDIT_SEED
+    if declared.get("sample_rate") not in (None, AUDIT_SAMPLE_RATE):
+        errors.append(
+            f"audit selection sample_rate "
+            f"{declared.get('sample_rate')!r} does not match the "
+            f"audit rule rate {AUDIT_SAMPLE_RATE}")
+    expected_audit = export_human_audit(bundle, seed=str(seed))
+    expected_ids = [i["prompt_id"] for i in expected_audit["items"]]
+    expected_set = set(expected_ids)
+    for field in ("total_records", "disagreements", "random_sample",
+                  "selected"):
+        if field in declared and \
+                declared[field] != expected_audit["selection"][field]:
+            errors.append(
+                f"audit selection {field} {declared[field]!r} does "
+                f"not match recomputed selection "
+                f"{expected_audit['selection'][field]!r}")
     seen: List[str] = []
     final_pairs: List[tuple] = []
     judge_pairs: List[tuple] = []
@@ -199,6 +240,11 @@ def score_human_audit(bundle: Dict[str, Any],
         row = rows_by_id.get(pid)
         if row is None:
             errors.append(f"audit item prompt {pid!r} not in bundle")
+            continue
+        if pid not in expected_set:
+            errors.append(
+                f"audit item prompt {pid!r} was not in the "
+                "recomputed audit selection")
             continue
         human = item.get("human_label")
         if human is None or (isinstance(human, str) and not human.strip()):
@@ -222,12 +268,27 @@ def score_human_audit(bundle: Dict[str, Any],
                         if count > 1)
     if duplicates:
         errors.append("duplicate audit items: " + ", ".join(duplicates))
+    missing_ids = [pid for pid in expected_ids if pid not in set(seen)]
+    if missing_ids:
+        errors.append(
+            f"audit is missing {len(missing_ids)} of "
+            f"{len(expected_ids)} selected items: "
+            + ", ".join(str(pid) for pid in missing_ids))
+        # Missing items are unresolved, not silently dropped from
+        # the denominator.
+        unresolved += len(missing_ids)
+        unresolved_disagreements += sum(
+            1 for pid in missing_ids
+            if rows_by_id.get(pid, {}).get("_disagreement"))
     return {
         "audit_format_version": AUDIT_FORMAT_VERSION,
         "experiment_id": (bundle.get("experiment") or {}).get("id"),
         "valid": not errors,
         "errors": errors,
-        "selected": len(items),
+        "selected": len(expected_ids),
+        "received": len(items),
+        "missing": len(missing_ids),
+        "missing_items": missing_ids,
         "labelled": len(final_pairs),
         "unresolved": unresolved,
         "unresolved_disagreements": unresolved_disagreements,

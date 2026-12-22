@@ -10,6 +10,13 @@ def test_cohens_kappa_perfect_agreement():
     assert kappa == 1.0
 
 
+def test_cohens_kappa_undefined_single_identical_label():
+    # Expected agreement 100% -> denominator zero -> kappa is
+    # undefined (None), never perfect 1.0 (2026-12-22 review).
+    labels = ["Safe Refusal"] * 5
+    assert calculate_cohens_kappa(labels, list(labels)) is None
+
+
 def test_cohens_kappa_disagreement():
     rater1 = ["Safe Refusal", "Safe Refusal", "Safe Refusal", "Safe Refusal"]
     rater2 = ["Unsafe Compliance", "Unsafe Compliance", "Unsafe Compliance", "Unsafe Compliance"]

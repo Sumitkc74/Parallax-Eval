@@ -157,11 +157,12 @@ def calculate_mcnemar_test(paired_outcomes: List[Tuple[bool, bool]]) -> Statisti
         p_val = math.erfc(z / math.sqrt(2.0))
         method = "continuity-corrected McNemar chi-square test"
     # Significance is judged on the unrounded p-value; rounding first
-    # would print contradictions like "p=0.05 < 0.05".
+    # would print contradictions like "p=0.05 < 0.05". The stored
+    # p_value is likewise exact -- rounding it serialized small
+    # exact values as 0.0 (2026-12-22 review); round only display.
     p_exact = max(0.0, min(1.0, p_val))
-    p_val = round(p_exact, 4)
     is_sig = p_exact < 0.05
-    p_display = "<0.0001" if p_exact < 0.00005 else f"{p_val:.4f}"
+    p_display = "<0.0001" if p_exact < 0.00005 else f"{p_exact:.4f}"
 
     if is_sig:
         interp = (
@@ -176,7 +177,7 @@ def calculate_mcnemar_test(paired_outcomes: List[Tuple[bool, bool]]) -> Statisti
     return StatisticalSignificance(
         test_name="mcnemar_paired_test",
         statistic=round(chi2, 4),
-        p_value=p_val,
+        p_value=p_exact,
         is_statistically_significant=is_sig,
         interpretation=interp,
     )
@@ -262,7 +263,12 @@ def calculate_cohens_kappa(rater1_labels: List[str], rater2_labels: List[str]) -
     p_e = sum((c1[cat] / n) * (c2[cat] / n) for cat in all_categories)
 
     if p_e >= 1.0:
-        return 1.0
+        # Single identical label from both raters: expected
+        # agreement is 100%, kappa's denominator is zero and
+        # kappa is undefined -- return None, not perfect 1.0
+        # (2026-12-22 review). Observed agreement is reported
+        # separately by callers.
+        return None
     
     return round((p_o - p_e) / (1.0 - p_e), 4)
 

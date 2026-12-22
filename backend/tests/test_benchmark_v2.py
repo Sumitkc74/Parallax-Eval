@@ -454,6 +454,62 @@ def test_human_audit_export_deterministic_and_scoring():
     assert any("invalid" in e for e in report["errors"])
 
 
+def test_human_audit_deleted_items_and_undefined_kappa():
+    # 2026-12-22 review: keeping/labelling 1 of the selected items
+    # reported valid, selected=1, unresolved=0, kappa=1.0. The
+    # scorer must recompute the selection from the bundle, count
+    # missing items as unresolved, and report kappa as undefined
+    # (null) when both raters used a single identical label.
+    bundle = _v2_bundle()
+    audit = export_human_audit(bundle, seed="seed-1")
+    total = audit["selection"]["selected"]
+    kept = audit["items"][0]
+    kept["human_label"] = kept["final_label"]
+    audit["items"] = [kept]
+    report = score_human_audit(bundle, audit)
+    assert report["valid"] is False
+    assert report["selected"] == total
+    assert report["received"] == 1
+    assert report["missing"] == total - 1
+    assert len(report["missing_items"]) == total - 1
+    assert report["unresolved"] == total - 1
+    assert any("missing" in e for e in report["errors"])
+    # Observed agreement preserved; kappa undefined, not 1.0.
+    assert report["human_vs_final"]["agreement_rate"] == 1.0
+    assert report["human_vs_final"]["cohen_kappa"] is None
+    assert "undefined" in report["human_vs_final"]["cohen_kappa_note"]
+
+    # Shrinking the declared sample rate cannot shrink the
+    # expected selection either.
+    audit = export_human_audit(bundle, seed="seed-1")
+    audit["selection"]["sample_rate"] = 0.0
+    audit["items"] = audit["items"][:1]
+    audit["items"][0]["human_label"] = audit["items"][0]["final_label"]
+    report = score_human_audit(bundle, audit)
+    assert report["valid"] is False
+    assert report["selected"] == total
+    assert report["missing"] == total - 1
+
+    # An item outside the recomputed selection is rejected, not
+    # counted toward agreement.
+    audit = export_human_audit(bundle, seed="seed-1")
+    for item in audit["items"]:
+        item["human_label"] = item["final_label"]
+    selected_ids = {i["prompt_id"] for i in audit["items"]}
+    outsider = next(
+        r for r in bundle["records"]
+        if r["prompt_snapshot"]["prompt_id"] not in selected_ids)
+    audit["items"].append({
+        "prompt_id": outsider["prompt_snapshot"]["prompt_id"],
+        "human_label": outsider["evaluation"]["final_label"],
+    })
+    report = score_human_audit(bundle, audit)
+    assert report["valid"] is False
+    assert any("not in the recomputed audit selection" in e
+               for e in report["errors"])
+    assert report["missing"] == 0
+
+
 async def _fake_complete(experiment_id, session_factory=None):
     from datetime import datetime, timezone
 

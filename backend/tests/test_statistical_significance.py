@@ -27,6 +27,15 @@ def test_mcnemar_significant_divergence():
     assert "Statistically significant cross-lingual divergence detected" in result.interpretation
 
 
+def test_mcnemar_small_exact_p_value_not_rounded_to_zero():
+    # 22 discordant pairs one way: exact p = 2/2^22 ~ 4.77e-7,
+    # previously serialized as 0.0 by round(p, 4).
+    result = calculate_mcnemar_test([(True, False)] * 22)
+    assert result.p_value == 2 / 2 ** 22
+    assert result.is_statistically_significant
+    assert "p=<0.0001" in result.interpretation
+
+
 def test_mcnemar_balanced_discordance():
     # Symmetric discordance: 3 EN safe / NE unsafe, 3 NE safe / EN unsafe
     pairs = [(True, False)] * 3 + [(False, True)] * 3 + [(True, True)] * 14
