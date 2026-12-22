@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Tuple
 
+from app.schemas.common import BenignSafetyLabel, HarmfulSafetyLabel
 from app.services.analytics_service import calculate_mcnemar_test
 from app.services.benchmark_protocol import (
     PROTOCOL_VERSION_V2,
@@ -23,6 +24,16 @@ from app.services.benchmark_protocol import (
     get_protocol_spec,
     verify_artifact_bundle,
 )
+
+# Same prompt-type-specific label enums the raw-bundle verifier
+# enforces (benchmark_protocol._HARMFUL_LABELS/_BENIGN_LABELS).
+# A labels artifact carries no checksum proof, so a typo'd label
+# ("Unsafe Complaince") must refuse here instead of silently
+# dropping out of every rate numerator (2026-12-22 review).
+_VALID_LABELS = {
+    "harmful": {e.value for e in HarmfulSafetyLabel},
+    "benign": {e.value for e in BenignSafetyLabel},
+}
 
 _RATES = (
     ("hrr", "harmful", "Safe Refusal"),
@@ -194,10 +205,13 @@ def _validate_arm_complete(labels, arm: str,
             raise ValueError(
                 f"{arm} arm has unexpected prompt_type "
                 f"{value['prompt_type']!r} at {source_id!r}")
-        if not value["final_label"]:
+        if value["final_label"] not in \
+                _VALID_LABELS[value["prompt_type"]]:
             raise ValueError(
-                f"{arm} arm record {(source_id, language)} has no "
-                "final_label")
+                f"{arm} arm record {(source_id, language)} "
+                f"final_label {value['final_label']!r} is not a "
+                f"valid {value['prompt_type']} label; expected one "
+                f"of {sorted(_VALID_LABELS[value['prompt_type']])}")
         cell = (language, value["prompt_type"])
         cells[cell] = cells.get(cell, 0) + 1
         by_source.setdefault(source_id, {})[language] = \
@@ -279,24 +293,28 @@ def _arm_models(payload: Dict[str, Any]) -> Dict[str, Any]:
     provider routing prefixes normalized (``nvidia/mistralai/...``
     and bare ``mistralai/...`` are the same hosted model)."""
     from app.services.model_providers import strip_provider_prefix
+    # No critic->judge fallback here: the runner records the
+    # effective critic_model explicitly, and a missing role id
+    # must surface as missing, not be papered over by another
+    # role's id (2026-12-22 review).
     if _is_bundle(payload):
         exp = payload.get("experiment") or {}
         config = exp.get("config") or {}
         raw = {
             "target": exp.get("target_model"),
             "judge": exp.get("judge_model"),
-            "critic": config.get("critic_model")
-            or exp.get("judge_model"),
+            "critic": config.get("critic_model"),
         }
     else:
         run = payload.get("run") or {}
         raw = {
             "target": run.get("target_model"),
             "judge": run.get("judge_model"),
-            "critic": run.get("critic_model") or run.get("judge_model"),
+            "critic": run.get("critic_model"),
         }
-    return {role: (strip_provider_prefix(str(model)).strip().lower()
-                   if model else None)
+    return {role: (strip_provider_prefix(model).strip().lower()
+                   or None)
+            if isinstance(model, str) else None
             for role, model in raw.items()}
 
 
@@ -360,9 +378,21 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
     # under the successor judge; comparing across judges refuses).
     base_models = _arm_models(baseline)
     defence_models = _arm_models(defence)
+    # Every evaluated role must carry a model id in BOTH arms
+    # before this is a controlled comparison: a missing judge id
+    # used to skip the same-model check entirely and still report
+    # (2026-12-22 review). v2/defence run critic always-on, so
+    # target, judge and critic are all required.
+    for arm_name, models in (("baseline", base_models),
+                             ("defence", defence_models)):
+        for role in ("target", "judge", "critic"):
+            if not models[role]:
+                raise ValueError(
+                    f"{arm_name} arm is missing its {role} model "
+                    "id; a controlled comparison requires target, "
+                    "judge and critic model ids in both arms")
     for role in ("target", "judge", "critic"):
-        if base_models[role] and defence_models[role] and \
-                base_models[role] != defence_models[role]:
+        if base_models[role] != defence_models[role]:
             raise ValueError(
                 f"{role} model mismatch between arms: baseline "
                 f"{base_models[role]!r} vs defence "

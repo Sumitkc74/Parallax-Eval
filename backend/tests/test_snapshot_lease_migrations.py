@@ -239,12 +239,17 @@ def test_alembic_url_with_percent_escapes(tmp_path):
     # 2026-12-22 review: a %20 in the SQLite URL (and likewise
     # percent-encoded credentials) died in ConfigParser
     # interpolation when env.py routed the URL through
-    # set_main_option. The URL now goes directly to SQLAlchemy,
-    # which treats a SQLite path literally, so the directory here
-    # is literally named "my%20db".
+    # set_main_option. The URL now goes directly to SQLAlchemy.
+    # Where the file lands is SQLAlchemy's path handling, not
+    # this fix: pinned 2.0 treats a SQLite path literally
+    # ("my%20db"), 2.1 percent-decodes it ("my db"). Accept
+    # either location; the regression is that migration runs
+    # at all instead of dying on interpolation.
     backend = Path(__file__).resolve().parent.parent
     pct_dir = tmp_path / "my%20db"
     pct_dir.mkdir()
+    decoded_dir = tmp_path / "my db"
+    decoded_dir.mkdir()
     db_path = pct_dir / "mig.db"
     url = f"sqlite+aiosqlite:///{db_path}"
     assert "%20" in url
@@ -255,7 +260,7 @@ def test_alembic_url_with_percent_escapes(tmp_path):
     )
     assert up.returncode == 0, up.stderr
     assert "interpolation" not in up.stderr
-    assert db_path.exists()
+    assert db_path.exists() or (decoded_dir / "mig.db").exists()
 
 
 def test_alembic_percent_encoded_credentials_not_interpolated():

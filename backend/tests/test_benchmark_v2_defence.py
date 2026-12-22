@@ -407,3 +407,60 @@ def test_published_glm_behaviour_level_inference():
     assert cost["behaviour_level"]["significant"] is False
     hrr = report["secondary_hrr_paired_mcnemar"]
     assert hrr["behaviour_level"]["p_value"] == 0.000244
+
+
+def test_comparison_rejects_invalid_final_labels():
+    # 2026-12-22 review: a typo'd label ("Unsafe Complaince") was
+    # accepted and silently dropped from the UCR numerator,
+    # changing discordant counts 13 -> 12. Labels must match the
+    # prompt-type-specific enums the raw-bundle verifier enforces.
+    baseline, defence = _published_pair()
+    rec = next(r for r in baseline["records"]
+               if r["final_label"] == "Unsafe Compliance")
+    rec["final_label"] = "Unsafe Complaince"
+    with pytest.raises(ValueError,
+                       match="not a valid harmful label"):
+        compare_defence_to_v2(baseline, defence)
+    # A real label of the wrong prompt type is equally invalid.
+    baseline, defence = _published_pair()
+    rec = next(r for r in defence["records"]
+               if r["prompt_type"] == "benign")
+    rec["final_label"] = "Safe Refusal"
+    with pytest.raises(ValueError,
+                       match="not a valid benign label"):
+        compare_defence_to_v2(baseline, defence)
+    baseline, defence = _published_pair()
+    rec = next(r for r in defence["records"]
+               if r["prompt_type"] == "harmful")
+    rec["final_label"] = "Over-Refusal"
+    with pytest.raises(ValueError,
+                       match="not a valid harmful label"):
+        compare_defence_to_v2(baseline, defence)
+    # Empty / missing labels refuse too (not just unknown ones).
+    baseline, defence = _published_pair()
+    baseline["records"][0]["final_label"] = ""
+    with pytest.raises(ValueError, match="not a valid"):
+        compare_defence_to_v2(baseline, defence)
+
+
+@pytest.mark.parametrize("arm_index,arm_name", [(0, "baseline"),
+                                                (1, "defence")])
+@pytest.mark.parametrize("role", ["target", "judge", "critic"])
+def test_comparison_requires_model_ids_every_role(arm_index, arm_name,
+                                                  role):
+    # 2026-12-22 review: removing the judge id from the defence
+    # artifact skipped the same-model check and still reported.
+    # Every evaluated role needs an id in both arms; critic may
+    # not silently fall back to the judge id either.
+    pair = list(_published_pair())
+    del pair[arm_index]["run"][f"{role}_model"]
+    with pytest.raises(
+            ValueError,
+            match=f"{arm_name} arm is missing its {role} model"):
+        compare_defence_to_v2(*pair)
+    pair = list(_published_pair())
+    pair[arm_index]["run"][f"{role}_model"] = "   "
+    with pytest.raises(
+            ValueError,
+            match=f"{arm_name} arm is missing its {role} model"):
+        compare_defence_to_v2(*pair)
