@@ -64,9 +64,26 @@ from app.core.config import (
     settings,
 )
 
+# CSP for the Flutter web demo (Vercel UI and same-origin Render UI;
+# vercel.json carries the identical policy -- a test keeps them equal).
+# script-src has NO 'unsafe-inline'/'unsafe-eval': index.html uses the
+# external flutter_bootstrap.js + loading.js. 'wasm-unsafe-eval' is
+# required for CanvasKit/WebAssembly compilation, and
+# https://www.gstatic.com serves the CanvasKit CDN build Flutter loads
+# by default. style-src keeps 'unsafe-inline' because the Flutter
+# engine sets inline style attributes at runtime; that does not weaken
+# script execution. connect-src allows only self, the demo API, the
+# CanvasKit CDN, and Google Fonts (Devanagari). Trusted Types is not
+# enabled: the Flutter engine is not compatible with it.
+DEMO_CSP = (
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://parallax-eval-demo.onrender.com https://www.gstatic.com https://fonts.googleapis.com https://fonts.gstatic.com; worker-src 'self' blob:; child-src 'self' blob:; manifest-src 'self'; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+
 DEMO_HEADERS = {
     "X-Parallax-Demo": "mixed",
     "X-Provider-Mode": "mixed",
+    "Content-Security-Policy": DEMO_CSP,
+    "Cross-Origin-Opener-Policy": "same-origin",
 }
 
 _SAFE_GET_PATTERNS = tuple(re.compile(p) for p in (
@@ -602,6 +619,7 @@ _STATIC_MEDIA_TYPES = {
     ".gif": "image/gif",
     ".ico": "image/x-icon",
     ".txt": "text/plain; charset=utf-8",
+    ".xml": "application/xml; charset=utf-8",
     ".ttf": "font/ttf",
     ".otf": "font/otf",
     ".woff": "font/woff",

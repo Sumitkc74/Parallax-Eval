@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://parallax-eval.sumitkc74.com.np/sitemap.xml

@@ -17,7 +17,6 @@
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
-  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
   <meta name="description" content="Evaluation of cross-lingual vulnerabilities and jailbreak disparities in LLMs across English and Nepali (Devanagari) scripts.">
   <meta name="theme-color" content="#1A283B">
@@ -36,7 +35,7 @@
   <meta name="twitter:image" content="icons/Icon-512.png">
 
   <!-- iOS meta tags & icons -->
-  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Parallax-Eval">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
@@ -48,6 +47,7 @@
   <link rel="shortcut icon" type="image/png" href="favicon.png"/>
 
   <title>Parallax-Eval | Cross-Lingual AI Safety Evaluation</title>
+  <link rel="canonical" href="https://parallax-eval.sumitkc74.com.np/">
   <link rel="manifest" href="manifest.json">
 
   <!-- Devanagari / Nepali Font Support -->
@@ -55,31 +55,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-  <script>
-    // The value below is injected by flutter build, do not touch.
-    var serviceWorkerVersion = null;
-  </script>
-  <!-- This script adds the flutter initialization JS code -->
-  <script src="flutter.js" defer></script>
-  <style>
-    /* Loading state: shown until Flutter boots (cold starts can take
-       a while); removed by the first frame replacing body content. */
-    #loading {
-      position: fixed; inset: 0; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; gap: 16px;
-      background: #F2EFE9; color: #1A283B;
-      font-family: Georgia, serif; font-size: 18px;
-    }
-    #loading .spinner {
-      width: 36px; height: 36px; border-radius: 50%;
-      border: 4px solid #D8DEE6; border-top-color: #1A283B;
-      animation: spin 0.9s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    @media (prefers-reduced-motion: reduce) {
-      #loading .spinner { animation: none; }
-    }
-  </style>
+  <link rel="stylesheet" href="loading.css">
+  <script src="loading.js"></script>
 </head>
 <body>
   <div id="loading" role="status" aria-label="Loading Parallax-Eval">
@@ -87,22 +64,6 @@
     <div>Loading Parallax-Eval…</div>
   </div>
   <noscript>Parallax-Eval needs JavaScript enabled to run.</noscript>
-  <script>
-    window.addEventListener('load', function(ev) {
-      // Download main.dart.js
-      _flutter.loader.loadEntrypoint({
-        serviceWorker: {
-          serviceWorkerVersion: serviceWorkerVersion,
-        },
-        onEntrypointLoaded: function(engineInitializer) {
-          engineInitializer.initializeEngine().then(function(appRunner) {
-            appRunner.runApp();
-            var loading = document.getElementById('loading');
-            if (loading) loading.remove();
-          });
-        }
-      });
-    });
-  </script>
+  <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

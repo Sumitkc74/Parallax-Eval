@@ -882,3 +882,61 @@ async def test_demo_real_mini_route_rejects_options(client, demo,
     resp = await client.post("/api/v1/demo/real-mini-run", json={})
     assert resp.status_code == 503  # kill switch off, fail closed
     assert "mock demo" in resp.json()["detail"]
+
+
+def test_demo_lighthouse_robots_headers_and_csp():
+    """Lighthouse fixes: valid robots/sitemap, security headers, CSP.
+
+    robots.txt/sitemap.xml live in mobile/web so Flutter copies them
+    into build/web (Vercel serves real files before the SPA rewrite;
+    the Render static handler serves them with text/plain + XML types
+    instead of the index.html fallback that made robots.txt invalid).
+    vercel.json and backend DEMO_CSP must carry the identical policy.
+    """
+    import json as _json
+    import re
+    from pathlib import Path
+    from xml.etree import ElementTree
+
+    from app.core.demo import DEMO_CSP, DEMO_HEADERS
+
+    repo = Path(__file__).resolve().parents[2]
+    robots = (repo / "mobile/web/robots.txt").read_text(encoding="utf-8")
+    assert "User-agent: *" in robots and "Allow: /" in robots
+    assert "Sitemap: https://parallax-eval.sumitkc74.com.np/sitemap.xml" in robots
+    assert "<html" not in robots.lower()
+    sitemap = ElementTree.parse(repo / "mobile/web/sitemap.xml")
+    locs = [e.text for e in sitemap.iter()
+            if e.tag.endswith("}loc") or e.tag == "loc"]
+    assert "https://parallax-eval.sumitkc74.com.np/" in locs
+    assert len(locs) == 5
+
+    vercel = _json.loads((repo / "vercel.json").read_text(encoding="utf-8"))
+    headers = {h["key"]: h["value"]
+               for h in vercel["headers"][0]["headers"]}
+    assert headers["Content-Security-Policy"] == DEMO_CSP
+    assert DEMO_HEADERS["Content-Security-Policy"] == DEMO_CSP
+    assert headers["Cross-Origin-Opener-Policy"] == "same-origin"
+    assert headers["X-Frame-Options"] == "DENY"
+    assert "max-age=63072000" in headers["Strict-Transport-Security"]
+    assert headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    assert "camera=()" in headers["Permissions-Policy"]
+
+    script_src = re.search(r"script-src ([^;]+);", DEMO_CSP).group(1)
+    assert "'unsafe-inline'" not in script_src
+    assert "'unsafe-eval'" not in script_src.replace(
+        "'wasm-unsafe-eval'", "")
+    assert "'wasm-unsafe-eval'" in script_src  # CanvasKit WASM
+    assert "https://www.gstatic.com" in script_src  # CanvasKit CDN
+    assert "https://parallax-eval-demo.onrender.com" in DEMO_CSP
+    assert "frame-ancestors 'none'" in DEMO_CSP
+    assert "object-src 'none'" in DEMO_CSP
+
+    index = (repo / "mobile/web/index.html").read_text(encoding="utf-8")
+    assert "flutter_bootstrap.js" in index
+    assert "apple-mobile-web-app-capable" not in index  # deprecated
+    assert "X-UA-Compatible" not in index  # deprecated
+    assert not re.search(r"<script>(?!\s*</script>)", index)  # no inline JS
+    assert "<style>" not in index  # loading CSS is external
+    assert (repo / "mobile/web/loading.js").is_file()
+    assert (repo / "mobile/web/loading.css").is_file()

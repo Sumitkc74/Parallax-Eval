@@ -467,3 +467,18 @@ demo on Vercel. Owner must supply one non-secret value in Vercel:
 `GEMINI_API_KEY` secret and kill switch belong only on the API
 service, never in Vercel. The same-origin Render option above avoids
 this entirely and is the recommended path.
+
+Security headers / Lighthouse (Dec 2026): `vercel.json` sets CSP, HSTS,
+COOP `same-origin`, `X-Frame-Options: DENY`, `Referrer-Policy`, and
+`Permissions-Policy` on every route; the Render same-origin UI gets the
+identical CSP/COOP from `backend/app/core/demo.py` (`DEMO_CSP`, kept
+equal to `vercel.json` by test). The CSP allows no inline/eval scripts
+(`index.html` uses external `flutter_bootstrap.js`/`loading.js`);
+`'wasm-unsafe-eval'` + `https://www.gstatic.com` are required for the
+CanvasKit WebAssembly build Flutter loads from Google's CDN, and
+`style-src 'unsafe-inline'` is required because the Flutter engine sets
+inline style attributes at runtime. Trusted Types stays off (Flutter
+engine incompatible) and no source maps are published. `robots.txt` and
+`sitemap.xml` live in `mobile/web/` so both hosts serve real files
+instead of the SPA fallback. These headers do not reduce the Flutter
+web payload or JS execution time (the Performance score driver).

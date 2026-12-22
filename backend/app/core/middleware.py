@@ -68,7 +68,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     - X-Content-Type-Options: nosniff (Blocks MIME-type sniffing)
     - X-Frame-Options: DENY (Prevents Clickjacking)
     - Referrer-Policy: strict-origin-when-cross-origin
-    - X-XSS-Protection: 0 (legacy auditor disabled; no CSP is currently set)
+    - Cross-Origin-Opener-Policy: same-origin (origin isolation)
+    - X-XSS-Protection: 0 (legacy auditor disabled; CSP is set in demo mode, see demo.DEMO_CSP)
     - Permissions-Policy: Restricts browser features
     - Strict-Transport-Security: Enforces HTTPS connections
     """
@@ -77,6 +78,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["X-XSS-Protection"] = "0"
         response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
