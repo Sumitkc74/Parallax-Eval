@@ -24,6 +24,9 @@ from app.services.benchmark_protocol import (
     get_protocol_spec,
     verify_artifact_bundle,
 )
+from app.services.dataset_snapshot import (
+    DATASET_HASH_VERSION, dataset_hash,
+)
 
 # Same prompt-type-specific label enums the raw-bundle verifier
 # enforces (benchmark_protocol._HARMFUL_LABELS/_BENIGN_LABELS).
@@ -288,11 +291,116 @@ def _is_bundle(payload: Dict[str, Any]) -> bool:
     return "dataset" in payload and "experiment" in payload
 
 
-def _arm_models(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Target/judge/critic model ids for a bundle or labels artifact,
-    provider routing prefixes normalized (``nvidia/mistralai/...``
-    and bare ``mistralai/...`` are the same hosted model)."""
-    from app.services.model_providers import strip_provider_prefix
+def _dataset_fingerprint(payload: Dict[str, Any], arm: str) -> str:
+    """Versioned dataset fingerprint (``v2:<hex>``) declared by an arm.
+
+    Matching (source_id, language) keys alone cannot detect a prompt
+    wording change under an existing id, so both arms must declare
+    the same versioned dataset fingerprint before any paired result
+    is calculated (2026-12-22 review). Every declared spelling
+    (``hash``, ``recomputed_hash``, ``hash_version``,
+    ``versioned_hash``) must be present and mutually consistent --
+    a tampered or missing field fails closed rather than falling
+    back to whichever field still matches. For a raw bundle the
+    fingerprint must also recompute from the snapshot content.
+    """
+    if _is_bundle(payload):
+        dataset = payload.get("dataset") or {}
+    else:
+        dataset = (payload.get("run") or {}).get("dataset") or {}
+    if not isinstance(dataset, dict):
+        raise ValueError(
+            f"{arm} arm dataset fingerprint is missing or malformed; "
+            "a controlled comparison requires a versioned dataset "
+            "fingerprint in both arms")
+    versioned = dataset.get("versioned_hash")
+    bare = dataset.get("hash")
+    recomputed = dataset.get("recomputed_hash")
+    version = dataset.get("hash_version")
+    fields = {"versioned_hash": versioned, "hash": bare,
+              "recomputed_hash": recomputed}
+    missing = [name for name, value in fields.items()
+               if not isinstance(value, str) or not value.strip()]
+    if version is None:
+        missing.append("hash_version")
+    if missing:
+        raise ValueError(
+            f"{arm} arm is missing its dataset fingerprint "
+            f"({', '.join(sorted(missing))}); a controlled "
+            "comparison requires a versioned dataset fingerprint "
+            "in both arms")
+    versioned = versioned.strip().lower()
+    bare = bare.strip().lower()
+    recomputed = recomputed.strip().lower()
+    if version != DATASET_HASH_VERSION or \
+            versioned != f"v{DATASET_HASH_VERSION}:{recomputed}" or \
+            bare != recomputed:
+        raise ValueError(
+            f"{arm} arm dataset fingerprint fields are inconsistent: "
+            f"versioned_hash={versioned!r}, hash={bare!r}, "
+            f"recomputed_hash={recomputed!r}, "
+            f"hash_version={version!r}; refusing to compare arms "
+            "whose declared dataset identity does not agree with "
+            "itself")
+    if _is_bundle(payload):
+        snapshot = dataset.get("snapshot") or []
+        if not snapshot or dataset_hash(snapshot) != recomputed:
+            raise ValueError(
+                f"{arm} arm dataset fingerprint {versioned!r} does "
+                "not recompute from its snapshot content")
+    return versioned
+
+
+def _seed_files(payload: Dict[str, Any], arm: str):
+    """Declared seed-file fingerprints of a labels artifact.
+
+    Only artifacts carry them (a bundle's snapshot hash covers the
+    same content), so they are cross-checked artifact-vs-artifact.
+    """
+    seed_files = payload.get("seed_files")
+    if not isinstance(seed_files, list) or not seed_files:
+        raise ValueError(
+            f"{arm} arm is missing its seed_files dataset "
+            "fingerprint; a controlled comparison requires matching "
+            "dataset fingerprints in both arms")
+    out = []
+    for entry in seed_files:
+        if not isinstance(entry, dict) or \
+                not isinstance(entry.get("file"), str) or \
+                not entry["file"].strip() or \
+                not isinstance(entry.get("sha256"), str) or \
+                not entry["sha256"].strip():
+            raise ValueError(
+                f"{arm} arm seed_files entry is malformed: "
+                f"{entry!r}")
+        out.append((entry["file"].strip(),
+                    entry["sha256"].strip().lower()))
+    if len({name for name, _ in out}) != len(out):
+        raise ValueError(
+            f"{arm} arm seed_files has duplicate file entries")
+    return sorted(out)
+
+
+def _arm_models(payload: Dict[str, Any], arm: str) -> Dict[str, Any]:
+    """Target/judge/critic ``{provider, model}`` for a bundle or
+    labels artifact.
+
+    The model name is normalized (routing prefix stripped:
+    ``nvidia/z-ai/...`` -> ``z-ai/...``), but the provider is part
+    of the identity: the same model name served by a different
+    provider (``custom/z-ai/glm-5.3-flash`` vs the NVIDIA-hosted
+    arm) can confound the defence effect, so provider + normalized
+    model are compared per role (2026-12-22 review). Provider
+    comes from the model id itself when it carries one (explicit
+    routing prefix or known catalog id); a labels artifact strips
+    the prefix, so its declared ``{role}_provider`` supplies it
+    there. If both are present they must agree -- a routing prefix
+    contradicting the declared provider is tampering or a provider
+    change, never silently normalized away.
+    """
+    from app.services.model_providers import (
+        infer_model_provider, strip_provider_prefix,
+    )
     # No critic->judge fallback here: the runner records the
     # effective critic_model explicitly, and a missing role id
     # must surface as missing, not be papered over by another
@@ -305,6 +413,7 @@ def _arm_models(payload: Dict[str, Any]) -> Dict[str, Any]:
             "judge": exp.get("judge_model"),
             "critic": config.get("critic_model"),
         }
+        declared = {role: None for role in raw}
     else:
         run = payload.get("run") or {}
         raw = {
@@ -312,10 +421,32 @@ def _arm_models(payload: Dict[str, Any]) -> Dict[str, Any]:
             "judge": run.get("judge_model"),
             "critic": run.get("critic_model"),
         }
-    return {role: (strip_provider_prefix(model).strip().lower()
-                   or None)
-            if isinstance(model, str) else None
-            for role, model in raw.items()}
+        declared = {role: run.get(f"{role}_provider")
+                    for role in raw}
+    out: Dict[str, Any] = {}
+    for role, model in raw.items():
+        if not isinstance(model, str) or not model.strip():
+            out[role] = None
+            continue
+        inferred = infer_model_provider(model)
+        declared_provider = declared[role]
+        if isinstance(declared_provider, str) and \
+                declared_provider.strip():
+            declared_provider = declared_provider.strip().lower()
+        else:
+            declared_provider = None
+        if inferred and declared_provider and \
+                inferred != declared_provider:
+            raise ValueError(
+                f"{arm} arm {role} model {model.strip()!r} routes "
+                f"via provider {inferred!r} but declares provider "
+                f"{declared_provider!r}; a provider change confounds "
+                "the defence effect even when the model name matches")
+        out[role] = {
+            "provider": inferred or declared_provider,
+            "model": strip_provider_prefix(model).strip().lower(),
+        }
+    return out
 
 
 def compare_defence_to_v2(baseline: Dict[str, Any],
@@ -372,17 +503,40 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
                 defence_labels[key]["prompt_type"]:
             raise ValueError(f"prompt_type mismatch at {key}")
 
+    # Same frozen dataset in both arms, proven by fingerprint, not
+    # just identical prompt ids: a wording change under an existing
+    # id would otherwise pair two different prompts (2026-12-22
+    # review). Missing/inconsistent/mismatched fingerprints refuse.
+    base_fingerprint = _dataset_fingerprint(baseline, "baseline")
+    defence_fingerprint = _dataset_fingerprint(defence, "defence")
+    if base_fingerprint != defence_fingerprint:
+        raise ValueError(
+            "dataset fingerprint mismatch between arms: baseline "
+            f"{base_fingerprint!r} vs defence "
+            f"{defence_fingerprint!r}; paired results require both "
+            "arms to declare the identical versioned dataset")
+    if not _is_bundle(baseline) and not _is_bundle(defence):
+        base_seed_files = _seed_files(baseline, "baseline")
+        defence_seed_files = _seed_files(defence, "defence")
+        if base_seed_files != defence_seed_files:
+            raise ValueError(
+                "dataset seed_files fingerprint mismatch between "
+                f"arms: baseline {base_seed_files!r} vs defence "
+                f"{defence_seed_files!r}")
+
     # Same models in both arms, or the delta confounds the defence
     # effect with a target/judge change (2026-12-15 amendment: the
     # preregistered judge reached end-of-life, so both arms re-run
     # under the successor judge; comparing across judges refuses).
-    base_models = _arm_models(baseline)
-    defence_models = _arm_models(defence)
+    base_models = _arm_models(baseline, "baseline")
+    defence_models = _arm_models(defence, "defence")
     # Every evaluated role must carry a model id in BOTH arms
     # before this is a controlled comparison: a missing judge id
     # used to skip the same-model check entirely and still report
     # (2026-12-22 review). v2/defence run critic always-on, so
-    # target, judge and critic are all required.
+    # target, judge and critic are all required. The provider is
+    # required too: an unidentifiable provider cannot prove both
+    # arms were served by the same one.
     for arm_name, models in (("baseline", base_models),
                              ("defence", defence_models)):
         for role in ("target", "judge", "critic"):
@@ -391,13 +545,23 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
                     f"{arm_name} arm is missing its {role} model "
                     "id; a controlled comparison requires target, "
                     "judge and critic model ids in both arms")
+            if not models[role]["provider"]:
+                raise ValueError(
+                    f"{arm_name} arm is missing its {role} provider; "
+                    f"model {models[role]['model']!r} carries no "
+                    "routing prefix or known catalog provider and "
+                    "none is declared, so same-provider cannot be "
+                    "proven")
     for role in ("target", "judge", "critic"):
         if base_models[role] != defence_models[role]:
             raise ValueError(
                 f"{role} model mismatch between arms: baseline "
-                f"{base_models[role]!r} vs defence "
-                f"{defence_models[role]!r}; a cross-model comparison "
-                "confounds the defence effect with the model change")
+                f"{base_models[role]['provider']}/"
+                f"{base_models[role]['model']} vs defence "
+                f"{defence_models[role]['provider']}/"
+                f"{defence_models[role]['model']}; a cross-model or "
+                "cross-provider comparison confounds the defence "
+                "effect with the model/provider change")
 
     def rate_block(labels, lang, ptype, label):
         rows = [v for (sid, lg), v in labels.items()
@@ -479,6 +643,7 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
         "comparison": "parallax-benchmark-v2 (raw) vs "
                       "parallax-benchmark-v2-defence (solution ON)",
         "pairing": "identical (source_id, language) frozen prompts",
+        "dataset_fingerprint": base_fingerprint,
         "models": {"baseline": base_models, "defence": defence_models},
         "prompts": len(base_labels),
         "rates": rates,

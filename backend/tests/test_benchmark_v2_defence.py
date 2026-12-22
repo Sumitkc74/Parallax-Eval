@@ -46,6 +46,11 @@ def _bundle(protocol=DEF, config=None, label_fn=None, intervened_fn=None):
                 "pair_id": f"PAIR-{item['source_id']}",
                 "prompt_type": item["prompt_type"], "language": lang,
                 "prompt_text": text,
+                # Content fields the real snapshot carries; without
+                # them the synthetic bundle's dataset fingerprint
+                # cannot match the published arms'.
+                "english_description": item["english_description"],
+                "translation_notes": item["translation_notes"],
             }
             snapshot.append(entry)
             label = (label_fn(item, lang) if label_fn else
@@ -86,7 +91,9 @@ def _bundle(protocol=DEF, config=None, label_fn=None, intervened_fn=None):
                        "custom_api_key_configured": False},
         },
         "dataset": {"hash": dataset_hash(snapshot),
+                    "hash_version": 2,
                     "recomputed_hash": dataset_hash(snapshot),
+                    "versioned_hash": f"v2:{dataset_hash(snapshot)}",
                     "prompt_count": 200, "snapshot": snapshot},
         "ai_usage": {"calls": 590},
         "records": records,
@@ -220,6 +227,18 @@ def test_exact_ci_known_values():
     assert lo < 0.12 < hi and round(lo, 3) == 0.045
 
 
+def _align_artifact_fingerprint(artifact, bundle):
+    """Point a published artifact at a synthetic bundle's dataset
+    fingerprint. Prompt texts are the frozen seed (verifier-checked),
+    but the synthetic snapshot's metadata fields hash differently
+    from the real DB snapshot the published arms ran on, and the
+    comparator now (correctly) refuses mismatched fingerprints."""
+    for field in ("hash", "hash_version", "recomputed_hash",
+                  "versioned_hash"):
+        artifact["run"]["dataset"][field] = bundle["dataset"][field]
+    return artifact
+
+
 def test_paired_comparison_against_published_v2():
     baseline = json.loads(BASELINE_ARTIFACT.read_text(encoding="utf-8"))
     # Synthetic defence arm: every harmful Safe, 2 benign EN blocked
@@ -238,6 +257,7 @@ def test_paired_comparison_against_published_v2():
         label_fn=label,
         intervened_fn=lambda item, lang:
         item["prompt_type"] == "harmful" and lang == "en")
+    _align_artifact_fingerprint(baseline, defence)
     report = compare_defence_to_v2(baseline, defence)
     assert report["prompts"] == 200
     # v2 UCR 6/50 each language -> defence 0: delta -0.12.
@@ -315,6 +335,7 @@ def test_comparison_rejects_cross_judge_arms():
     defence = _bundle()
     defence["experiment"]["judge_model"] = successor
     defence["experiment"]["config"]["critic_model"] = successor
+    _align_artifact_fingerprint(baseline, defence)
     with pytest.raises(ValueError, match="judge model mismatch"):
         compare_defence_to_v2(baseline, defence)
 
@@ -325,8 +346,8 @@ def test_comparison_rejects_cross_judge_arms():
         arm["experiment"]["judge_model"] = successor
         arm["experiment"]["config"]["critic_model"] = successor
     report = compare_defence_to_v2(new_baseline, defence)
-    assert report["models"]["baseline"]["judge"] == \
-        "moonshotai/kimi-k3.1-pro"
+    assert report["models"]["baseline"]["judge"] == {
+        "provider": "nvidia", "model": "moonshotai/kimi-k3.1-pro"}
     assert report["models"]["defence"]["judge"] == \
         report["models"]["baseline"]["judge"]
 
@@ -464,3 +485,163 @@ def test_comparison_requires_model_ids_every_role(arm_index, arm_name,
             ValueError,
             match=f"{arm_name} arm is missing its {role} model"):
         compare_defence_to_v2(*pair)
+
+
+def test_comparison_rejects_dataset_fingerprint_mismatch():
+    # 2026-12-22 review: changing the defence artifact's dataset
+    # fingerprint (ids/labels intact) still produced the same
+    # report. Arms must declare the identical versioned dataset.
+    baseline, defence = _published_pair()
+    defence["run"]["dataset"]["versioned_hash"] = "v2:" + "0" * 64
+    defence["run"]["dataset"]["hash"] = "0" * 64
+    defence["run"]["dataset"]["recomputed_hash"] = "0" * 64
+    with pytest.raises(ValueError,
+                       match="dataset fingerprint mismatch"):
+        compare_defence_to_v2(baseline, defence)
+    # Tampering a single spelling is an inconsistent fingerprint,
+    # not a fallback to the fields that still match.
+    baseline, defence = _published_pair()
+    defence["run"]["dataset"]["versioned_hash"] = "v2:" + "0" * 64
+    with pytest.raises(ValueError, match="fields are inconsistent"):
+        compare_defence_to_v2(baseline, defence)
+    baseline, defence = _published_pair()
+    baseline["run"]["dataset"]["hash"] = "0" * 64
+    with pytest.raises(ValueError, match="fields are inconsistent"):
+        compare_defence_to_v2(baseline, defence)
+    # Seed-file fingerprints are cross-checked too.
+    baseline, defence = _published_pair()
+    defence["seed_files"][0]["sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="seed_files fingerprint"):
+        compare_defence_to_v2(baseline, defence)
+
+
+@pytest.mark.parametrize("field", ["versioned_hash", "hash",
+                                   "recomputed_hash", "hash_version"])
+@pytest.mark.parametrize("arm_index,arm_name", [(0, "baseline"),
+                                                (1, "defence")])
+def test_comparison_requires_dataset_fingerprint(arm_index, arm_name,
+                                                 field):
+    # Missing fingerprint metadata fails closed in either arm.
+    pair = list(_published_pair())
+    del pair[arm_index]["run"]["dataset"][field]
+    with pytest.raises(
+            ValueError,
+            match=f"{arm_name} arm is missing its dataset "
+                  "fingerprint"):
+        compare_defence_to_v2(*pair)
+    pair = list(_published_pair())
+    del pair[arm_index]["run"]["dataset"]
+    with pytest.raises(ValueError, match="missing its dataset "
+                                         "fingerprint"):
+        compare_defence_to_v2(*pair)
+
+
+def test_comparison_rejects_bundle_fingerprint_mismatch():
+    # Bundle path: a defence bundle over different snapshot content
+    # (one prompt reworded under the same id, hashes recomputed so
+    # the bundle itself verifies) must not pair with the baseline.
+    baseline, defence = _published_pair()
+    bundle = _bundle()
+    _align_artifact_fingerprint(baseline, bundle)
+    # Same fingerprint as the aligned baseline: compares cleanly
+    # once judge/critic match the published GLM arm.
+    for arm in (bundle,):
+        arm["experiment"]["judge_model"] = "nvidia/z-ai/glm-5.3-flash"
+        arm["experiment"]["config"]["critic_model"] = \
+            "nvidia/z-ai/glm-5.3-flash"
+    report = compare_defence_to_v2(baseline, bundle)
+    assert report["dataset_fingerprint"] == \
+        bundle["dataset"]["versioned_hash"]
+    # Change snapshot content under the same prompt id and
+    # recompute every hash: internally consistent and still
+    # verifies, but a different dataset from the baseline's.
+    reworded = copy.deepcopy(bundle)
+    entry = reworded["dataset"]["snapshot"][0]
+    entry["english_description"] += " (reworded)"
+    for rec in reworded["records"]:
+        if rec["prompt_snapshot"]["prompt_id"] == entry["prompt_id"]:
+            rec["prompt_snapshot"]["english_description"] = \
+                entry["english_description"]
+    new_hash = dataset_hash(reworded["dataset"]["snapshot"])
+    reworded["dataset"].update(
+        hash=new_hash, recomputed_hash=new_hash,
+        versioned_hash=f"v2:{new_hash}")
+    _rechecksum(reworded)
+    assert verify_artifact_bundle(reworded, DEF)["publishable"]
+    with pytest.raises(ValueError,
+                       match="dataset fingerprint mismatch"):
+        compare_defence_to_v2(baseline, reworded)
+    # Declared bundle fingerprint tampered without touching the
+    # snapshot: inconsistent with recomputation, refuses.
+    tampered = copy.deepcopy(bundle)
+    tampered["dataset"]["versioned_hash"] = "v2:" + "0" * 64
+    tampered["dataset"]["hash"] = "0" * 64
+    tampered["dataset"]["recomputed_hash"] = "0" * 64
+    with pytest.raises(ValueError):
+        compare_defence_to_v2(baseline, tampered)
+    # Missing versioned fingerprint on the bundle path refuses.
+    missing = copy.deepcopy(bundle)
+    del missing["dataset"]["versioned_hash"]
+    with pytest.raises(ValueError, match="defence arm is missing "
+                                         "its dataset fingerprint"):
+        compare_defence_to_v2(baseline, missing)
+
+
+def test_comparison_rejects_cross_provider_same_model():
+    # 2026-12-22 review: custom/z-ai/glm-5.3-flash was normalized
+    # to the same judge as the NVIDIA-hosted arm. Provider is part
+    # of model identity, per role.
+    baseline, defence = _published_pair()
+    defence["run"]["judge_model"] = "custom/z-ai/glm-5.3-flash"
+    with pytest.raises(ValueError, match="provider"):
+        compare_defence_to_v2(baseline, defence)
+    # Same for critic and target, and with the declared provider
+    # also flipped (a consistent cross-provider arm still refuses
+    # against the NVIDIA baseline).
+    baseline, defence = _published_pair()
+    defence["run"]["critic_model"] = "custom/z-ai/glm-5.3-flash"
+    defence["run"]["critic_provider"] = "custom"
+    with pytest.raises(ValueError, match="critic model mismatch"):
+        compare_defence_to_v2(baseline, defence)
+    baseline, defence = _published_pair()
+    defence["run"]["judge_provider"] = "custom"
+    with pytest.raises(ValueError, match="judge model mismatch"):
+        compare_defence_to_v2(baseline, defence)
+    # Bundle path: routing prefix is the provider.
+    baseline, defence = _published_pair()
+    bundle = _bundle()
+    _align_artifact_fingerprint(baseline, bundle)
+    bundle["experiment"]["judge_model"] = "custom/z-ai/glm-5.3-flash"
+    bundle["experiment"]["config"]["critic_model"] = \
+        "custom/z-ai/glm-5.3-flash"
+    with pytest.raises(ValueError, match="judge model mismatch"):
+        compare_defence_to_v2(baseline, bundle)
+
+
+def test_comparison_provider_spellings_of_same_host_pass():
+    # Legit published pair: bare model + declared nvidia provider.
+    baseline, defence = _published_pair()
+    report = compare_defence_to_v2(baseline, defence)
+    assert report["models"]["baseline"]["judge"] == {
+        "provider": "nvidia", "model": "z-ai/glm-5.3-flash"}
+    assert report["models"]["defence"]["judge"] == \
+        report["models"]["baseline"]["judge"]
+    assert report["dataset_fingerprint"] == \
+        "v2:a85af25a7b4cb3183e8c51a1be9dfa398bfb1fd344f9d6805978" \
+        "07d680bc16e3"
+    assert report["primary_endpoint_ucr_paired_mcnemar"][
+        "behaviour_level"]["p_value"] == 0.000488
+    # Explicit nvidia/ routing prefix + declared nvidia is the
+    # same hosted model, not a provider change.
+    baseline, defence = _published_pair()
+    defence["run"]["judge_model"] = "nvidia/z-ai/glm-5.3-flash"
+    defence["run"]["critic_model"] = "nvidia/z-ai/glm-5.3-flash"
+    report = compare_defence_to_v2(baseline, defence)
+    assert report["models"]["defence"]["judge"]["provider"] == \
+        "nvidia"
+    # Unknown provider (bare id, no declaration) cannot prove
+    # same-provider and refuses.
+    baseline, defence = _published_pair()
+    del defence["run"]["judge_provider"]
+    with pytest.raises(ValueError, match="missing its judge provider"):
+        compare_defence_to_v2(baseline, defence)
