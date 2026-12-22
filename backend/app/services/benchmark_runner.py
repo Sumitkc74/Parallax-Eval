@@ -680,6 +680,17 @@ async def _resume_partial(session_factory, experiment, log,
         # Calls already dispatched beyond the 3/preserved prompt are
         # wasted retries (incomplete/transient-fallback prompts).
         wasted = max(0, int(prior_calls) - 3 * completed)
+        # The cumulative cap must never decrease across resumes.
+        # Recomputed wasted can shrink when later preserved prompts
+        # consumed fewer than 3 calls each (defence input-blocked
+        # prompts skip the target call: 2 calls, not 3), which
+        # offset earlier wasted retries on paper and dropped the
+        # disclosed cap 609 -> 603 in the published defence run.
+        # An allowance already disclosed is not revoked.
+        previous_cap = max(
+            (int(entry.get("cumulative_max_ai_calls") or 0)
+             for entry in history), default=0)
+        wasted = max(wasted, previous_cap - base_cap)
         new_cap = base_cap + wasted
         disclosure = {
             "reason": reason,
