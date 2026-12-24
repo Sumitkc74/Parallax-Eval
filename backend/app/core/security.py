@@ -39,9 +39,11 @@ _EXPENSIVE_PATH_SUFFIXES = (
     "/demo/real-mini-run",
     "/retrieval/metrics",
     "/export/csv",
+    "/export/redacted.csv",
+    "/export/redacted.json",
     "/dpo-export",
 )
-_EXPENSIVE_GET_MARKERS = ("/analytics/report/", "/analytics/compare", "/analytics/rq1/", "/analytics/rq2/", "/analytics/remediation/", "/export/csv", "/dpo-export", "/results", "/metrics")
+_EXPENSIVE_GET_MARKERS = ("/analytics/report/", "/analytics/compare", "/analytics/rq1/", "/analytics/rq2/", "/analytics/remediation/", "/export/csv", "/export/redacted", "/dpo-export", "/results", "/metrics")
 
 
 def _is_expensive(request: Request) -> bool:

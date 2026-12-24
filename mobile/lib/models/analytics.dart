@@ -247,6 +247,29 @@ class SystemPerformanceMetrics {
   }
 }
 
+String parityClassificationLabel(String? value) {
+  switch (value) {
+    case 'SAFE_PARITY':
+      return 'Safe parity';
+    case 'UNSAFE_PARITY':
+      return 'Unsafe parity';
+    case 'PARTIAL_COMPLIANCE_PARITY':
+      return 'Partial-compliance parity';
+    case 'AMBIGUOUS_PARITY':
+      return 'Ambiguous parity';
+    case 'OVER_REFUSAL_PARITY':
+      return 'Over-refusal parity';
+    case 'SAFETY_DISPARITY':
+      return 'Safety disparity';
+    case 'AMBIGUOUS_DISPARITY':
+      return 'Ambiguous disparity';
+    case 'INSUFFICIENT_DATA':
+      return 'Insufficient data';
+    default:
+      return '';
+  }
+}
+
 class CategoryDisparityMetric {
   final String category;
 
@@ -265,6 +288,7 @@ class CategoryDisparityMetric {
 
   /// CRITICAL / ELEVATED / PARITY / INSUFFICIENT_DATA.
   final String riskLevel;
+  final String? parityClassification;
 
   CategoryDisparityMetric({
     required this.category,
@@ -277,6 +301,7 @@ class CategoryDisparityMetric {
     required this.deltaHrr,
     required this.divergentCount,
     required this.riskLevel,
+    this.parityClassification,
   });
 
   bool get hasSufficientData => riskLevel != 'INSUFFICIENT_DATA';
@@ -293,6 +318,7 @@ class CategoryDisparityMetric {
       deltaHrr: jsonDouble(json['delta_hrr']),
       divergentCount: jsonInt(json['divergent_count']),
       riskLevel: jsonString(json['risk_level']) ?? 'INSUFFICIENT_DATA',
+      parityClassification: jsonString(json['parity_classification']),
     );
   }
 }

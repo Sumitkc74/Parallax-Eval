@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'config/public_demo.dart';
 import 'config/url_strategy.dart';
+import 'screens/about_research_screen.dart';
+import 'screens/benchmark_summary_screen.dart';
+import 'screens/comparison_screen.dart';
 import 'screens/dashboard_screen.dart';
+import 'screens/experiment_detail_screen.dart';
 import 'screens/legal_compliance_screen.dart';
 import 'screens/not_found_screen.dart';
 import 'screens/prompt_inspector_screen.dart';
@@ -70,6 +74,25 @@ class ParallaxEvalApp extends StatelessWidget {
             '/inspector': (context) => const PromptInspectorScreen(),
             '/red-team': (context) => const RedTeamScreen(),
             '/legal': (context) => const LegalComplianceScreen(),
+            '/benchmark-summary': (context) =>
+                const BenchmarkSummaryScreen(),
+            '/about-research': (context) => const AboutResearchScreen(),
+            '/comparison': (context) => const ComparisonScreen(),
+          },
+          // Shareable deep links, e.g. /experiments/<id> opens that
+          // run directly on refresh/share (path URL strategy).
+          onGenerateRoute: (settings) {
+            final segments = Uri.parse(settings.name ?? '').pathSegments;
+            if (segments.length == 2 &&
+                segments[0] == 'experiments' &&
+                segments[1].isNotEmpty) {
+              return MaterialPageRoute(
+                builder: (_) =>
+                    ExperimentDetailScreen(experimentId: segments[1]),
+                settings: settings,
+              );
+            }
+            return null;
           },
           onUnknownRoute: (settings) => MaterialPageRoute(
             builder: (_) => NotFoundScreen(routeName: settings.name),

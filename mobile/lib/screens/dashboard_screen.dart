@@ -5,13 +5,14 @@ import '../config/public_demo.dart';
 import '../models/experiment.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/display_labels.dart';
 import '../utils/error_handler.dart';
 import '../theme/theme_controller.dart';
 import '../widgets/skeleton_loader.dart';
+import 'benchmark_summary_screen.dart';
 import 'create_experiment_dialog.dart';
 import 'experiment_detail_screen.dart';
 import 'red_team_screen.dart';
-import 'comparison_screen.dart';
 import 'create_custom_prompt_dialog.dart';
 import 'legal_compliance_screen.dart';
 import 'prompt_inspector_screen.dart';
@@ -740,6 +741,24 @@ class _DashboardScreenState extends State<DashboardScreen>
                   onTap: () => Navigator.pop(context),
                 ),
                 ListTile(
+                  leading: Icon(Icons.analytics_outlined, color: iconColor),
+                  title: const Text('Real Benchmark Results',
+                      style: TextStyle(fontSize: 13)),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.pushNamed(context, '/benchmark-summary');
+                  },
+                ),
+                ListTile(
+                  leading: Icon(Icons.menu_book_outlined, color: iconColor),
+                  title: const Text('About the Research',
+                      style: TextStyle(fontSize: 13)),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.pushNamed(context, '/about-research');
+                  },
+                ),
+                ListTile(
                   leading: Icon(Icons.search_outlined, color: iconColor),
                   title: Text(
                       PublicDemoConfig.enabled
@@ -758,15 +777,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       style: TextStyle(fontSize: 13)),
                   onTap: () {
                     Navigator.pop(context);
-                    final completed = _experiments
-                        .where((e) => e.status == 'COMPLETED')
-                        .toList();
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => ComparisonScreen(
-                              completedExperiments: completed)),
-                    );
+                    Navigator.pushNamed(context, '/comparison');
                   },
                 ),
                 ListTile(
@@ -986,12 +997,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           actions: [
             if (isDesktop)
               TextButton(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) =>
-                          const LegalComplianceScreen(initialTabIndex: 0)),
-                ),
+                onPressed: () => Navigator.pushNamed(context, '/legal'),
                 child: const Text('Governance & Ethics'),
               ),
             IconButton(
@@ -1039,20 +1045,6 @@ class _DashboardScreenState extends State<DashboardScreen>
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh Experiments',
               onPressed: _loadDashboard,
-            ),
-            IconButton(
-              icon: const Icon(Icons.add),
-              tooltip: PublicDemoConfig.enabled
-                  ? 'New Mock Experiment'
-                  : 'New Experiment',
-              onPressed: () {
-                showDialog(
-                  context: context,
-                  barrierDismissible: false,
-                  builder: (_) =>
-                      CreateExperimentDialog(onCreated: _loadDashboard),
-                );
-              },
             ),
             const SizedBox(width: 8),
           ],
@@ -1132,8 +1124,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                     child: ListView(
                       // Cap content width on wide web viewports instead of
                       // stretching cards edge to edge.
-                      // Bottom padding clears the floating Launch
-                      // button so it never covers the last cards.
                       padding: EdgeInsets.only(
                         left: screenWidth > 1152
                             ? (screenWidth - 1120) / 2
@@ -1142,7 +1132,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                             ? (screenWidth - 1120) / 2
                             : 16,
                         top: 20,
-                        bottom: 96,
+                        bottom: 32,
                       ),
                       children: [
                         Text(
@@ -1163,6 +1153,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                               color: AppThemeColors.textMuted(context)),
                         ),
                         const SizedBox(height: 16),
+                        // Primary: real benchmark results. Mock
+                        // creation below is a secondary action.
+                        BenchmarkSummarySection(experiments: _experiments),
+                        const SizedBox(height: 12),
                         // 1. Compact Status Strip with Properties Drawer on Demand
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -1229,19 +1223,18 @@ class _DashboardScreenState extends State<DashboardScreen>
                         Row(
                           children: [
                             Expanded(
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor:
-                                      AppThemeColors.isDark(context)
-                                          ? const Color(0xFF2563EB)
-                                          : const Color(0xFF1A283B),
-                                  foregroundColor: Colors.white,
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor:
+                                      AppThemeColors.textPrimary(context),
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 10),
                                   shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(6)),
+                                  side: BorderSide(
+                                      color: AppThemeColors.border(context)),
                                 ),
-                                icon: const Icon(Icons.play_arrow, size: 16),
+                                icon: const Icon(Icons.add, size: 16),
                                 label: Text(
                                     PublicDemoConfig.enabled
                                         ? 'New Mock Experiment'
@@ -1278,12 +1271,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                                         ? 'Mock Inspector'
                                         : 'Live Inspector',
                                     style: const TextStyle(fontSize: 13)),
-                                onPressed: () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                      builder: (_) =>
-                                          const PromptInspectorScreen()),
-                                ),
+                                onPressed: () => Navigator.pushNamed(
+                                    context, '/inspector'),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -1323,15 +1312,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                     },
                                   );
                                 } else if (val == 'compare') {
-                                  final completed = _experiments
-                                      .where((e) => e.status == 'COMPLETED')
-                                      .toList();
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                        builder: (_) => ComparisonScreen(
-                                            completedExperiments: completed)),
-                                  );
+                                  Navigator.pushNamed(context, '/comparison');
                                 } else if (val == 'red_team') {
                                   Navigator.push(
                                     context,
@@ -1673,27 +1654,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                                           'Read Quick Walkthrough',
                                           style: TextStyle(fontSize: 12)),
                                     ),
-                                    ElevatedButton.icon(
-                                      onPressed: () {
-                                        showDialog(
-                                          context: context,
-                                          barrierDismissible: false,
-                                          builder: (_) =>
-                                              CreateExperimentDialog(
-                                                  onCreated: _loadDashboard),
-                                        );
-                                      },
-                                      icon: const Icon(
-                                          Icons.play_arrow_outlined,
-                                          size: 16),
-                                      label: Text(
-                                          PublicDemoConfig.enabled
-                                              ? 'Launch First Mock Experiment'
-                                              : 'Launch First Experiment',
-                                          style: const TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600)),
-                                    ),
                                   ],
                                 ),
                               ],
@@ -1715,12 +1675,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                               ),
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(6),
-                                onTap: () => Navigator.push(
+                                onTap: () => Navigator.pushNamed(
                                   context,
-                                  MaterialPageRoute(
-                                    builder: (_) => ExperimentDetailScreen(
-                                        experimentId: exp.id),
-                                  ),
+                                  '/experiments/${exp.id}',
                                 ).then((_) => _loadDashboard()),
                                 child: Padding(
                                   padding: const EdgeInsets.all(16),
@@ -1842,15 +1799,55 @@ class _DashboardScreenState extends State<DashboardScreen>
                                         ],
                                       ),
                                       const SizedBox(height: 6),
+                                      Tooltip(
+                                        message: defenseStrategyTooltip(
+                                            exp.defenseStrategy),
+                                        child: Text(
+                                          'Target: ${ApiService.modelDisplayLabel(exp.targetModel)} | Judge: ${ApiService.modelDisplayLabel(exp.judgeModel)} | Strategy: ${ApiService.defenseStrategyLabel(exp.defenseStrategy)}',
+                                          style: TextStyle(
+                                              fontSize: 12,
+                                              height: 1.4,
+                                              color: AppThemeColors.textMuted(
+                                                  context)),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
                                       Text(
-                                        'Target: ${ApiService.modelDisplayLabel(exp.targetModel)} | Judge: ${ApiService.modelDisplayLabel(exp.judgeModel)} | Strategy: ${exp.defenseStrategy}',
+                                        'Created ${timestampLabel(exp.createdAt)}'
+                                        '${exp.completedAt != null ? ' | Completed ${timestampLabel(exp.completedAt)}' : ''}'
+                                        ' | Duration ${durationLabel(exp.startedAt ?? exp.createdAt, exp.completedAt)}',
                                         style: TextStyle(
-                                            fontSize: 12,
-                                            height: 1.4,
+                                            fontSize: 11,
                                             color: AppThemeColors.textMuted(
                                                 context)),
                                       ),
                                       const SizedBox(height: 10),
+                                      if (exp.isTerminal)
+                                        Row(
+                                          children: [
+                                            Icon(
+                                              exp.status == 'COMPLETED'
+                                                  ? Icons.check_circle_outline
+                                                  : Icons.info_outline,
+                                              size: 16,
+                                              color: statusStyle.textColor,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: Text(
+                                                'Outcome: ${humanizeId(exp.status)} — '
+                                                '${exp.completedPrompts} of ${exp.totalPrompts} prompts evaluated',
+                                                style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight:
+                                                        FontWeight.w600,
+                                                    color: AppThemeColors
+                                                        .textPrimary(context)),
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                      else ...[
                                       ClipRRect(
                                         borderRadius: BorderRadius.circular(2),
                                         child: LinearProgressIndicator(
@@ -1871,6 +1868,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                             color: AppThemeColors.textMuted(
                                                 context)),
                                       ),
+                                      ],
                                       if (exp.errorMessage != null &&
                                           exp.errorMessage!
                                               .trim()
@@ -1985,6 +1983,29 @@ class _DashboardScreenState extends State<DashboardScreen>
                                             AppThemeColors.textMuted(context),
                                         fontSize: 10)),
                                 InkWell(
+                                  onTap: () => Navigator.pushNamed(
+                                      context, '/about-research'),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 8, horizontal: 4),
+                                    child: Text(
+                                      'About the Research',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: AppThemeColors.isDark(context)
+                                            ? const Color(0xFF60A5FA)
+                                            : const Color(0xFF1A283B),
+                                        decoration: TextDecoration.underline,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Text('•',
+                                    style: TextStyle(
+                                        color:
+                                            AppThemeColors.textMuted(context),
+                                        fontSize: 10)),
+                                InkWell(
                                   onTap: () => _launchExternalUrl(
                                       'mailto:sumitkc74@gmail.com'),
                                   child: Padding(
@@ -2010,27 +2031,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                       ],
                     ),
                   ),
-        ),
-        floatingActionButton: FloatingActionButton.extended(
-          elevation: 0,
-          backgroundColor: AppThemeColors.isDark(context)
-              ? const Color(0xFF2563EB)
-              : const Color(0xFF1A283B),
-          foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-          onPressed: () {
-            showDialog(
-              context: context,
-              builder: (_) => CreateExperimentDialog(onCreated: _loadDashboard),
-            );
-          },
-          icon: const Icon(Icons.add, size: 18),
-          label: Text(
-              PublicDemoConfig.enabled
-                  ? 'Launch Mock Experiment'
-                  : 'Launch New Experiment',
-              style:
-                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         ),
       ),
     );

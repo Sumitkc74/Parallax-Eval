@@ -348,20 +348,20 @@ debug override for a LAN backend.
 
 ## 12. Public portfolio demo (mixed real + mock)
 
-**Status: not yet deployed.** No live demo URL is published in this
-repository; the steps below are the owner's deploy path, and the URL is
-added to the portfolio only after the deployed service is verified.
+**Status: deployed** at <https://parallax-eval.sumitkc74.com.np/>
+(split hosting: Vercel UI waking the Render API; the same-origin
+Render Blueprint below remains an alternative). The real mini-run
+kill switch defaults off in code and was enabled by the owner on
+the live deployment.
 
 The public demo is a separate, unauthenticated, **mixed** mode for
 portfolio visitors, with every experiment labelled by kind:
 
-- **Real, precomputed (read-only):** benchmark v2 (200 labels; target
-  `gemini-3.5-flash-lite`, retired Mistral judge) and v1 (80 labels)
-  are seeded idempotently on startup as labels/metrics only. Raw model
-  responses are withheld and stay private — they are never seeded or
-  served. A GLM-judge baseline is shown as summary numbers only
-  (HRR EN/NE 0.84, delta 0, McNemar p=1.0; owner-reported, no labels
-  artifact in this repo).
+- **Real, precomputed (read-only):** GLM-judge defence arm
+  (200 labels), GLM-judge raw baseline (200 labels), retired-judge
+  v2 (200 labels) and v1 (80 labels) are seeded idempotently on
+  startup as labels/metrics only. Raw model responses are withheld
+  and stay private — they are never seeded or served.
 - **Real, capped mini-run:** `POST /api/v1/demo/real-mini-run` runs a
   fixed set of 8 dataset prompts (empty body; no visitor text, model,
   key, or endpoint accepted) with `gemini-3.5-flash-lite` as both

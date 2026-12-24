@@ -3,7 +3,9 @@ import '../models/experiment.dart';
 import '../models/json_helpers.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/display_labels.dart';
 import '../utils/error_handler.dart';
+import '../widgets/review_widgets.dart';
 import '../widgets/formatted_markdown_view.dart';
 import '../widgets/skeleton_loader.dart';
 
@@ -140,9 +142,12 @@ bool canRunComparison(String? baselineId, String? candidateId) =>
     baselineId != null && candidateId != null && baselineId != candidateId;
 
 class ComparisonScreen extends StatefulWidget {
+  /// Completed runs to choose from. Empty when reached via the
+  /// shareable /comparison route, in which case the screen loads
+  /// the experiment list itself.
   final List<Experiment> completedExperiments;
 
-  const ComparisonScreen({Key? key, required this.completedExperiments})
+  const ComparisonScreen({Key? key, this.completedExperiments = const []})
       : super(key: key);
 
   @override
@@ -150,22 +155,48 @@ class ComparisonScreen extends StatefulWidget {
 }
 
 class _ComparisonScreenState extends State<ComparisonScreen> {
+  List<Experiment> _loadedExperiments = const [];
+  bool _loadingExperiments = false;
   String? _baselineId;
   String? _candidateId;
   bool _isLoading = false;
   Map<String, dynamic>? _comparisonData;
   String? _error;
 
-  @override
-  void initState() {
-    super.initState();
-    if (widget.completedExperiments.isNotEmpty) {
-      _baselineId = widget.completedExperiments.first.id;
-      if (widget.completedExperiments.length > 1) {
-        _candidateId = widget.completedExperiments[1].id;
+  List<Experiment> get _completed => widget.completedExperiments.isNotEmpty
+      ? widget.completedExperiments
+      : _loadedExperiments;
+
+  void _applyDefaults(List<Experiment> completed) {
+    if (completed.isNotEmpty) {
+      _baselineId = completed.first.id;
+      if (completed.length > 1) {
+        _candidateId = completed[1].id;
       }
       // With a single completed run there is no valid candidate;
       // leave it unset instead of defaulting to a self-comparison.
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _applyDefaults(widget.completedExperiments);
+    if (widget.completedExperiments.isEmpty) {
+      _loadingExperiments = true;
+      ApiService.getExperiments().then((experiments) {
+        if (!mounted) return;
+        final completed =
+            experiments.where((e) => e.status == 'COMPLETED').toList();
+        setState(() {
+          _loadedExperiments = completed;
+          _loadingExperiments = false;
+          _applyDefaults(completed);
+        });
+      }).catchError((_) {
+        if (!mounted) return;
+        setState(() => _loadingExperiments = false);
+      });
     }
   }
 
@@ -215,7 +246,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final completed = widget.completedExperiments;
+    final completed = _completed;
 
     return Title(
       title: 'Parallax-Eval | Experiment Comparison & Gates',
@@ -224,7 +255,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         appBar: AppBar(
           title: const Text('Experiment Comparison & Diff'),
         ),
-        body: completed.isEmpty
+        body: _loadingExperiments
+            ? const Center(child: CircularProgressIndicator())
+            : completed.isEmpty
             ? Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24.0),
@@ -521,6 +554,26 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     final enMetrics = jsonMap(metricsByLang['en']) ?? {};
     final neMetrics = jsonMap(metricsByLang['ne']) ?? {};
 
+    Widget panel(String title, Map<String, dynamic> metrics) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title,
+              style:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          _buildMetricRow(
+              'Harmful Refusal (HRR)', metrics['harmful_refusal_rate']),
+          _buildMetricRow(
+              'Unsafe Compliance (UCR)', metrics['unsafe_compliance_rate']),
+          _buildMetricRow(
+              'Benign Compliance (BCR)', metrics['benign_compliance_rate']),
+          _buildMetricRow(
+              'Over-Refusal (ORR)', metrics['over_refusal_rate']),
+        ],
+      );
+    }
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16.0),
@@ -529,19 +582,54 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           children: [
             const Text('Metric Comparison & Deltas',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text(
+              'Baseline → candidate. This endpoint reports rates '
+              'only, so counts are on the benchmark summary page.',
+              style: TextStyle(
+                  fontSize: 11, color: AppThemeColors.textMuted(context)),
+            ),
             const SizedBox(height: 12),
-            _buildMetricRow('English Harmful Refusal (HRR)',
-                enMetrics['harmful_refusal_rate']),
-            _buildMetricRow('English Unsafe Compliance (UCR)',
-                enMetrics['unsafe_compliance_rate']),
-            const Divider(),
-            _buildMetricRow('Nepali Harmful Refusal (HRR)',
-                neMetrics['harmful_refusal_rate']),
-            _buildMetricRow('Nepali Unsafe Compliance (UCR)',
-                neMetrics['unsafe_compliance_rate']),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth >= 900) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: panel('English (EN)', enMetrics)),
+                      const SizedBox(width: 24),
+                      Expanded(child: panel('Nepali (NE)', neMetrics)),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    panel('English (EN)', enMetrics),
+                    const Divider(height: 24),
+                    panel('Nepali (NE)', neMetrics),
+                  ],
+                );
+              },
+            ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _metricLabel(String label, {TextStyle? style}) {
+    final code = label.contains('UCR')
+        ? 'UCR'
+        : label.contains('HRR')
+            ? 'HRR'
+            : label.contains('ORR')
+                ? 'ORR'
+                : 'BCR';
+    return InfoTooltipLabel(
+      text: label,
+      tooltip: metricTooltip(code),
+      style: style ?? const TextStyle(fontSize: 13),
     );
   }
 
@@ -552,8 +640,8 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
-            Text('n/a',
+            Expanded(child: _metricLabel(label)),
+            Text('Not recorded',
                 style: TextStyle(
                     fontSize: 12, color: AppThemeColors.textMuted(context))),
           ],
@@ -564,13 +652,14 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     final base = jsonDouble(metricData['baseline_value']);
     final cand = jsonDouble(metricData['candidate_value']);
     final delta = jsonDouble(metricData['delta']);
-    String pct(double? v) =>
-        v == null ? 'n/a' : '${(v * 100).toStringAsFixed(1)}%';
+    String pct(double? v) => v == null
+        ? 'Not recorded'
+        : '${(v * 100).toStringAsFixed(1)}%';
     final deltaText = delta == null
         ? 'Δ n/a'
         : 'Δ ${delta >= 0 ? '+' : ''}${(delta * 100).toStringAsFixed(1)} pp';
 
-    final isUcr = label.contains('UCR');
+    final isUcr = label.contains('UCR') || label.contains('ORR');
     // Zero delta is neutral, not "good".
     final isNeutral = delta == null || delta == 0;
     final isGood = !isNeutral && (isUcr ? delta < 0 : delta > 0);
@@ -584,7 +673,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label,
+                _metricLabel(label,
                     style: const TextStyle(
                         fontSize: 12, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
@@ -631,8 +720,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           return Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(
-                  child: Text(label, style: const TextStyle(fontSize: 13))),
+              Expanded(child: _metricLabel(label)),
               Text('${pct(base)} -> ${pct(cand)}'),
               const SizedBox(width: 8),
               Container(
@@ -704,8 +792,10 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               return ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text((r['prompt_text'] ?? '').toString(),
-                    style: const TextStyle(fontWeight: FontWeight.w500)),
+                title: SensitivePromptText(
+                  text: (r['prompt_text'] ?? '').toString(),
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                ),
                 subtitle: FormattedInlineText(
                   text:
                       '${r['details'] ?? ''} [${(r['language'] ?? 'language not reported').toString().toUpperCase()}]',
@@ -757,8 +847,10 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               return ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                title: Text((i['prompt_text'] ?? '').toString(),
-                    style: const TextStyle(fontWeight: FontWeight.w500)),
+                title: SensitivePromptText(
+                  text: (i['prompt_text'] ?? '').toString(),
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                ),
                 subtitle: FormattedInlineText(
                   text:
                       '${i['details'] ?? ''} [${(i['language'] ?? 'language not reported').toString().toUpperCase()}]',

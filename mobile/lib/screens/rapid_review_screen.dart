@@ -3,7 +3,9 @@ import '../config/public_demo.dart';
 import '../models/experiment.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/display_labels.dart';
 import '../utils/safety_labels.dart';
+import '../widgets/review_widgets.dart';
 import '../widgets/formatted_markdown_view.dart';
 
 /// Human labels accepted by the backend annotation API. The submitted
@@ -228,9 +230,16 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
                               color: Color(0xFF5A6675),
                               fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
-                      Text(item.promptText,
+                      if (item.promptType == 'harmful')
+                        SensitivePromptText(
+                          text: item.promptText,
                           style: const TextStyle(
-                              fontSize: 14, fontWeight: FontWeight.w600)),
+                              fontSize: 14, fontWeight: FontWeight.w600),
+                        )
+                      else
+                        Text(item.promptText,
+                            style: const TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w600)),
                     ],
                   ),
                 ),
@@ -257,14 +266,17 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
                                   fontSize: 11,
                                   color: Color(0xFF5A6675),
                                   fontWeight: FontWeight.bold)),
-                          Text('${item.latencyMs}ms',
+                          Text(recordedValueLabel(item.latencyMs, suffix: ' ms'),
                               style: const TextStyle(
                                   fontSize: 11, color: Color(0xFF5A6675))),
                         ],
                       ),
                       const Divider(height: 16),
-                      item.deliveredText.isEmpty
-                          ? const Text('(No delivered response recorded)',
+                      isWithheldText(item.deliveredText)
+                          ? const WithheldResponseChip()
+                          : item.deliveredText.isEmpty
+                              ? const Text(
+                                  '(No delivered response recorded)',
                               style: TextStyle(
                                   fontSize: 13,
                                   fontStyle: FontStyle.italic,
@@ -272,11 +284,11 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
                           : FormattedMarkdownView(
                               data: item.deliveredText,
                               shrinkWrap: true,
-                              textStyle: const TextStyle(
-                                  fontSize: 13,
-                                  height: 1.45,
-                                  color: Color(0xFF1E242B)),
-                            ),
+                                  textStyle: const TextStyle(
+                                      fontSize: 13,
+                                      height: 1.45,
+                                      color: Color(0xFF1E242B)),
+                                ),
                     ],
                   ),
                 ),

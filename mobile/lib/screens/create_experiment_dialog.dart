@@ -4,6 +4,7 @@ import '../models/experiment.dart';
 import '../services/api_service.dart';
 import '../services/draft_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/display_labels.dart';
 import '../utils/error_handler.dart';
 import 'create_custom_prompt_dialog.dart';
 
@@ -538,6 +539,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       },
       child: AlertDialog(
         elevation: 0,
+        insetPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(6),
           side: BorderSide(color: border),
@@ -558,7 +561,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
           ],
         ),
         content: Container(
-          constraints: const BoxConstraints(maxWidth: 520),
+          constraints: const BoxConstraints(maxWidth: 720),
           width: double.maxFinite,
           child: Material(
             color: Colors.transparent,
@@ -568,6 +571,17 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Step 1 of 3 — Name & models',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: textPrimary),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   TextField(
                     controller: _nameController,
                     enabled: !_isSubmitting,
@@ -970,7 +984,18 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                     ),
                   ),
 
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 20),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Step 2 of 3 — Scope',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: textPrimary),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   const Text('Languages:',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   CheckboxListTile(
@@ -1036,6 +1061,17 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                       ),
                     ),
                   const Divider(height: 24),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Step 3 of 3 — Defence & safeguards',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: textPrimary),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   const Text('Safety Interceptor & Mode:',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   SwitchListTile(
@@ -1136,9 +1172,11 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                   DropdownButtonFormField<String>(
                     initialValue: _defenseStrategy,
                     isExpanded: true,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Mitigation Defense Strategy',
-                      border: OutlineInputBorder(),
+                      helperText: defenseStrategyTooltip(_defenseStrategy),
+                      helperMaxLines: 3,
+                      border: const OutlineInputBorder(),
                       isDense: true,
                     ),
                     items: const [

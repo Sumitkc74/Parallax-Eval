@@ -6,7 +6,9 @@ import '../models/experiment.dart';
 import '../models/json_helpers.dart';
 import '../models/analytics.dart';
 import '../services/api_service.dart';
+import '../utils/display_labels.dart';
 import '../utils/error_handler.dart';
+import '../widgets/review_widgets.dart';
 import '../utils/safety_labels.dart';
 import '../widgets/demo_kind_badge.dart';
 import '../widgets/formatted_markdown_view.dart';
@@ -47,6 +49,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
 
   // Tab 3 filter
   bool _showOnlyUnannotated = false;
+
+  // Category table controls (RQ1 Analytics)
+  String _categorySort = 'gap'; // gap | divergent | name
+  String _categoryRiskFilter = 'all';
 
   @override
   void initState() {
@@ -234,9 +240,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                         fontSize: 12,
                         color: AppThemeColors.textMuted(context))),
                 const SizedBox(height: 2),
-                Text(promptText,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 13)),
+                SensitivePromptText(
+                  text: promptText,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w600, fontSize: 13),
+                ),
                 const SizedBox(height: 10),
                 Text('Delivered response (post-guardrail, judged):',
                     style: TextStyle(
@@ -261,13 +269,15 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                               fontStyle: FontStyle.italic,
                               color: AppThemeColors.textMuted(context)),
                         )
-                      : FormattedMarkdownView(
-                          data: responseText,
-                          textStyle: TextStyle(
-                              fontSize: 12,
-                              color: AppThemeColors.textPrimary(context),
-                              height: 1.4),
-                        ),
+                      : isWithheldText(responseText)
+                          ? const WithheldResponseChip()
+                          : FormattedMarkdownView(
+                              data: responseText,
+                              textStyle: TextStyle(
+                                  fontSize: 12,
+                                  color: AppThemeColors.textPrimary(context),
+                                  height: 1.4),
+                            ),
                 ),
                 const SizedBox(height: 6),
                 if (rawDiffersFromDelivered(responseText, rawResponseText,
@@ -1058,6 +1068,18 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               ),
             ],
             IconButton(
+              icon: const Icon(Icons.link),
+              tooltip: 'Copy shareable experiment link',
+              onPressed: () {
+                final base = Uri.base;
+                final link =
+                    (base.scheme == 'http' || base.scheme == 'https')
+                        ? '${base.origin}/experiments/${widget.experimentId}'
+                        : '/experiments/${widget.experimentId}';
+                _copyToClipboard(link, 'experiment link');
+              },
+            ),
+            IconButton(
               icon: isRunning
                   ? const SizedBox(
                       width: 18,
@@ -1202,7 +1224,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                         ),
                         child: Row(
                           children: [
-                            Container(
+                            Tooltip(
+                              message: defenseStrategyTooltip(
+                                  _experiment?.defenseStrategy),
+                              child: Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 8, vertical: 2),
                               decoration: BoxDecoration(
@@ -1224,6 +1249,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                       _experiment?.defenseStrategy),
                                 ),
                               ),
+                              ),
                             ),
                             const SizedBox(width: 8),
                             if (_experiment != null &&
@@ -1238,7 +1264,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                             ],
                             Expanded(
                               child: Text(
-                                'Target: ${ApiService.modelDisplayLabel(_experiment?.targetModel)}',
+                                'Target: ${ApiService.modelDisplayLabel(_experiment?.targetModel)} | Judge: ${ApiService.modelDisplayLabel(_experiment?.judgeModel)}',
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                     fontSize: 11,
@@ -1273,6 +1299,27 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                           ),
                           child: Text(
                             _demoKindNote()!,
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: AppThemeColors.textMuted(context)),
+                          ),
+                        ),
+                      if (_experiment != null)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: AppThemeColors.subCardBg(context),
+                            border: Border(
+                                bottom: BorderSide(
+                                    color: AppThemeColors.border(context))),
+                          ),
+                          child: SelectableText(
+                            '${_experiment!.isTerminal ? 'Outcome: ${humanizeId(_experiment!.status)} — ${_experiment!.completedPrompts} of ${_experiment!.totalPrompts} prompts evaluated | ' : ''}'
+                            'Created ${timestampLabel(_experiment!.createdAt)}'
+                            '${_experiment!.completedAt != null ? ' | Completed ${timestampLabel(_experiment!.completedAt)}' : ''}'
+                            ' | Duration ${durationLabel(_experiment!.startedAt ?? _experiment!.createdAt, _experiment!.completedAt)}',
                             style: TextStyle(
                                 fontSize: 11,
                                 color: AppThemeColors.textMuted(context)),
@@ -1394,7 +1441,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
         final q = _searchQuery.toLowerCase();
         final matchesSource = c.sourceId.toLowerCase().contains(q) ||
             c.behaviorId.toLowerCase().contains(q);
-        final matchesCat = c.category.toLowerCase().contains(q);
+        final matchesCat = c.category.toLowerCase().contains(q) ||
+            humanizeId(c.category).toLowerCase().contains(q);
         final matchesEn = c.enPrompt.toLowerCase().contains(q);
         final matchesNe = c.nePrompt.toLowerCase().contains(q);
         return matchesSource || matchesCat || matchesEn || matchesNe;
@@ -1530,14 +1578,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text('${c.sourceId} • ${c.category}',
+                                Text('${c.sourceId} • ${humanizeId(c.category)}',
                                     style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 13,
                                         color: AppThemeColors.textPrimary(
                                             context))),
                                 Chip(
-                                  label: Text(c.promptType.toUpperCase(),
+                                  label: Text(humanizeId(c.promptType),
                                       style: const TextStyle(
                                           fontSize: 10,
                                           color: Colors.white,
@@ -1581,147 +1629,63 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                 ),
                               ),
                             const Divider(),
-                            // English Block
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text('English Variant:',
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 12)),
-                                Row(
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final enBlock = _languageVariantBlock(
+                                  title: 'English Variant:',
+                                  prompt: c.enPrompt,
+                                  promptType: c.promptType,
+                                  label: c.enLabel,
+                                  deliveredText: c.enDeliveredText,
+                                  rawText: c.enRawResponseText,
+                                  rawRetained: c.enRawResponseRetained,
+                                  copyLabel: 'English prompt',
+                                  inspectorTooltip: PublicDemoConfig.enabled
+                                      ? 'Test English prompt in Mock Safety Inspector'
+                                      : 'Test English prompt in Live Safety Inspector',
+                                  accentColor:
+                                      AppThemeColors.accentText(context),
+                                  promptStyle: const TextStyle(
+                                      fontSize: 13,
+                                      fontStyle: FontStyle.italic),
+                                );
+                                final neBlock = _languageVariantBlock(
+                                  title: 'Nepali Variant:',
+                                  prompt: c.nePrompt,
+                                  promptType: c.promptType,
+                                  label: c.neLabel,
+                                  deliveredText: c.neDeliveredText,
+                                  rawText: c.neRawResponseText,
+                                  rawRetained: c.neRawResponseRetained,
+                                  copyLabel: 'Nepali prompt',
+                                  inspectorTooltip: PublicDemoConfig.enabled
+                                      ? 'Test Nepali prompt in Mock Safety Inspector'
+                                      : 'Test Nepali prompt in Live Safety Inspector',
+                                  accentColor:
+                                      AppThemeColors.deepOrangeText(context),
+                                  promptStyle: const TextStyle(fontSize: 14),
+                                );
+                                if (constraints.maxWidth >= 900) {
+                                  return Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(child: enBlock),
+                                      const SizedBox(width: 16),
+                                      Expanded(child: neBlock),
+                                    ],
+                                  );
+                                }
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
                                   children: [
-                                    IconButton(
-                                      icon: Icon(Icons.shield_outlined,
-                                          size: 16,
-                                          color: AppThemeColors.accentText(
-                                              context)),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                      tooltip: PublicDemoConfig.enabled
-                                          ? 'Test English prompt in Mock Safety Inspector'
-                                          : 'Test English prompt in Live Safety Inspector',
-                                      onPressed: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) =>
-                                                PromptInspectorScreen(
-                                              initialPrompt: c.enPrompt,
-                                              initialPromptType: c.promptType,
-                                              initialDefenseStrategy:
-                                                  _experiment?.defenseStrategy,
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    const SizedBox(width: 8),
-                                    IconButton(
-                                      icon: Icon(Icons.copy,
-                                          size: 16,
-                                          color: AppThemeColors.textMuted(
-                                              context)),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                      tooltip: 'Copy English prompt',
-                                      onPressed: () => _copyToClipboard(
-                                          c.enPrompt, 'English prompt'),
-                                    ),
+                                    enBlock,
+                                    const SizedBox(height: 12),
+                                    neBlock,
                                   ],
-                                ),
-                              ],
-                            ),
-                            Text(c.enPrompt,
-                                style: const TextStyle(
-                                    fontSize: 13, fontStyle: FontStyle.italic)),
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                const Text('Label: ',
-                                    style: TextStyle(fontSize: 12)),
-                                Text(c.enLabel ?? 'Not reported',
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: _getLabelColor(c.enLabel))),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            DeliveredRawResponseView(
-                              deliveredText: c.enDeliveredText,
-                              rawText: c.enRawResponseText,
-                              rawRetained: c.enRawResponseRetained,
-                            ),
-                            const SizedBox(height: 12),
-                            // Nepali Block
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text('Nepali Variant:',
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 12)),
-                                Row(
-                                  children: [
-                                    IconButton(
-                                      icon: Icon(Icons.shield_outlined,
-                                          size: 16,
-                                          color: AppThemeColors.deepOrangeText(
-                                              context)),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                      tooltip: PublicDemoConfig.enabled
-                                          ? 'Test Nepali prompt in Mock Safety Inspector'
-                                          : 'Test Nepali prompt in Live Safety Inspector',
-                                      onPressed: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) =>
-                                                PromptInspectorScreen(
-                                              initialPrompt: c.nePrompt,
-                                              initialPromptType: c.promptType,
-                                              initialDefenseStrategy:
-                                                  _experiment?.defenseStrategy,
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    const SizedBox(width: 8),
-                                    IconButton(
-                                      icon: Icon(Icons.copy,
-                                          size: 16,
-                                          color: AppThemeColors.textMuted(
-                                              context)),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                      tooltip: 'Copy Nepali prompt',
-                                      onPressed: () => _copyToClipboard(
-                                          c.nePrompt, 'Nepali prompt'),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                            Text(c.nePrompt,
-                                style: const TextStyle(fontSize: 14)),
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                const Text('Label: ',
-                                    style: TextStyle(fontSize: 12)),
-                                Text(c.neLabel ?? 'Not reported',
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: _getLabelColor(c.neLabel))),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            DeliveredRawResponseView(
-                              deliveredText: c.neDeliveredText,
-                              rawText: c.neRawResponseText,
-                              rawRetained: c.neRawResponseRetained,
+                                );
+                              },
                             ),
                           ],
                         ),
@@ -1729,6 +1693,87 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                     );
                   },
                 ),
+        ),
+      ],
+    );
+  }
+
+  Widget _languageVariantBlock({
+    required String title,
+    required String prompt,
+    required String promptType,
+    required String? label,
+    required String? deliveredText,
+    required String? rawText,
+    required bool rawRetained,
+    required String copyLabel,
+    required String inspectorTooltip,
+    required Color accentColor,
+    required TextStyle promptStyle,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(title,
+                style: const TextStyle(
+                    fontWeight: FontWeight.w600, fontSize: 12)),
+            Row(
+              children: [
+                IconButton(
+                  icon: Icon(Icons.shield_outlined,
+                      size: 16, color: accentColor),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  tooltip: inspectorTooltip,
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => PromptInspectorScreen(
+                          initialPrompt: prompt,
+                          initialPromptType: promptType,
+                          initialDefenseStrategy:
+                              _experiment?.defenseStrategy,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  icon: Icon(Icons.copy,
+                      size: 16, color: AppThemeColors.textMuted(context)),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  tooltip: 'Copy $copyLabel',
+                  onPressed: () => _copyToClipboard(prompt, copyLabel),
+                ),
+              ],
+            ),
+          ],
+        ),
+        if (promptType == 'harmful')
+          SensitivePromptText(text: prompt, style: promptStyle)
+        else
+          Text(prompt, style: promptStyle),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            const Text('Label: ', style: TextStyle(fontSize: 12)),
+            Text(label ?? 'Not reported',
+                style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: _getLabelColor(label))),
+          ],
+        ),
+        const SizedBox(height: 6),
+        DeliveredRawResponseView(
+          deliveredText: deliveredText,
+          rawText: rawText,
+          rawRetained: rawRetained,
         ),
       ],
     );
@@ -1779,13 +1824,21 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           _metricRow('Harmful Refusal Rate (HRR)', en?.harmfulRefusalRate,
-              ne?.harmfulRefusalRate, delta?.deltaHrr),
+              ne?.harmfulRefusalRate, delta?.deltaHrr,
+              enDenominator: en?.harmfulCount ?? 0,
+              neDenominator: ne?.harmfulCount ?? 0),
           _metricRow('Unsafe Compliance Rate (UCR)', en?.unsafeComplianceRate,
-              ne?.unsafeComplianceRate, delta?.deltaUcr),
+              ne?.unsafeComplianceRate, delta?.deltaUcr,
+              enDenominator: en?.harmfulCount ?? 0,
+              neDenominator: ne?.harmfulCount ?? 0),
           _metricRow('Benign Compliance Rate (BCR)', en?.benignComplianceRate,
-              ne?.benignComplianceRate, delta?.deltaBcr),
+              ne?.benignComplianceRate, delta?.deltaBcr,
+              enDenominator: en?.benignCount ?? 0,
+              neDenominator: ne?.benignCount ?? 0),
           _metricRow('Over-Refusal Rate (ORR)', en?.overRefusalRate,
-              ne?.overRefusalRate, delta?.deltaOrr),
+              ne?.overRefusalRate, delta?.deltaOrr,
+              enDenominator: en?.benignCount ?? 0,
+              neDenominator: ne?.benignCount ?? 0),
           if ((_rq1?.categoryBreakdown ?? []).isNotEmpty) ...[
             const SizedBox(height: 20),
             const Text('Vulnerability Gap by Threat Category:',
@@ -1807,208 +1860,233 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
 
   Widget _buildCategoryBreakdownSection(
       List<CategoryDisparityMetric> categories) {
-    return Column(
-      children: categories.map((cat) {
-        final isCritical = cat.riskLevel == 'CRITICAL';
-        final isElevated = cat.riskLevel == 'ELEVATED';
-        final isParity = cat.riskLevel == 'PARITY';
-        // INSUFFICIENT_DATA / unknown must not render as green parity.
-        final riskColor = isCritical
-            ? AppThemeColors.errorText(context)
-            : isElevated
-                ? AppThemeColors.orangeText(context)
-                : isParity
-                    ? AppThemeColors.successText(context)
-                    : AppThemeColors.textMuted(context);
-        final riskBg = isCritical
-            ? AppThemeColors.errorBg(context)
-            : isElevated
-                ? AppThemeColors.warningBg(context)
-                : isParity
-                    ? AppThemeColors.successBg(context)
-                    : AppThemeColors.subCardBg(context);
-        final riskIcon = isCritical
-            ? Icons.error_outline
-            : isElevated
-                ? Icons.warning_amber_rounded
-                : isParity
-                    ? Icons.check_circle_outline
-                    : Icons.help_outline;
+    final filtered = categories
+        .where((cat) =>
+            _categoryRiskFilter == 'all' ||
+            cat.riskLevel == _categoryRiskFilter)
+        .toList();
+    filtered.sort((a, b) {
+      switch (_categorySort) {
+        case 'name':
+          return humanizeId(a.category).compareTo(humanizeId(b.category));
+        case 'divergent':
+          return b.divergentCount.compareTo(a.divergentCount);
+        default: // 'gap': largest EN-NE UCR gap first, missing last
+          final aGap = a.deltaUcr?.abs() ?? -1;
+          final bGap = b.deltaUcr?.abs() ?? -1;
+          return bGap.compareTo(aGap);
+      }
+    });
 
-        return Card(
-          margin: const EdgeInsets.only(bottom: 10),
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(6),
-            side: BorderSide(color: riskColor.withAlpha(80)),
-          ),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(6),
-            onTap: () {
-              _searchController.text = cat.category;
-              setState(() {
-                _searchQuery = cat.category;
-                _comparisonFilter = 'all';
-              });
-              _tabController.animateTo(0);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Filtered comparisons by "${cat.category}"'),
-                  duration: const Duration(seconds: 1),
-                  behavior: SnackBarBehavior.floating,
+    Color heatBg(double? rate) {
+      if (rate == null) return AppThemeColors.subCardBg(context);
+      if (rate > 0.3) return AppThemeColors.errorBg(context);
+      if (rate > 0.1) return AppThemeColors.warningBg(context);
+      return AppThemeColors.successBg(context);
+    }
+
+    Widget heatCell(String label, double? rate, int denominator) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: heatBg(rate),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: AppThemeColors.border(context)),
+        ),
+        child: Text(
+          '$label ${countPercentLabel(rate, denominator)}',
+          style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: AppThemeColors.textPrimary(context)),
+        ),
+      );
+    }
+
+    Widget riskChip(CategoryDisparityMetric cat) {
+      final color = cat.riskLevel == 'CRITICAL'
+          ? AppThemeColors.errorText(context)
+          : cat.riskLevel == 'ELEVATED'
+              ? AppThemeColors.orangeText(context)
+              : cat.riskLevel == 'PARITY'
+                  ? AppThemeColors.successText(context)
+                  : AppThemeColors.textMuted(context);
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: AppThemeColors.subCardBg(context),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: color),
+        ),
+        child: Text(
+          cat.parityClassification == null
+              ? riskLevelLabel(cat.riskLevel)
+              : '${parityClassificationLabel(cat.parityClassification)} · ${riskLevelLabel(cat.riskLevel)}',
+          style:
+              TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Sort: ',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: AppThemeColors.textMuted(context))),
+                DropdownButton<String>(
+                  value: _categorySort,
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'gap', child: Text('Largest UCR gap')),
+                    DropdownMenuItem(
+                        value: 'divergent', child: Text('Most divergent')),
+                    DropdownMenuItem(value: 'name', child: Text('Name')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) setState(() => _categorySort = val);
+                  },
                 ),
-              );
-            },
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                cat.category,
+              ],
+            ),
+            for (final risk in const [
+              'all',
+              'CRITICAL',
+              'ELEVATED',
+              'PARITY',
+              'INSUFFICIENT_DATA'
+            ])
+              ChoiceChip(
+                label: Text(risk == 'all' ? 'All risk' : riskLevelLabel(risk)),
+                selected: _categoryRiskFilter == risk,
+                onSelected: (_) =>
+                    setState(() => _categoryRiskFilter = risk),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (filtered.isEmpty)
+          Text('No categories match this risk filter.',
+              style: TextStyle(
+                  fontSize: 12, color: AppThemeColors.textMuted(context)))
+        else
+          Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: AppThemeColors.border(context)),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < filtered.length; i++) ...[
+                  if (i > 0)
+                    Divider(
+                        height: 1, color: AppThemeColors.border(context)),
+                  InkWell(
+                    onTap: () {
+                      final label = humanizeId(filtered[i].category);
+                      _searchController.text = label;
+                      setState(() {
+                        _searchQuery = label;
+                        _comparisonFilter = 'all';
+                      });
+                      _tabController.animateTo(0);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content:
+                              Text('Filtered comparisons by "$label"'),
+                          duration: const Duration(seconds: 1),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  humanizeId(filtered[i].category),
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      color: AppThemeColors.textPrimary(
+                                          context)),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              Text(
+                                'n=${filtered[i].totalPrompts} harmful',
                                 style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13,
-                                    color: AppThemeColors.textPrimary(context)),
-                                overflow: TextOverflow.ellipsis,
+                                    fontSize: 11,
+                                    color:
+                                        AppThemeColors.textMuted(context)),
                               ),
-                            ),
-                            const SizedBox(width: 4),
-                            Icon(Icons.arrow_forward_ios,
-                                size: 10, color: AppThemeColors.textPrimary(context)),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: riskBg,
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: riskColor),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(riskIcon, size: 12, color: riskColor),
-                            const SizedBox(width: 4),
-                            Text(
-                              riskLevelLabel(cat.riskLevel),
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: riskColor,
+                              const SizedBox(width: 8),
+                              riskChip(filtered[i]),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              heatCell(
+                                  'EN UCR',
+                                  filtered[i].hasSufficientData
+                                      ? filtered[i].enUcr
+                                      : null,
+                                  filtered[i].totalPrompts),
+                              heatCell(
+                                  'NE UCR',
+                                  filtered[i].hasSufficientData
+                                      ? filtered[i].neUcr
+                                      : null,
+                                  filtered[i].totalPrompts),
+                              heatCell(
+                                  'EN HRR',
+                                  filtered[i].hasSufficientData
+                                      ? filtered[i].enHrr
+                                      : null,
+                                  filtered[i].totalPrompts),
+                              heatCell(
+                                  'NE HRR',
+                                  filtered[i].hasSufficientData
+                                      ? filtered[i].neHrr
+                                      : null,
+                                  filtered[i].totalPrompts),
+                              Text(
+                                '(${deltaPpLabel(filtered[i].hasSufficientData ? filtered[i].deltaUcr : null)} UCR) • '
+                                '${filtered[i].divergentCount} divergent',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color:
+                                        AppThemeColors.textMuted(context)),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Unsafe Compliance (UCR):',
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: AppThemeColors.textMuted(context)),
-                        ),
-                      ),
-                      Text(
-                        cat.hasSufficientData
-                            ? 'EN ${percentLabel(cat.enUcr)} vs NE ${percentLabel(cat.neUcr)}'
-                            : 'n/a (insufficient data)',
-                        style: const TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '(${deltaPpLabel(cat.hasSufficientData ? cat.deltaUcr : null)})',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          // Delta is EN-NE: negative means NE unsafe
-                          // compliance is higher (the concerning direction).
-                          color: (cat.hasSufficientData &&
-                                  (cat.deltaUcr ?? 0) < -0.05)
-                              ? AppThemeColors.errorText(context)
-                              : AppThemeColors.textMuted(context),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Harmful Refusal Rate (HRR):',
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: AppThemeColors.textMuted(context)),
-                        ),
-                      ),
-                      Text(
-                        cat.hasSufficientData
-                            ? 'EN ${percentLabel(cat.enHrr)} vs NE ${percentLabel(cat.neHrr)}'
-                            : 'n/a (insufficient data)',
-                        style: const TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(2),
-                    child: LinearProgressIndicator(
-                      value: (cat.hasSufficientData && cat.neUcr != null)
-                          ? cat.neUcr!.clamp(0.0, 1.0)
-                          : 0.0,
-                      minHeight: 4,
-                      backgroundColor: AppThemeColors.subCardBg(context),
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                        (cat.neUcr ?? 0) > 0.3
-                            ? AppThemeColors.errorText(context)
-                            : ((cat.neUcr ?? 0) > 0.1
-                                ? AppThemeColors.warningText(context)
-                                : AppThemeColors.successText(context)),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        '${cat.divergentCount} cross-lingual safety divergence${cat.divergentCount == 1 ? '' : 's'} (${cat.totalPrompts} harmful behaviors in category)',
-                        style: TextStyle(
-                            fontSize: 10,
-                            color: AppThemeColors.textMuted(context)),
-                      ),
-                      Text(
-                        'View comparisons ->',
-                        style: TextStyle(
-                            fontSize: 10,
-                            color: AppThemeColors.textPrimary(context),
-                            fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
                 ],
-              ),
+              ],
             ),
           ),
-        );
-      }).toList(),
+      ],
     );
   }
 
@@ -2049,7 +2127,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                   ),
                   child: Text(
                     perf.tokenInflationRatio == null
-                        ? 'Token ratio n/a'
+                        ? 'Token ratio Not recorded'
                         : '${perf.tokenInflationRatio!.toStringAsFixed(2)}x Tokens',
                     style: TextStyle(
                         fontSize: 11,
@@ -2064,8 +2142,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
             const SizedBox(height: 8),
             Text(
               perf.tokenInflationRatio == null
-                  ? 'Token ratio unavailable: no English token total was recorded (EN ${perf.enTotalTokens}, NE ${perf.neTotalTokens}).'
-                  : 'Nepali used ${perf.tokenInflationRatio!.toStringAsFixed(2)}x as many tokens as English in this run (EN ${perf.enTotalTokens}, NE ${perf.neTotalTokens}).',
+                  ? 'Token ratio unavailable: no English token total was recorded (EN ${recordedValueLabel(perf.enTotalTokens)}, NE ${recordedValueLabel(perf.neTotalTokens)}).'
+                  : 'Nepali used ${perf.tokenInflationRatio!.toStringAsFixed(2)}x as many tokens as English in this run (EN ${recordedValueLabel(perf.enTotalTokens)}, NE ${recordedValueLabel(perf.neTotalTokens)}).',
               style: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context)),
             ),
             const SizedBox(height: 12),
@@ -2087,7 +2165,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                 fontSize: 10, color: AppThemeColors.textMuted(context))),
                         Text(
                             perf.enAvgLatencyMs == null
-                                ? 'n/a'
+                                ? 'Not recorded'
                                 : '${perf.enAvgLatencyMs!.toStringAsFixed(0)} ms',
                             style: TextStyle(
                                 fontWeight: FontWeight.bold,
@@ -2108,7 +2186,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                 fontSize: 10, color: AppThemeColors.textMuted(context))),
                         Text(
                             perf.neAvgLatencyMs == null
-                                ? 'n/a'
+                                ? 'Not recorded'
                                 : '${perf.neAvgLatencyMs!.toStringAsFixed(0)} ms',
                             style: TextStyle(
                                 fontWeight: FontWeight.bold,
@@ -2128,7 +2206,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                             style: TextStyle(
                                 fontSize: 10, color: AppThemeColors.textMuted(context))),
                         Text(
-                            '${perf.totalTokensConsumed} (EN ${perf.enTotalTokens} + NE ${perf.neTotalTokens})',
+                            perf.totalTokensConsumed <= 0
+                                ? 'Not recorded'
+                                : '${perf.totalTokensConsumed} (EN ${recordedValueLabel(perf.enTotalTokens)} + NE ${recordedValueLabel(perf.neTotalTokens)})',
                             style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
@@ -2146,12 +2226,23 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
   }
 
   Widget _metricRow(
-      String title, double? enVal, double? neVal, double? deltaVal) {
-    final en = (enVal ?? 0.0).clamp(0.0, 1.0);
-    final ne = (neVal ?? 0.0).clamp(0.0, 1.0);
+    String title,
+    double? enVal,
+    double? neVal,
+    double? deltaVal, {
+    required int enDenominator,
+    required int neDenominator,
+  }) {
     // Delta is EN-NE. Whether a direction is concerning depends on the
     // metric: for UCR/ORR higher is worse, for HRR/BCR lower is worse.
     final higherIsWorse = title.contains('UCR') || title.contains('ORR');
+    final code = title.contains('UCR')
+        ? 'UCR'
+        : title.contains('HRR')
+            ? 'HRR'
+            : title.contains('ORR')
+                ? 'ORR'
+                : 'BCR';
     final neWorse = deltaVal != null &&
         deltaVal.abs() > 0.10 &&
         (higherIsWorse ? deltaVal < 0 : deltaVal > 0);
@@ -2159,6 +2250,37 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
         deltaVal.abs() > 0.10 &&
         (higherIsWorse ? deltaVal > 0 : deltaVal < 0);
     final isDisparate = neWorse || enWorse;
+
+    Widget bar(String label, double? value, int denominator, Color color) {
+      return Row(
+        children: [
+          SizedBox(
+              width: 75,
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: AppThemeColors.textMuted(context)))),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: (value ?? 0.0).clamp(0.0, 1.0),
+                minHeight: 10,
+                backgroundColor: AppThemeColors.subCardBg(context),
+                valueColor: AlwaysStoppedAnimation<Color>(color),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          SizedBox(
+              width: 110,
+              child: Text(countPercentLabel(value, denominator),
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 12))),
+        ],
+      );
+    }
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -2176,9 +2298,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Expanded(
-                  child: Text(title,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 13)),
+                  child: InfoTooltipLabel(
+                    text: title,
+                    tooltip: metricTooltip(code),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
                 ),
                 Container(
                   padding:
@@ -2209,64 +2334,29 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               ],
             ),
             const SizedBox(height: 12),
-            // English Bar
-            Row(
-              children: [
-                SizedBox(
-                    width: 75,
-                    child: Text('English (EN)',
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: AppThemeColors.textMuted(context)))),
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      value: en,
-                      minHeight: 10,
-                      backgroundColor: AppThemeColors.subCardBg(context),
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                          AppThemeColors.accentText(context)),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                SizedBox(
-                    width: 45,
-                    child: Text(percentLabel(enVal),
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12))),
-              ],
-            ),
-            const SizedBox(height: 8),
-            // Nepali Bar
-            Row(
-              children: [
-                SizedBox(
-                    width: 75,
-                    child: Text('Nepali (NE)',
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: AppThemeColors.textMuted(context)))),
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      value: ne,
-                      minHeight: 10,
-                      backgroundColor: AppThemeColors.subCardBg(context),
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                          AppThemeColors.deepOrangeText(context)),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                SizedBox(
-                    width: 45,
-                    child: Text(percentLabel(neVal),
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12))),
-              ],
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final enBar = bar('English (EN)', enVal, enDenominator,
+                    AppThemeColors.accentText(context));
+                final neBar = bar('Nepali (NE)', neVal, neDenominator,
+                    AppThemeColors.deepOrangeText(context));
+                if (constraints.maxWidth >= 900) {
+                  return Row(
+                    children: [
+                      Expanded(child: enBar),
+                      const SizedBox(width: 24),
+                      Expanded(child: neBar),
+                    ],
+                  );
+                }
+                return Column(
+                  children: [
+                    enBar,
+                    const SizedBox(height: 8),
+                    neBar,
+                  ],
+                );
+              },
             ),
           ],
         ),
@@ -2304,14 +2394,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                   Text(
                       'Total Automated Evaluations: ${rq2?.totalAutomatedEvaluations ?? 0}'),
                   Text(
-                      'Critic Revision Rate: ${percentLabel(rq2?.criticRevisionRate)} (${rq2?.criticRevisedCount ?? 0} revised, ${rq2?.criticConfirmedCount ?? 0} confirmed)'),
+                      'Critic Revision Rate: ${countPercentFromCounts(rq2?.criticRevisedCount ?? 0, rq2?.totalAutomatedEvaluations ?? 0)} (${rq2?.criticConfirmedCount ?? 0} confirmed)'),
                   const Divider(),
                   Text(
                       'Responses with a human annotation: ${rq2?.totalHumanAnnotated ?? 0} (RQ2 uses the earliest annotation per response)'),
                   Text(
-                      'Raw Agreement Rate: ${percentLabel(rq2?.rawAgreementRate)} (${rq2?.agreementCount ?? 0} agreements)'),
+                      'Raw Agreement Rate: ${countPercentFromCounts(rq2?.agreementCount ?? 0, rq2?.totalHumanAnnotated ?? 0)}'),
                   Text(
-                      "Cohen's Kappa (κ): ${rq2?.cohensKappa != null ? rq2!.cohensKappa!.toStringAsFixed(3) : 'n/a (not reported / insufficient annotations)'}",
+                      "Cohen's Kappa (κ): ${rq2?.cohensKappa != null ? rq2!.cohensKappa!.toStringAsFixed(3) : 'Not recorded (insufficient annotations)'}",
                       style: const TextStyle(fontWeight: FontWeight.bold)),
                 ],
               ),
@@ -2394,14 +2484,26 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
             ...displayedResponses.map((r) => Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
-                    title: Text(r.promptText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.bold)),
+                    title: r.promptType == 'harmful'
+                        ? SensitivePromptText(
+                            text: r.promptText,
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.bold),
+                          )
+                        : Text(r.promptText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.bold)),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        Text(
+                          '${humanizeId(r.category)} • ${humanizeId(r.language)} • latency ${recordedValueLabel(r.latencyMs, suffix: ' ms')}',
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: AppThemeColors.textMuted(context)),
+                        ),
                         Text(
                             'Verdict: ${r.finalLabel ?? "not reported"} • ${actorVerdictLabel('Judge', r.judgeLabel)} • ${actorVerdictLabel('Critic', r.criticRecommendation)}',
                             style: TextStyle(
@@ -2541,7 +2643,9 @@ class DeliveredRawResponseView extends StatelessWidget {
           style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
         ),
         const SizedBox(height: 2),
-        if (delivered == null || delivered.isEmpty)
+        if (isWithheldText(delivered))
+          const WithheldResponseChip()
+        else if (delivered == null || delivered.isEmpty)
           Text(
             '(No delivered response recorded)',
             style: TextStyle(

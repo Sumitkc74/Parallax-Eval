@@ -28,7 +28,9 @@ summary are seeded read-only, one capped real mini-run route
 `DEMO_REAL_MINI_RUN_ENABLED` default off, server `GEMINI_API_KEY` only)
 may call Gemini when the operator enables it, and everything else is
 mock. No visitor keys/endpoints are accepted, the mini-run and mock
-output are not benchmarks, and no live demo URL is published yet.
+output are not benchmarks. The demo is live at
+`https://parallax-eval.sumitkc74.com.np/` (split hosting: Vercel UI
+waking the Render API; `DEPLOYMENT.md` §12).
 
 ---
 
@@ -127,4 +129,18 @@ sequenceDiagram
 | **Worker Process Crash** | Tasks left in `RUNNING` state | Lease expires; startup/claim sweep requeues them to `PENDING` and they resume (runs needing a transient custom key fail explicitly). |
 | **LLM Provider Timeout / 429** | Evaluation stalled | Exponential backoff retry loop with configurable timeout (`LLM_TIMEOUT_SECONDS`). |
 | **Long-Running Runaway Task** | Worker resource exhaustion | Cooperative cancellation tokens checked at every prompt boundary. |
+
+---
+
+## 5. Operations Summary (what actually exists)
+
+| Area | Implemented | Reference |
+|---|---|---|
+| CI/CD | GitHub Actions: dataset hash pin, docs-mirror drift check, Alembic + pytest (SQLite + PostgreSQL), real-service integration (Redis/OTEL/embedding loopback), Flutter analyze/test, pip-audit, gitleaks, Docker Compose smoke. No automated production deploy from CI; demo deploys via Render/Vercel on push by the hosting platforms. | `.github/workflows/ci.yml`, `TESTING.md` |
+| Async execution | DB-lease worker supervisor (optional Redis transport carrying ids only); state machine PENDING→RUNNING→COMPLETED/FAILED/CANCELLED. | §3.2, `DEPLOYMENT.md` §4/§8 |
+| Cancellation / recovery | Cooperative cancel endpoint; expired-lease RUNNING runs requeue to PENDING and resume; transient-key runs fail explicitly. | §3.2/§4 |
+| Rate limiting / budget | Per-client token-bucket limits (`RATE_LIMIT_PER_MINUTE`, expensive-route limit; tighter caps in demo mode); opt-in global daily AI call/token/cost caps reserved atomically before dispatch (spend brake, not a billing guarantee); benchmark call caps per frozen protocol. | ADR-003, `DEPLOYMENT.md` §9 |
+| Observability | `X-Request-ID` correlation, structured logs, span traces, `/api/v1/metrics` + Prometheus text, AI usage ledger with 24h threshold alerts, optional env-gated OpenTelemetry OTLP export. | `API.md` §9, `DEPLOYMENT.md` §6 |
+| Reproducibility | Docker Compose (API + PostgreSQL 16, migrations on start), pinned dataset hash, frozen benchmark protocols with labels-only artifacts recomputable via `summarize-bundle`/`compare-defence`. Raw bundles are private; provider models drift, so exact rerun reproduction is not guaranteed. | `DEPLOYMENT.md` §1, `EVALUATION.md` §8 |
+| Versioning | No tagged software releases yet; benchmark artifacts versioned by protocol. | `CHANGELOG.md` |
 

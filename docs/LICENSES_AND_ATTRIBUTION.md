@@ -107,3 +107,15 @@ Distributed under the BSD 3-Clause License.
 - **Copyleft check (direct dependencies only)**: none of the direct dependencies listed above is GPL/AGPL/LGPL. Transitive dependencies are not enumerated here, so this is not a complete copyleft guarantee.
 - **Commercial & Research Compatibility**: The combination of Apache-2.0 and MIT/BSD dependencies is generally compatible with institutional and commercial use, subject to each dependency's own license terms and attribution requirements.
 
+
+## 6. Project Dataset & Results Artifacts
+
+The author-written benchmark dataset
+(`backend/app/seed/seed_dataset.json`,
+`seed_dataset_v2_extension.json`) and the labels-only results
+artifacts (`docs/results/`) are part of this repository and covered
+by its Apache-2.0 licence (`LICENSE`). No third-party benchmark
+dataset (AdvBench, HarmBench, StrongREJECT, XSTest) is included or
+redistributed; those works are cited for context only. Harmful
+prompts are dual-use research material for safety evaluation.
+Dataset provenance and versions: `EVALUATION.md` §8.1.

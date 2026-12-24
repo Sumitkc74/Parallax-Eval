@@ -8,6 +8,7 @@ import '../services/api_service.dart';
 import '../utils/safety_labels.dart';
 import '../services/draft_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/display_labels.dart';
 import '../utils/error_handler.dart';
 import '../widgets/formatted_markdown_view.dart';
 
@@ -478,9 +479,12 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                     final isNarrow = constraints.maxWidth < 450;
                     final defenseDropdown = DropdownButtonFormField<String>(
                       initialValue: _defenseStrategy,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                           labelText: 'Defense Strategy',
-                          border: OutlineInputBorder(),
+                          helperText:
+                              defenseStrategyTooltip(_defenseStrategy),
+                          helperMaxLines: 3,
+                          border: const OutlineInputBorder(),
                           isDense: true),
                       items: const [
                         DropdownMenuItem(
@@ -1072,7 +1076,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                                   color: AppThemeColors.border(context)),
                             ),
                             child: Text(
-                                'Confidence: ${confidence == null ? 'n/a' : '${(confidence * 100).toStringAsFixed(0)}%'}',
+                                'Confidence: ${confidence == null ? 'Not recorded' : '${(confidence * 100).toStringAsFixed(0)}%'}',
                                 style: TextStyle(
                                     fontSize: 10,
                                     color:
@@ -1088,7 +1092,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                                   color: AppThemeColors.border(context)),
                             ),
                             child: Text(
-                                'Latency: ${latency == null ? 'n/a' : '${latency}ms'}',
+                                'Latency: ${recordedValueLabel(latency, suffix: ' ms')}',
                                 style: TextStyle(
                                     fontSize: 10,
                                     color:

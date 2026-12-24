@@ -11,10 +11,9 @@ If you are using the hosted **public demo** (`PUBLIC_DEMO_MODE`), this
 section overrides any conflicting statement below:
 
 - **Mixed real + mock, labelled by kind.** Precomputed real benchmark
-  results (v2: 200 labels, retired Mistral judge; v1: 80 labels) are
-  shown read-only as labels/metrics only, with raw responses withheld;
-  a GLM-judge baseline is summary numbers only (HRR EN/NE 0.84,
-  delta 0, p=1.0; owner-reported, no labels artifact). A capped real
+  results (GLM defence 200 labels, GLM baseline 200, retired-judge
+  v2 200, v1 80) are shown read-only as labels/metrics only, with
+  raw responses withheld. A capped real
   mini-run (`POST /api/v1/demo/real-mini-run`, fixed 8 dataset
   prompts, `gemini-3.5-flash-lite` as both target and judge with
   same-model judging disclosed, critic off, 16 AI calls/run, 256 max

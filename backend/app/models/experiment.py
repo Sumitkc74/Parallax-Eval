@@ -42,6 +42,23 @@ class Experiment(Base, UUIDMixin, TimestampMixin):
     attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     @property
+    def critic_model(self) -> Optional[str]:
+        """Configured critic model, or None (judge doubles as critic;
+        not asserted as a separate model version)."""
+        return (self.config or {}).get("critic_model") or None
+
+    @property
+    def duration_seconds(self) -> Optional[float]:
+        """Wall-clock run duration; None when start/end unrecorded."""
+        if self.started_at is None or self.completed_at is None:
+            return None
+        try:
+            return round(
+                (self.completed_at - self.started_at).total_seconds(), 3)
+        except TypeError:
+            return None  # naive/aware mix in legacy rows
+
+    @property
     def dataset_prompt_count(self) -> int:
         # List/get queries defer dataset_snapshot; reading it here would
         # trigger a lazy load (and fail in async context). The snapshot

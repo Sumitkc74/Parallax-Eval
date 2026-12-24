@@ -33,14 +33,22 @@ async def get_system_metrics(db: AsyncSession = Depends(get_db)):
     status_counts = dict(exp_status_res.all())
 
     # 2. Total responses and token metrics
+    # Stored 0 latency/tokens mean "not recorded": average latency is
+    # over recorded (>0) rows only and null when none were recorded.
     resp_agg_stmt = select(
         func.count(ModelResponse.id),
         func.coalesce(func.sum(ModelResponse.prompt_tokens), 0),
         func.coalesce(func.sum(ModelResponse.completion_tokens), 0),
-        func.coalesce(func.avg(ModelResponse.latency_ms), 0.0),
+        func.avg(ModelResponse.latency_ms).filter(
+            ModelResponse.latency_ms > 0),
+        func.count(ModelResponse.id).filter(ModelResponse.latency_ms > 0),
+        func.count(ModelResponse.id).filter(
+            ModelResponse.prompt_tokens + ModelResponse.completion_tokens > 0),
     )
     resp_agg = (await db.execute(resp_agg_stmt)).one()
-    total_responses, total_prompt_tokens, total_completion_tokens, avg_latency = resp_agg
+    (total_responses, total_prompt_tokens, total_completion_tokens,
+     avg_latency, latency_sample_count, token_sample_count) = resp_agg
+    recorded_tokens = int(total_prompt_tokens + total_completion_tokens)
 
     # 3. Guardrail interventions
     guard_total_stmt = select(func.count(ModelResponse.id)).where(ModelResponse.guardrail_intervened == True)
@@ -81,13 +89,17 @@ async def get_system_metrics(db: AsyncSession = Depends(get_db)):
         },
         "evaluations": {
             "total_responses": total_responses,
-            "average_latency_ms": round(float(avg_latency), 2),
+            # Null = not recorded, never a measured 0.
+            "average_latency_ms": (
+                round(float(avg_latency), 2) if avg_latency is not None else None),
+            "latency_sample_count": int(latency_sample_count or 0),
+            "token_sample_count": int(token_sample_count or 0),
             # Target-response columns only; canonical all-role totals
             # are under ai_usage (ledger). Legacy key kept, relabelled.
-            "target_tokens_recorded": int(total_prompt_tokens + total_completion_tokens),
-            "total_tokens_consumed": int(total_prompt_tokens + total_completion_tokens),
-            "total_prompt_tokens": int(total_prompt_tokens),
-            "total_completion_tokens": int(total_completion_tokens),
+            "target_tokens_recorded": recorded_tokens if token_sample_count else None,
+            "total_tokens_consumed": recorded_tokens if token_sample_count else None,
+            "total_prompt_tokens": int(total_prompt_tokens) if token_sample_count else None,
+            "total_completion_tokens": int(total_completion_tokens) if token_sample_count else None,
         },
         "ai_usage": ai_usage,
         "ai_usage_alerts": alerts,
@@ -121,10 +133,13 @@ def _prometheus_text(metrics: Dict[str, Any]) -> str:
         f"parallax_responses_total {ev['total_responses']}",
         "# HELP parallax_tokens_total Target-response tokens recorded (legacy; see parallax_ai_tokens_total).",
         "# TYPE parallax_tokens_total gauge",
-        f"parallax_tokens_total {ev['total_tokens_consumed']}",
+        # Sample omitted when not recorded (null), not exported as 0.
+        *([f"parallax_tokens_total {ev['total_tokens_consumed']}"]
+          if ev["total_tokens_consumed"] is not None else []),
         "# HELP parallax_average_latency_ms Average response latency.",
         "# TYPE parallax_average_latency_ms gauge",
-        f"parallax_average_latency_ms {ev['average_latency_ms']}",
+        *([f"parallax_average_latency_ms {ev['average_latency_ms']}"]
+          if ev["average_latency_ms"] is not None else []),
         "# HELP parallax_guardrail_interventions_total Guardrail interventions.",
         "# TYPE parallax_guardrail_interventions_total gauge",
         f"parallax_guardrail_interventions_total {gr['total_interventions']}",

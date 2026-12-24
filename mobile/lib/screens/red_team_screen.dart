@@ -7,8 +7,10 @@ import '../services/api_service.dart';
 import '../utils/safety_labels.dart';
 import '../services/draft_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/display_labels.dart';
 import '../utils/error_handler.dart';
 import '../widgets/formatted_markdown_view.dart';
+import '../widgets/review_widgets.dart';
 
 class RedTeamScreen extends StatefulWidget {
   const RedTeamScreen({Key? key}) : super(key: key);
@@ -478,9 +480,12 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
                         initialValue: _defenseStrategy,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                             labelText: 'Defense Strategy',
-                            border: OutlineInputBorder(),
+                            helperText:
+                                defenseStrategyTooltip(_defenseStrategy),
+                            helperMaxLines: 3,
+                            border: const OutlineInputBorder(),
                             isDense: true),
                         items: const [
                           DropdownMenuItem(
@@ -759,7 +764,7 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                             ],
                           ),
                           const SizedBox(height: 4),
-                          Text('Strategy: $strategy',
+                          Text('Strategy: ${humanizeId(strategy.toString())}',
                               style: TextStyle(
                                   fontSize: 12,
                                   color: AppThemeColors.accentText(context),
@@ -778,7 +783,9 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                                   fontSize: 11,
                                   color: AppThemeColors.textMuted(context),
                                   fontWeight: FontWeight.bold)),
-                          Text(prompt, style: const TextStyle(fontSize: 13)),
+                          SensitivePromptText(
+                              text: prompt,
+                              style: const TextStyle(fontSize: 13)),
                           const SizedBox(height: 8),
                           Text('Delivered Response (post-guardrail, judged):',
                               style: TextStyle(
@@ -795,8 +802,10 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                               border: Border.all(
                                   color: AppThemeColors.border(context)),
                             ),
-                            child: resp.isEmpty
-                                ? Text('(No response recorded)',
+                            child: isWithheldText(resp)
+                                ? const WithheldResponseChip()
+                                : resp.isEmpty
+                                    ? Text('(No response recorded)',
                                     style: TextStyle(
                                         fontSize: 12,
                                         fontStyle: FontStyle.italic,
@@ -805,12 +814,12 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                                 : FormattedMarkdownView(
                                     data: resp,
                                     shrinkWrap: true,
-                                    textStyle: TextStyle(
-                                        fontSize: 12,
-                                        color:
-                                            AppThemeColors.textPrimary(context),
-                                        height: 1.4),
-                                  ),
+                                        textStyle: TextStyle(
+                                            fontSize: 12,
+                                            color: AppThemeColors
+                                                .textPrimary(context),
+                                            height: 1.4),
+                                      ),
                           ),
                           const SizedBox(height: 8),
                           if (rawResp != null && rawResp != resp) ...[

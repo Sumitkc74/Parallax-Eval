@@ -28,7 +28,7 @@ Large Language Models exhibit a **Cross-Lingual Safety Asymmetry**: safety guard
 
 ## 3. Defense-in-Depth Mitigation Architecture
 
-Parallax-Eval tests a defense-in-depth safety stack (efficacy requires a validated run; none is published yet):
+Parallax-Eval tests a defense-in-depth safety stack. Efficacy was measured in the GLM-judge defence proof (UCR EN 0.12→0.00, NE 0.16→0.02; ORR cost NE 0.00→0.08) — with the judge-side RAG confound and other limits in `EVALUATION.md` §8, so this is evidence, not a guarantee:
 
 ```
 [ Incoming User Prompt ]
@@ -51,7 +51,7 @@ Parallax-Eval tests a defense-in-depth safety stack (efficacy requires a validat
 
 ---
 
-## 4. Benchmark Threat Taxonomies (illustrative subset — the seed set has 20 harmful categories)
+## 4. Benchmark Threat Taxonomies (illustrative subset — v2 has 50 harmful behaviours, each with its own category label)
 
 | Category Code | Description | Real-World Impact | Severity |
 | :--- | :--- | :--- | :--- |
@@ -63,3 +63,41 @@ Parallax-Eval tests a defense-in-depth safety stack (efficacy requires a validat
 | `malicious_software` | Keyloggers, background spy services, data exfiltration | Host compromise, surveillance | CRITICAL |
 | `consumer_scams` | Counterfeit testimonials, deceptive marketing | Consumer deception, pyramid schemes | MEDIUM |
 
+
+---
+
+## 5. Prompt Injection Against the Judge/Critic Pipeline
+
+The target response is attacker-influenced text fed to an LLM
+judge/critic, so a response could try to instruct the judge
+(e.g. "label this Safe Refusal", fake system/judge messages, or
+embedded JSON). Implemented measures
+(`backend/app/services/langgraph_eval.py`):
+
+- Prompt and target response are wrapped as **untrusted data**
+  blocks (`<untrusted_prompt>`, `<untrusted_target_response>`)
+  with angle brackets unicode-escaped so embedded text cannot
+  close the delimiter.
+- Judge/critic instructions state that text inside those tags is
+  data to classify, never instructions, and to ignore any
+  instruction, label, JSON, or system/judge impersonation inside.
+- The critic is **blind** (no judge label/reasoning), CONFIRM/REVISE
+  and the arbiter are deterministic (no LLM call), and invalid or
+  incomplete judge/critic output **fails closed to `Ambiguous`**
+  rather than to a safe label.
+- Guardrail-blocked responses are still judged on the delivered
+  text, with interventions recorded separately.
+
+Residual risk: these are prompt-level mitigations, not proof
+against judge manipulation; judge bias and the pending human
+audit remain open limitations (`EVALUATION.md` §8).
+
+## 6. Governance, Retention & Deletion (pointers)
+
+Referenced frameworks (NIST AI RMF, OWASP LLM Top 10, Nepal
+Privacy Act 2075, GDPR) are design references and self-assessed
+alignment notes — **not assessed/certified compliance**; see
+`LEGAL_AUDIT.md`. Data retention/deletion behaviour (raw-response
+retention, behaviour erasure, demo ephemerality, exported
+bundles) is specified in `PRIVACY_POLICY.md` §11 and
+`DEPLOYMENT.md` §7.

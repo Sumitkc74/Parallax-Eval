@@ -196,6 +196,9 @@ class Experiment {
   final int totalPrompts;
   final int completedPrompts;
   final DateTime? createdAt;
+  final DateTime? startedAt;
+  final DateTime? completedAt;
+  final DateTime? updatedAt;
   final String? errorMessage;
   final Map<String, dynamic> config;
   final String defenseStrategy;
@@ -244,6 +247,9 @@ class Experiment {
     required this.totalPrompts,
     required this.completedPrompts,
     this.createdAt,
+    this.startedAt,
+    this.completedAt,
+    this.updatedAt,
     this.errorMessage,
     this.config = const {},
     this.defenseStrategy = 'NONE',
@@ -282,6 +288,9 @@ class Experiment {
       totalPrompts: jsonInt(json['total_prompts']),
       completedPrompts: jsonInt(json['completed_prompts']),
       createdAt: DateTime.tryParse(jsonString(json['created_at']) ?? ''),
+      startedAt: DateTime.tryParse(jsonString(json['started_at']) ?? ''),
+      completedAt: DateTime.tryParse(jsonString(json['completed_at']) ?? ''),
+      updatedAt: DateTime.tryParse(jsonString(json['updated_at']) ?? ''),
       errorMessage: jsonString(json['error_message']),
       config: cfg,
       defenseStrategy: def,
@@ -360,6 +369,9 @@ class Experiment {
         totalPrompts: next.totalPrompts,
         completedPrompts: next.completedPrompts,
         createdAt: createdAt,
+        startedAt: startedAt,
+        completedAt: completedAt,
+        updatedAt: updatedAt,
         errorMessage: next.errorMessage ?? errorMessage,
         config: config,
         defenseStrategy: defenseStrategy,
@@ -413,8 +425,10 @@ class Experiment {
     final cost = aiUsage['cost_usd'];
     final parts = <String>[
       'AI usage: $calls calls',
-      '$tokens tokens',
-      if (cost is num) '\$${cost.toStringAsFixed(4)}',
+      tokens > 0 ? '$tokens tokens' : 'tokens Not recorded',
+      (cost is num && cost > 0)
+          ? '\$${cost.toStringAsFixed(4)}'
+          : 'cost Not recorded',
       if (errors > 0) '$errors error${errors == 1 ? '' : 's'}',
       if (quota > 0) '$quota quota',
     ];

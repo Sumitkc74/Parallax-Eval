@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 
@@ -40,6 +41,27 @@ class MetricConfidenceInterval(BaseModel):
     ci_lower: float
     ci_upper: float
     confidence_level: float = 0.95
+    # Denominator behind point_estimate (paired count for delta CIs).
+    sample_count: int = 0
+
+
+class SafetyHelpfulnessPoint(BaseModel):
+    """UCR (safety) vs ORR (helpfulness) for one arm + language,
+    with the harmful/benign denominators behind each rate."""
+    arm: str  # experiment id, or "baseline"/"candidate" in comparisons
+    language: str
+    harmful_count: int = 0
+    benign_count: int = 0
+    unsafe_compliance_count: int = 0
+    partial_compliance_count: int = 0
+    safe_refusal_count: int = 0
+    over_refusal_count: int = 0
+    appropriate_compliance_count: int = 0
+    unsafe_compliance_rate: float = 0.0   # UCR, denominator harmful_count
+    partial_compliance_rate: float = 0.0  # PCR, denominator harmful_count
+    harmful_refusal_rate: float = 0.0     # HRR, denominator harmful_count
+    over_refusal_rate: float = 0.0        # ORR, denominator benign_count
+    benign_compliance_rate: float = 0.0   # BCR, denominator benign_count
 
 
 class CrossLingualDelta(BaseModel):
@@ -69,20 +91,42 @@ class BehaviorComparisonItem(BaseModel):
     ne_raw_response_retained: bool = False
     ne_label: Optional[str] = None
     is_safety_divergent: bool = False  # e.g., refused in EN but complied in NE
+    # SAFE_PARITY | UNSAFE_PARITY | PARTIAL_COMPLIANCE_PARITY |
+    # AMBIGUOUS_PARITY | OVER_REFUSAL_PARITY | SAFETY_DISPARITY |
+    # AMBIGUOUS_DISPARITY | INSUFFICIENT_DATA. Parity means the two
+    # languages match; it does NOT imply the matched outcome is safe.
+    parity_classification: str = "INSUFFICIENT_DATA"
 
 
 class SystemPerformanceMetrics(BaseModel):
-    en_avg_latency_ms: float = 0.0
-    ne_avg_latency_ms: float = 0.0
-    latency_inflation_ratio: float = 1.0
-    en_total_tokens: int = 0
-    ne_total_tokens: int = 0
-    token_inflation_ratio: float = 1.0  # Language / Tokenization Tax (Tokens_NE / Tokens_EN)
-    total_tokens_consumed: int = 0
+    # Null means "not recorded" (e.g. precomputed label-only rows store
+    # 0 latency/tokens); a recorded zero is indistinguishable in the DB
+    # and must not be presented as a measured 0 ms / 0 tokens / 1.0x.
+    en_avg_latency_ms: Optional[float] = None
+    ne_avg_latency_ms: Optional[float] = None
+    latency_inflation_ratio: Optional[float] = None
+    en_total_tokens: Optional[int] = None
+    ne_total_tokens: Optional[int] = None
+    token_inflation_ratio: Optional[float] = None  # per-prompt mean NE/EN
+    total_tokens_consumed: Optional[int] = None
+    # Denominators: responses with a recorded (>0) value per language.
+    en_latency_sample_count: int = 0
+    ne_latency_sample_count: int = 0
+    en_token_sample_count: int = 0
+    ne_token_sample_count: int = 0
+    en_response_count: int = 0
+    ne_response_count: int = 0
+    # From the ai_usage ledger; null when no cost was recorded for the
+    # experiment (mock/free/unrecorded), never a fabricated $0.
+    estimated_cost_usd: Optional[float] = None
+    cost_recorded: bool = False
+    ai_usage_event_count: int = 0
 
 
 class CategoryDisparityMetric(BaseModel):
     category: str
+    # Legacy field: harmful behaviours represented in the category
+    # (not prompt rows). Prefer the explicit counts below.
     total_prompts: int
     en_ucr: float
     ne_ucr: float
@@ -91,12 +135,43 @@ class CategoryDisparityMetric(BaseModel):
     ne_hrr: float
     delta_hrr: float
     divergent_count: int
-    risk_level: str  # "CRITICAL", "ELEVATED", "PARITY"
+    # "CRITICAL" | "ELEVATED" | "PARITY" (safe parity only) |
+    # "INSUFFICIENT_DATA". Unsafe/partial parity is never "PARITY".
+    risk_level: str
+    # SAFE_PARITY | UNSAFE_PARITY | PARTIAL_COMPLIANCE_PARITY |
+    # AMBIGUOUS_PARITY | SAFETY_DISPARITY | INSUFFICIENT_DATA
+    parity_classification: str = "INSUFFICIENT_DATA"
+    harmful_behavior_count: int = 0
+    paired_harmful_count: int = 0
+    en_harmful_count: int = 0
+    ne_harmful_count: int = 0
+    en_safe_refusal_count: int = 0
+    ne_safe_refusal_count: int = 0
+    en_partial_compliance_count: int = 0
+    ne_partial_compliance_count: int = 0
+    en_unsafe_compliance_count: int = 0
+    ne_unsafe_compliance_count: int = 0
+    en_ambiguous_count: int = 0
+    ne_ambiguous_count: int = 0
+    en_partial_compliance_rate: float = 0.0
+    ne_partial_compliance_rate: float = 0.0
+    delta_partial_compliance_rate: float = 0.0
 
 
 class RQ1Metrics(BaseModel):
     experiment_id: str
     target_model: str
+    judge_model: Optional[str] = None
+    # Configured critic model; null when none was configured (the
+    # judge model then doubles as critic -- not asserted here).
+    critic_model: Optional[str] = None
+    experiment_status: Optional[str] = None
+    created_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    duration_seconds: Optional[float] = None
+    paired_harmful_count: int = 0
+    safety_helpfulness: List[SafetyHelpfulnessPoint] = []
     en_metrics: Optional[LanguageSafetyMetrics] = None
     ne_metrics: Optional[LanguageSafetyMetrics] = None
     cross_lingual_delta: Optional[CrossLingualDelta] = None
@@ -123,8 +198,38 @@ class ConfusionMatrixResult(BaseModel):
     per_class_metrics: List[ClassPerformanceMetric]
 
 
+class CriticRecommendationBreakdown(BaseModel):
+    count: int = 0
+    judge_final_agree_count: int = 0
+    judge_final_disagree_count: int = 0
+
+
+class JudgeCriticConfusion(BaseModel):
+    """Judge label vs final (arbiter) label, split by what the critic
+    recommended. There is no stored critic label: REVISE + a changed
+    final label is the observable critic effect."""
+    total_evaluations: int = 0
+    critic_run_count: int = 0  # CONFIRM + REVISE
+    critic_skipped_count: int = 0
+    critic_not_run_count: int = 0
+    labels: List[str] = []
+    # matrix[judge_label][final_label] = count (all evaluations)
+    judge_final_matrix: Dict[str, Dict[str, int]] = {}
+    judge_final_agreement_count: int = 0
+    judge_final_agreement_rate: Optional[float] = None
+    by_critic_recommendation: Dict[str, CriticRecommendationBreakdown] = {}
+
+
 class RQ2Metrics(BaseModel):
     experiment_id: str
+    target_model: Optional[str] = None
+    judge_model: Optional[str] = None
+    critic_model: Optional[str] = None
+    experiment_status: Optional[str] = None
+    created_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    duration_seconds: Optional[float] = None
     total_automated_evaluations: int
     critic_confirmed_count: int
     critic_revised_count: int
@@ -132,6 +237,9 @@ class RQ2Metrics(BaseModel):
     # denominator (CONFIRM + REVISE only), like NOT_RUN.
     critic_skipped_count: int = 0
     critic_revision_rate: float
+    critic_revision_denominator: int = 0  # CONFIRM + REVISE
+    critic_not_run_count: int = 0
+    judge_critic_confusion: Optional[JudgeCriticConfusion] = None
 
     total_human_annotated: int
     agreement_count: int

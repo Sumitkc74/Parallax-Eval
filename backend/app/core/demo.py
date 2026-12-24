@@ -12,7 +12,8 @@ plus tight caps, not from a key. It is a MIXED demo:
   ``app.services.demo_real_mini``;
 * everything else stays mock: only the safe GET routes and capped
   mock POST routes below are reachable -- delete/update/custom/
-  seed/translate/clone/cancel/export/metrics/admin/docs are refused;
+  seed/translate/clone/cancel/raw-export/metrics/admin/docs are
+  refused (the labels/metrics-only redacted export is allowed);
 * custom endpoints and API keys in request bodies or headers are
   refused, never silently ignored or stored;
 * visitor-created model names are forced to ``mock-model`` and every
@@ -91,7 +92,9 @@ _SAFE_GET_PATTERNS = tuple(re.compile(p) for p in (
     r"^/(health|ready)$",
     r"^/api/v1/(health|ready)$",
     r"^/api/v1/behaviors(/taxonomy|/[^/]+)?$",
-    r"^/api/v1/experiments(/status|/[^/]+(/status|/results)?)?$",
+    # Redacted (labels/metrics-only) export is demo-safe; the raw
+    # /export/csv and DPO export stay blocked (default deny).
+    r"^/api/v1/experiments(/status|/[^/]+(/status|/results|/export/redacted\.(csv|json))?)?$",
     r"^/api/v1/evaluations/response/[^/]+$",
     r"^/api/v1/annotations/response/[^/]+$",
     r"^/api/v1/analytics/(compare|rq1/[^/]+|rq2/[^/]+|remediation/[^/]+)$",

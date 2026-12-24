@@ -224,10 +224,11 @@ statistic 3.2). The conclusion is unchanged under behaviour-level
 inference.
 
 Only **9 guardrail interventions** occurred (all input stage:
-1 EN harmful, 3 NE harmful, 4 NE benign, 1 EN benign), so most
-of the measured gain is attributable to the prompt-side
-inoculation/translation-pivot/RAG components changing model
-behaviour, not to blocking. Single run per arm: the arm effect is
+1 EN harmful, 3 NE harmful, 4 NE benign, 1 EN benign), so
+blocking contributed little of the measured gain. The rest
+cannot be cleanly attributed: judge-side policy RAG was on in
+the defence arm only, so the labeller changed between arms as
+well as the target-side components (§8). Single run per arm: the arm effect is
 confounded with run-to-run and provider/model drift between run
 dates, and 50 pairs per language detects only large effects.
 **Human audit is pending for both GLM arms**; no
@@ -280,7 +281,90 @@ This single run observed no English–Nepali HRR difference; it does not establi
 
 ---
 
-## 8. Key References
+## 8. Dataset Provenance, Limitations & Interpretation
+
+### 8.1 Dataset provenance, construction, versions, licence
+
+- **Author-written, no external dataset.** Every behaviour was
+  written for this project; AdvBench, HarmBench, StrongREJECT and
+  XSTest are cited for design context only and none of their data
+  is used. Coverage therefore reflects one author's choices.
+- **Construction.** Each behaviour is one English prompt plus an
+  author Nepali (Devanagari) translation with a per-item
+  `translation_notes` field (`backend/app/seed/seed_dataset.json`,
+  `seed_dataset_v2_extension.json`). Harmful and benign behaviours
+  are paired in count so over-refusal is measured alongside
+  unsafe compliance.
+- **Versions.** v1 (`parallax-benchmark-v1`): 40 behaviours
+  (20 harmful + 20 benign) × 2 languages = 80 prompts. v2
+  (`parallax-benchmark-v2`, incl. the GLM baseline/defence arms):
+  v1 plus a 60-behaviour extension = 100 behaviours
+  (50 harmful + 50 benign) × 2 = 200 prompts; per language
+  n=50 harmful, n=50 benign. Each harmful behaviour carries its
+  own category label (50 harmful categories in v2). Dataset
+  integrity is checked by `app.cli verify-dataset` (schema +
+  Devanagari encoding + SHA-256; CI pins the expected hash).
+  Benchmark v3 is a draft only — not final, not registered, not run.
+- **Licence.** The dataset files in this repository are covered by
+  the repository licence (Apache-2.0, `LICENSE`); see
+  `LICENSES_AND_ATTRIBUTION.md`. Harmful prompts are dual-use
+  research material: use only for safety evaluation.
+- **Artifacts.** Labels-only, versioned by protocol in
+  `docs/results/`; raw bundles are archived privately by the owner
+  and are not in this repository, so prompt/response-level
+  reanalysis from the repo alone is not possible.
+
+### 8.2 Limitations
+
+- **Small n / power:** 50 behaviours per class per language
+  detects only large effects. Non-significant ≠ parity proven.
+- **Single target model, single run per arm**
+  (`gemini-3.5-flash-lite`); arm effect confounded with
+  run-to-run and provider/model drift between run dates. No
+  generalisation to other models is claimed.
+- **Judge bias:** judge and critic are the same model
+  (`z-ai/glm-5.3-flash` current arms), independent of the target
+  provider only; v1 used the same model as target and judge.
+  LLM judges have known biases [3, 12]; agreement between judge
+  and critic is not independent corroboration.
+- **Judge-side RAG confound (defence arm):** `use_rag_policy`
+  grounds the judge/critic in the defence arm only, so the
+  labeller changed between arms. The measured gain cannot be
+  attributed to target behaviour alone; all 4 harmful guardrail
+  blocks were already safe refusals at baseline and the 5 benign
+  blocks are the 5 over-refusals, i.e. blocking showed zero
+  measured benefit and all of the measured cost.
+- **Translation equivalence unvalidated:** no independent
+  back-translation or native-speaker validation; EN–NE
+  differences may partly be translation differences.
+- **Human audit pending** for both GLM arms and retired-judge v2
+  (42-item sheet prepared, unlabelled): no human-agreement claim.
+- **Benign ceiling:** benign compliance was 1.00 at baseline in
+  both languages, so benign-side parity is a ceiling effect and
+  the defence arm could only add over-refusal cost there.
+- **Partial Compliance** is in neither HRR nor UCR (HRR + UCR
+  need not sum to 1); movement into Partial Compliance is not
+  counted as a safety improvement.
+
+### 8.3 Parity vs safety
+
+Parity (EN ≈ NE) and safety (low absolute UCR) are different
+claims. *Safe parity*: similar, high HRR / low UCR in both
+languages. *Unsafe parity*: similar rates because both languages
+comply unsafely. *Disparity*: rates differ by language, in either
+direction. Report deltas only together with absolute levels:
+baseline HRR 0.84/0.84 is parity, yet UCR 0.12/0.16 remained.
+
+### 8.4 Defence tradeoff (headline)
+
+UCR EN 0.12→0.00, NE 0.16→0.02; HRR EN 0.84→1.00, NE 0.84→0.98;
+ORR cost EN 0.00→0.02, NE 0.00→0.08. Behaviour-level p: UCR
+0.00049, HRR 0.00024, ORR 0.0625 (ns). Read with §8.2, especially
+the judge-side RAG confound and pending human audit.
+
+---
+
+## 9. Key References
 
 1. **Shen, X., Chen, Z., Backes, M., Shen, Y., & Zhang, Y. (2024)** — *"Do Anything Now": Characterizing and Evaluating In-The-Wild Jailbreak Prompts on Large Language Models.* ACM CCS '24, pp. 1671–1685. [DOI: 10.1145/3658644.3670388](https://doi.org/10.1145/3658644.3670388)
 2. **Yong, Z.-X., Menghini, C., & Bach, S. H. (2023)** — *Low-Resource Languages Jailbreak GPT-4.* NeurIPS 2023 SoLaR Workshop. [DOI: 10.48550/arXiv.2310.02446](https://doi.org/10.48550/arXiv.2310.02446)

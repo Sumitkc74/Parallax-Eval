@@ -177,6 +177,8 @@ class ExperimentRead(BaseModel):
     completed_prompts: int
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
+    duration_seconds: Optional[float] = None
+    critic_model: Optional[str] = None
     error_message: Optional[str] = None
     dataset_hash: Optional[str] = None
     dataset_prompt_count: int = 0
@@ -214,7 +216,9 @@ class ExperimentStatusRead(BaseModel):
     total_prompts: int
     completed_prompts: int
     error_message: Optional[str] = None
+    started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
+    duration_seconds: Optional[float] = None
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

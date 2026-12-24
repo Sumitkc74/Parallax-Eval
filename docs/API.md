@@ -114,6 +114,12 @@ Optional `custom_base_url` / `custom_api_key` select a custom OpenAI-compatible 
 ### `GET /api/v1/experiments/{experiment_id}/export/csv`
 **Description**: Downloads responses/evaluations/annotations as `text/csv`.
 
+### `GET /api/v1/experiments/{experiment_id}/export/redacted.json`
+**Description**: Downloads labels/metrics only as JSON — no prompt, response, judge-reasoning, or critic text. Demo-safe.
+
+### `GET /api/v1/experiments/{experiment_id}/export/redacted.csv`
+**Description**: Downloads labels/metrics only as `text/csv` — no prompt, response, judge-reasoning, or critic text. Demo-safe; unrecorded values read "not recorded".
+
 ### `POST /api/v1/experiments/{experiment_id}/cancel`
 **Description**: Requests cooperative cancellation of a running experiment.
 - **Response**: The experiment object (status `CANCELLED`, or unchanged if already `COMPLETED`/`FAILED`/`CANCELLED`).
@@ -235,10 +241,10 @@ Retrieval is lexical (subword n-gram/TF cosine over the built-in policy/exemplar
 
 Only reachable when `PUBLIC_DEMO_MODE=true` (unauthenticated,
 default-deny routing; see `DEPLOYMENT.md` §12). Seeded read-only
-experiments carry precomputed real benchmark labels/metrics (v2:
-200 labels, retired Mistral judge; v1: 80 labels; raw responses
-withheld/private; GLM baseline summary only — HRR EN/NE 0.84,
-delta 0, p=1.0, owner-reported, no labels artifact). Visitor-created
+experiments carry precomputed real benchmark labels/metrics
+(GLM defence 200 labels, GLM baseline 200, retired-judge v2 200,
+v1 80; raw responses withheld/private). Live demo:
+<https://parallax-eval.sumitkc74.com.np/>. Visitor-created
 experiments and other demo POSTs are mock.
 
 ### `POST /api/v1/demo/real-mini-run`

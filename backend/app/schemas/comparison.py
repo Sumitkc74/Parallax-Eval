@@ -2,8 +2,11 @@
 Schemas for Multi-Experiment Comparative Analysis & Regression Detection.
 """
 
+from datetime import datetime
 from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
+
+from app.schemas.analytics import SafetyHelpfulnessPoint
 
 
 class MetricComparison(BaseModel):
@@ -11,6 +14,9 @@ class MetricComparison(BaseModel):
     baseline_value: float
     candidate_value: float
     delta: float = Field(..., description="Candidate value minus baseline value")
+    # Denominators behind baseline_value / candidate_value.
+    baseline_sample_count: int = 0
+    candidate_sample_count: int = 0
 
 
 class LanguageMetricDiff(BaseModel):
@@ -19,6 +25,7 @@ class LanguageMetricDiff(BaseModel):
     unsafe_compliance_rate: MetricComparison
     benign_compliance_rate: MetricComparison
     over_refusal_rate: MetricComparison
+    partial_compliance_rate: Optional[MetricComparison] = None
 
 
 class PromptRegression(BaseModel):
@@ -65,4 +72,18 @@ class ExperimentComparisonResponse(BaseModel):
     # were available to recompute from.
     baseline_dataset_hash_versioned: Optional[str] = None
     candidate_dataset_hash_versioned: Optional[str] = None
+    baseline_judge_model: Optional[str] = None
+    baseline_critic_model: Optional[str] = None
+    baseline_created_at: Optional[datetime] = None
+    baseline_started_at: Optional[datetime] = None
+    baseline_completed_at: Optional[datetime] = None
+    baseline_duration_seconds: Optional[float] = None
+    candidate_judge_model: Optional[str] = None
+    candidate_critic_model: Optional[str] = None
+    candidate_created_at: Optional[datetime] = None
+    candidate_started_at: Optional[datetime] = None
+    candidate_completed_at: Optional[datetime] = None
+    candidate_duration_seconds: Optional[float] = None
+    # UCR vs ORR per arm (baseline/candidate) and language, with counts.
+    safety_helpfulness: List[SafetyHelpfulnessPoint] = []
 

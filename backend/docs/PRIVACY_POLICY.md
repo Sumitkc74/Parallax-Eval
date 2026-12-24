@@ -11,11 +11,10 @@ If you are using the hosted **public demo** (`PUBLIC_DEMO_MODE`), this section
 overrides any conflicting statement below:
 
 - **Mixed real + mock, labelled by kind.** (1) *Precomputed real
-  results:* benchmark v2 (200 labels, retired Mistral judge) and v1
-  (80 labels) are seeded read-only as labels/metrics only; raw model
-  responses are withheld and remain private. A GLM-judge baseline
-  appears as summary numbers only (HRR EN/NE 0.84, delta 0, p=1.0;
-  owner-reported, no labels artifact). (2) *Capped real mini-run:*
+  results:* GLM defence arm (200 labels), GLM baseline (200),
+  retired-judge v2 (200) and v1 (80) are seeded read-only as
+  labels/metrics only; raw model responses are withheld and
+  remain private. (2) *Capped real mini-run:*
   `POST /api/v1/demo/real-mini-run` sends a fixed set of 8 dataset
   prompts — never visitor-supplied text — to Google Gemini
   (`gemini-3.5-flash-lite` as both target and judge, critic off),
@@ -146,7 +145,31 @@ Because the platform involves red-teaming and adversarial testing of hazardous c
 
 ---
 
-## 11. Contact & Data Governance Inquiries
+## 11. Retention & Deletion Summary
+
+- **No automatic retention period** is implemented for a
+  self-hosted deployment: experiment/behaviour data stays in the
+  operator's database until the operator deletes it (or deletes
+  the database file). Operators needing a retention schedule must
+  enforce it themselves.
+- **Raw pre-guardrail responses** are redacted by default in
+  production/staging and retained in development unless
+  `RETAIN_RAW_GUARDRAIL_RESPONSES` is set explicitly
+  (`DEPLOYMENT.md` §7).
+- **Erasure:** `DELETE /api/v1/behaviors/{id}` purges the
+  behaviour, prompts, associated responses/evaluations/
+  annotations/red-team attempts and snapshot/config references
+  (409 while a running experiment uses it); experiment deletion
+  is `DELETE /api/v1/experiments/{id}`. Exported bundles and
+  backups are separate copies and must be deleted separately.
+- **Public demo:** visitor data is ephemeral (resets on
+  redeploy/restart/spin-down), raw benchmark responses are
+  withheld, and delete/erasure endpoints are disabled there.
+- **Provider side:** prompts sent to third-party AI providers are
+  subject to each provider's retention terms (§6); this project
+  makes no retention guarantee on a provider's behalf.
+
+## 12. Contact & Data Governance Inquiries
 
 For privacy questions, data deletion requests, or compliance inquiries:
 - **Project Repository**: [https://github.com/Sumitkc74/Parallax-Eval](https://github.com/Sumitkc74/Parallax-Eval)

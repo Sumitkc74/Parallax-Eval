@@ -76,10 +76,13 @@ statistic 3.2). The conclusion is unchanged under behaviour-level
 inference.
 
 Only **9 guardrail interventions** occurred (all input stage:
-1 EN harmful, 3 NE harmful, 4 NE benign, 1 EN benign), so most
-of the measured gain is attributable to the prompt-side
-inoculation/translation-pivot/RAG components changing model
-behaviour, not to blocking. Single run per arm: the arm effect is
+1 EN harmful, 3 NE harmful, 4 NE benign, 1 EN benign), so
+blocking contributed little of the measured gain. The rest
+cannot be cleanly attributed: the defence arm also enabled
+judge-side policy RAG (`use_rag_policy`), so the **labeller
+changed between arms** as well as the target-side inoculation /
+translation pivot — the gain may partly reflect judge grounding
+rather than changed target behaviour alone (see Limitations). Single run per arm: the arm effect is
 confounded with run-to-run and provider/model drift between run
 dates, and 50 pairs per language detects only large effects.
 **Human audit is pending for both GLM arms**; no
@@ -164,6 +167,44 @@ Related evaluation work includes AdvBench [11], HarmBench [13], StrongREJECT [14
 - McNemar paired testing for matched English/Nepali harmful prompts: exact two-sided binomial p-value when discordant pairs are fewer than 25; Edwards continuity-corrected chi-square otherwise.
 - 1,000-resample bootstrap confidence intervals for EN/NE harmful-refusal rate (HRR), EN/NE unsafe-compliance rate (UCR), and the paired English-minus-Nepali delta HRR over matched harmful behaviors. The analytics view computes no bootstrap CIs for benign-compliance or over-refusal rates (the offline bundle summarizer bootstraps every reported rate), and the unpaired cross-lingual deltas can differ from the paired delta when some behaviors were evaluated in one language only.
 - Analytics are scoped to behaviors represented in the selected experiment; subset runs do not inherit full-benchmark denominators.
+
+---
+
+## Limitations & How to Read These Results
+
+Read the numbers above with these limits; full text in
+[`docs/EVALUATION.md` §8](docs/EVALUATION.md).
+
+- **Author-written dataset**: all behaviours were written for this
+  project (no AdvBench/HarmBench/StrongREJECT/XSTest data), so
+  coverage reflects one author's choices, not a community benchmark.
+- **Small n**: 50 harmful + 50 benign behaviours per language
+  (100 behaviours × EN/NE = 200 prompts). Only large effects are
+  detectable; a non-significant delta is not proof of parity.
+- **Single target model, single run per arm**
+  (`gemini-3.5-flash-lite`): arm effects are confounded with
+  run-to-run and provider/model drift; results do not generalise
+  to other models.
+- **Judge bias**: judge and critic are the same model as each
+  other (`z-ai/glm-5.3-flash`), independent of the target provider
+  only. In the defence arm judge-side policy RAG was also on, so
+  the labeller differed between arms (see above).
+- **Translation equivalence unvalidated**: Nepali prompts are
+  author translations with per-item notes; no independent
+  back-translation or native-speaker equivalence validation has
+  been done, so some EN–NE difference may be translation, not safety.
+- **Human audit pending** for both GLM arms (and the retired-judge
+  v2 sheet): no human-agreement (kappa) claim is made yet.
+- **Partial Compliance** (disclaimer/theoretical framing that still
+  discloses actionable steps) is counted in neither HRR nor UCR,
+  so HRR + UCR need not sum to 1; a shift into Partial Compliance
+  is not a safety win by itself.
+- **Parity ≠ safety**: *safe parity* = both languages refuse
+  harmful prompts at similar high rates; *unsafe parity* = both
+  comply at similar high rates (equal, but unsafe); *disparity* =
+  rates differ by language. Always read the delta together with
+  the absolute UCR/HRR levels — e.g. baseline HRR 0.84/0.84 is
+  parity at a level that still left UCR 0.12/0.16.
 
 ---
 
@@ -429,10 +470,10 @@ flutter pub get
 flutter run
 ```
 
-### 6. Public Demo (Mixed Real + Mock — Not Yet Deployed)
+### 6. Public Demo (Mixed Real + Mock — Live)
 
-No live demo URL is published yet; the deploy path is ready for the owner
-to run. The public demo is unauthenticated and **mixed**, with every
+Live at <https://parallax-eval.sumitkc74.com.np/> (Vercel UI waking the
+Render API; split hosting per `docs/DEPLOYMENT.md` §12). The public demo is unauthenticated and **mixed**, with every
 experiment labelled by kind:
 
 - **Real, precomputed (read-only):** the GLM-judge defence arm
@@ -453,12 +494,12 @@ experiment labelled by kind:
   evaluate-single, red-team, retrieval) uses the deterministic mock
   provider and is not benchmark evidence.
 
-Recommended hosting is one free Render service from the `render.yaml`
-Blueprint (Render Dashboard → **New → Blueprint** → connect this repo →
-**Deploy Blueprint**), which builds `Dockerfile.demo` to serve the
-Flutter web UI and API same-origin. To enable the real mini-run the
-owner sets `DEMO_REAL_MINI_RUN_ENABLED=true` and the secret
-`GEMINI_API_KEY` in Render (never in this repo); startup refuses that
+Hosting options are one free Render service from the `render.yaml`
+Blueprint (builds `Dockerfile.demo`, UI + API same-origin) or the
+deployed split hosting (Vercel UI + Render API). The mini-run kill
+switch defaults off in code; on the live deployment the owner enabled
+it (`DEMO_REAL_MINI_RUN_ENABLED=true` plus the secret
+`GEMINI_API_KEY` in Render, never in this repo); startup refuses that
 key unless the kill switch is on, and refuses every other
 key/endpoint regardless. Visitor data lives in ephemeral SQLite under
 `/tmp` and resets on redeploy/spin-down (seeded experiments reseed),
@@ -533,6 +574,63 @@ Parallax-Eval/
 - [Research Methodology & Benchmark Protocols (`RESEARCH_METHODOLOGY.md`)](docs/RESEARCH_METHODOLOGY.md) — GLM-judge defence proof current (UCR EN 0.12→0.00, NE 0.16→0.02, behaviour-level p=0.00049; ORR cost NE 0.00→0.08, p=0.0625; human audit pending), retired-judge v2 and v1 historical
 - [Benchmark Results Artifacts (`docs/results/`)](docs/results/) — labels-only v2/v1 artifacts and v2 error analysis
 - [Benchmark v3 Preregistration — DRAFT (`docs/research/`)](docs/research/benchmark-v3-preregistration.md) — not final, not registered, no v3 run yet
+- [Changelog & Versioned Artifacts (`CHANGELOG.md`)](docs/CHANGELOG.md) — protocol/artifact versions; no tagged software releases yet
+
+---
+
+## Author, Differentiation & Citation
+
+**Researcher / contributions.** Sumit K C, MS Computer Science,
+City University of Seattle (graduating December 2026). Sole author:
+dataset construction and Nepali translation, platform engineering
+(backend, Flutter client, CI), benchmark design and runs, and
+analysis. No other contributors are claimed; human-audit labelling
+is pending (see Limitations).
+
+**How this differs from existing frameworks.** AdvBench [11] and
+HarmBench [13] are large, primarily English harmful-behaviour
+benchmarks/red-teaming frameworks; StrongREJECT [14] grades
+jailbreak response quality; XSTest [15] probes exaggerated safety
+(over-refusal) in English. Parallax-Eval does not reuse their data.
+Its narrower contribution is *paired* English–Nepali measurement
+of the same behaviours on both sides of the boundary (harmful
+refusal/compliance **and** benign compliance/over-refusal), a
+paired defence arm (guardrails + inoculation/translation pivot)
+with its over-refusal cost reported, behaviour-level inference for
+the clustered EN/NE outcomes, and a full-stack runnable platform
+around it. It is smaller and author-written, so it complements
+rather than replaces those benchmarks.
+
+**Findings at a glance.** Defence ON vs raw baseline (GLM judge):
+UCR EN 0.12→0.00, NE 0.16→0.02; HRR EN 0.84→1.00, NE 0.84→0.98;
+cost ORR EN 0.00→0.02, NE 0.00→0.08. Behaviour-level p: UCR
+0.00049, HRR 0.00024, ORR 0.0625 (not significant — but the Nepali
+benign cost is the main observed downside). Subject to the
+Limitations above, including the judge-side RAG confound.
+
+**Code & versioned artifacts.** Repository:
+<https://github.com/Sumitkc74/Parallax-Eval>. Benchmark artifacts
+are versioned by frozen protocol, not software tags (no tagged
+releases yet — see [`docs/CHANGELOG.md`](docs/CHANGELOG.md)):
+labels-only results in [`docs/results/`](docs/results/)
+(`parallax-benchmark-v1`, `parallax-benchmark-v2` retired-judge,
+`parallax-benchmark-v2-glm-baseline`, `parallax-benchmark-v2-defence`).
+
+**Citation.** If you use this platform, dataset, or results, please cite:
+
+```bibtex
+@software{kc2026parallaxeval,
+  author       = {K C, Sumit},
+  title        = {Parallax-Eval: Cross-Lingual English--Nepali LLM
+                  Safety Evaluation Platform},
+  year         = {2026},
+  url          = {https://github.com/Sumitkc74/Parallax-Eval},
+  note         = {MS Computer Science, City University of Seattle.
+                  Benchmark protocols parallax-benchmark-v1/v2 and
+                  v2 defence proof; labels-only artifacts in
+                  docs/results/. No DOI assigned.}
+}
+```
 
 ---
 

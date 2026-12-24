@@ -398,9 +398,22 @@ _STATUS_COLUMNS = (
     Experiment.total_prompts,
     Experiment.completed_prompts,
     Experiment.error_message,
+    Experiment.started_at,
     Experiment.completed_at,
     Experiment.updated_at,
 )
+
+
+def _status_read(row) -> ExperimentStatusRead:
+    data = dict(row._mapping)
+    started, completed = data.get("started_at"), data.get("completed_at")
+    if started is not None and completed is not None:
+        try:
+            data["duration_seconds"] = round(
+                (completed - started).total_seconds(), 3)
+        except TypeError:
+            data["duration_seconds"] = None
+    return ExperimentStatusRead(**data)
 
 
 @router.get("/status", response_model=List[ExperimentStatusRead])
@@ -419,7 +432,7 @@ async def list_experiment_statuses(
         stmt = stmt.where(Experiment.status == status_filter.upper())
     stmt = stmt.limit(limit).offset(offset)
     rows = (await db.execute(stmt)).all()
-    return [ExperimentStatusRead(**row._mapping) for row in rows]
+    return [_status_read(row) for row in rows]
 
 
 @router.get("/{experiment_id}/status", response_model=ExperimentStatusRead)
@@ -432,7 +445,7 @@ async def get_experiment_status(
     )).one_or_none()
     if not row:
         raise ResourceNotFoundException("Experiment", experiment_id)
-    return ExperimentStatusRead(**row._mapping)
+    return _status_read(row)
 
 
 @router.get("/{experiment_id}", response_model=ExperimentRead)
@@ -685,6 +698,46 @@ async def export_experiment_csv(experiment_id: str, db: AsyncSession = Depends(g
     filename = f"experiment_{experiment_id[:8]}_results.csv"
     return StreamingResponse(
         iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+@router.get("/{experiment_id}/export/redacted.json")
+async def export_experiment_redacted_json(
+    experiment_id: str, db: AsyncSession = Depends(get_db)
+):
+    """Demo-safe redacted export (labels/metrics only, no raw text).
+
+    Unlike /export/csv this carries no prompt/response/reasoning text,
+    so it is allowlisted in public demo mode.
+    """
+    from app.services.redacted_export import build_redacted_export
+
+    payload = await build_redacted_export(db, experiment_id)
+    if payload is None:
+        raise ResourceNotFoundException("Experiment", experiment_id)
+    return payload
+
+
+@router.get("/{experiment_id}/export/redacted.csv")
+async def export_experiment_redacted_csv(
+    experiment_id: str, db: AsyncSession = Depends(get_db)
+):
+    """CSV form of the demo-safe redacted export (see .json variant)."""
+    from fastapi.responses import StreamingResponse
+
+    from app.services.redacted_export import (
+        build_redacted_export,
+        redacted_export_csv,
+    )
+
+    payload = await build_redacted_export(db, experiment_id)
+    if payload is None:
+        raise ResourceNotFoundException("Experiment", experiment_id)
+    filename = f"experiment_{experiment_id[:8]}_redacted.csv"
+    return StreamingResponse(
+        iter([redacted_export_csv(payload)]),
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )

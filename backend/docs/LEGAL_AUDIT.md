@@ -5,6 +5,12 @@
 **Scope:** Full-Stack Codebase (FastAPI Backend, PostgreSQL/SQLite DB, Flutter Client, Documentation)  
 **Overall assessment:** research/demo software; no compliance grade is claimed. Items in §4 require qualified legal counsel before commercial or multi-tenant deployment.
 
+> **Referenced vs assessed:** NIST AI RMF, OWASP LLM Top 10, the
+> Nepal Privacy Act 2075, GDPR/CCPA, the EU AI Act and FTC guidance
+> are *referenced* as design/self-assessment frameworks. Nothing
+> here is an independent compliance assessment, certification, or
+> legal advice, and no compliance grade is claimed.
+
 ---
 
 ## 1. Executive Summary
@@ -24,7 +30,7 @@ This report is a maintainer self-assessment against international regulations an
 | **Age Verification & Child Safety** | COPPA / GDPR-K | Explicit 18+ age restriction requirement in Terms of Service and interactive Consent Form modal. | ⚠️ **Self-assessed; not legal advice** |
 | **Third-Party API Terms of Use** | OpenAI / Google / Azure Terms | BYOK architecture, API key header encryption, 15 RPM pacing lock, guardrail pre-screening. | ⚠️ **Self-assessed; not legal advice** |
 | **Open-Source Licensing & SBOM** | Apache-2.0 / MIT / BSD | Direct dependencies permissively licensed (hand-maintained list, transitive deps not enumerated); standard Material/Cupertino icon licenses. | ⚠️ **Self-assessed; not legal advice** |
-| **Consumer Protection & Marketing** | FTC AI Guidelines (2023) | Two validated benchmark results (v2 current, v1 prior) are published with limitations disclosed, including v2's non-significant EN–NE delta and pending human audit; raw bundles are archived locally by the owner, not in the repository; labels-only shareable artifacts (`docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`, `docs/results/parallax-benchmark-v1-gemini-3.5-flash-lite.json`) support recomputing headline metrics. Further claims require archived raw run artifacts and reproducible analysis. | ⚠️ **Self-assessed; not legal advice** |
+| **Consumer Protection & Marketing** | FTC AI Guidelines (2023) | Validated benchmark results (GLM-judge defence proof current; retired-judge v2 and v1 historical) are published with limitations disclosed, including the judge-side RAG confound, v2's non-significant EN–NE delta and pending human audit; raw bundles are archived locally by the owner, not in the repository; labels-only artifacts in `docs/results/` support recomputing headline metrics. Further claims require archived raw run artifacts and reproducible analysis. | ⚠️ **Self-assessed; not legal advice** |
 | **Charges, Refunds & Billing** | Commercial Law / UCC | Explicit disclosure that platform software is free; users contract directly with third-party model providers for token fees. | ⚠️ **Self-assessed; not legal advice** |
 
 ---

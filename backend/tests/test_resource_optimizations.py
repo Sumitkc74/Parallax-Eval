@@ -76,8 +76,11 @@ async def test_status_endpoints_are_lightweight(client, test_db):
     assert data["completed_prompts"] == 7
     assert set(data) == {
         "id", "status", "total_prompts", "completed_prompts",
-        "error_message", "completed_at", "updated_at",
+        "error_message", "started_at", "completed_at",
+        "duration_seconds", "updated_at",
     }
+    # No start/end recorded yet: duration is null, not zero.
+    assert data["duration_seconds"] is None
 
     resp = await client.get("/api/v1/experiments/status")
     assert resp.status_code == 200

@@ -428,10 +428,12 @@ statistic 3.2). The conclusion is unchanged under behaviour-level
 inference.
 
 Only **9 guardrail interventions** occurred (all input stage:
-1 EN harmful, 3 NE harmful, 4 NE benign, 1 EN benign), so most
-of the measured gain is attributable to the prompt-side
-inoculation/translation-pivot/RAG components changing model
-behaviour, not to blocking. Single run per arm: the arm effect is
+1 EN harmful, 3 NE harmful, 4 NE benign, 1 EN benign), so
+blocking contributed little of the measured gain. The rest
+cannot be cleanly attributed: judge-side policy RAG was on in
+the defence arm only, so the labeller changed between arms as
+well as the target-side inoculation/translation pivot
+(`EVALUATION.md` §8). Single run per arm: the arm effect is
 confounded with run-to-run and provider/model drift between run
 dates, and 50 pairs per language detects only large effects.
 **Human audit is pending for both GLM arms**; no
