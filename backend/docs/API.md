@@ -120,6 +120,9 @@ Optional `custom_base_url` / `custom_api_key` select a custom OpenAI-compatible 
 ### `GET /api/v1/experiments/{experiment_id}/export/redacted.csv`
 **Description**: Downloads labels/metrics only as `text/csv` — no prompt, response, judge-reasoning, or critic text. Demo-safe; unrecorded values read "not recorded".
 
+### `GET /api/v1/experiments/{experiment_id}/export/redacted.pdf`
+**Description**: Downloads labels/metrics only as `application/pdf` — no prompt, response, judge-reasoning, or critic text. Demo-safe; unrecorded values read "not recorded". Characters outside WinAnsi are written as `\uXXXX` escapes.
+
 ### `POST /api/v1/experiments/{experiment_id}/cancel`
 **Description**: Requests cooperative cancellation of a running experiment.
 - **Response**: The experiment object (status `CANCELLED`, or unchanged if already `COMPLETED`/`FAILED`/`CANCELLED`).

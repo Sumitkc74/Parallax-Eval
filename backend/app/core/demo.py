@@ -94,7 +94,7 @@ _SAFE_GET_PATTERNS = tuple(re.compile(p) for p in (
     r"^/api/v1/behaviors(/taxonomy|/[^/]+)?$",
     # Redacted (labels/metrics-only) export is demo-safe; the raw
     # /export/csv and DPO export stay blocked (default deny).
-    r"^/api/v1/experiments(/status|/[^/]+(/status|/results|/export/redacted\.(csv|json))?)?$",
+    r"^/api/v1/experiments(/status|/[^/]+(/status|/results|/export/redacted\.(csv|json|pdf))?)?$",
     r"^/api/v1/evaluations/response/[^/]+$",
     r"^/api/v1/annotations/response/[^/]+$",
     r"^/api/v1/analytics/(compare|rq1/[^/]+|rq2/[^/]+|remediation/[^/]+)$",

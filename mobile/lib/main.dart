@@ -14,6 +14,7 @@ import 'services/api_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
 import 'widgets/app_error_boundary.dart';
+import 'widgets/desktop_sidebar.dart';
 import 'widgets/public_demo_banner.dart';
 
 void main() {
@@ -44,8 +45,43 @@ void main() {
   runApp(const ParallaxEvalApp());
 }
 
-class ParallaxEvalApp extends StatelessWidget {
+class ParallaxEvalApp extends StatefulWidget {
   const ParallaxEvalApp({Key? key}) : super(key: key);
+
+  @override
+  State<ParallaxEvalApp> createState() => _ParallaxEvalAppState();
+}
+
+class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
+  // Stable across theme rebuilds so the sidebar selection and route
+  // stack survive a light/dark toggle.
+  final GlobalKey<NavigatorState> _navigatorKey =
+      GlobalKey<NavigatorState>();
+  final AppRouteTracker _routeTracker = AppRouteTracker();
+
+  @override
+  void dispose() {
+    _routeTracker.dispose();
+    super.dispose();
+  }
+
+  /// Sidebar navigation: selecting the current destination is a
+  /// no-op, a destination already in the stack is popped back to
+  /// (keeping that screen's state, no duplicate dashboards), and
+  /// anything else is pushed like the dashboard drawer does.
+  void _navigateToSidebarDestination(String route) {
+    if (_routeTracker.hasModalRoute) return;
+    if (sidebarRouteMatches(_routeTracker.currentRouteName, route)) return;
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null) return;
+    if (_routeTracker.containsRoute(route)) {
+      navigator.popUntil(
+        (candidate) => sidebarRouteMatches(candidate.settings.name, route),
+      );
+    } else {
+      navigator.pushNamed(route);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -54,15 +90,26 @@ class ParallaxEvalApp extends StatelessWidget {
       listenable: ThemeController.instance,
       builder: (context, _) {
         return MaterialApp(
+          navigatorKey: _navigatorKey,
+          navigatorObservers: [_routeTracker],
           title: PublicDemoConfig.enabled
               ? 'Parallax-Eval | ${PublicDemoConfig.shortLabel}'
               : 'Parallax-Eval | Cross-Lingual AI Safety Benchmark & Red-Teaming',
           // Persistent mixed-demo banner above the Navigator, so it is
-          // visible on every route and over dialogs in demo mode.
+          // visible on every route and over dialogs in demo mode. The
+          // desktop sidebar sits beside the Navigator below the
+          // banner; under its breakpoint it collapses away and the
+          // mobile drawer/AppBar navigation is unchanged.
           builder: (context, child) => Column(
             children: [
               const PublicDemoBanner(),
-              Expanded(child: child ?? const SizedBox.shrink()),
+              Expanded(
+                child: DesktopSidebarShell(
+                  tracker: _routeTracker,
+                  onDestinationSelected: _navigateToSidebarDestination,
+                  child: child ?? const SizedBox.shrink(),
+                ),
+              ),
             ],
           ),
           debugShowCheckedModeBanner: false,

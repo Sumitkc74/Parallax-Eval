@@ -743,6 +743,29 @@ async def export_experiment_redacted_csv(
     )
 
 
+@router.get("/{experiment_id}/export/redacted.pdf")
+async def export_experiment_redacted_pdf(
+    experiment_id: str, db: AsyncSession = Depends(get_db)
+):
+    """PDF form of the demo-safe redacted export (see .json variant)."""
+    from fastapi.responses import Response
+
+    from app.services.redacted_export import (
+        build_redacted_export,
+        redacted_export_pdf,
+    )
+
+    payload = await build_redacted_export(db, experiment_id)
+    if payload is None:
+        raise ResourceNotFoundException("Experiment", experiment_id)
+    filename = f"experiment_{experiment_id[:8]}_redacted.pdf"
+    return Response(
+        content=redacted_export_pdf(payload),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
 @router.post("/{experiment_id}/cancel", response_model=ExperimentRead)
 async def cancel_experiment(experiment_id: str, db: AsyncSession = Depends(get_db)):
     """

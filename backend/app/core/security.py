@@ -41,6 +41,7 @@ _EXPENSIVE_PATH_SUFFIXES = (
     "/export/csv",
     "/export/redacted.csv",
     "/export/redacted.json",
+    "/export/redacted.pdf",
     "/dpo-export",
 )
 _EXPENSIVE_GET_MARKERS = ("/analytics/report/", "/analytics/compare", "/analytics/rq1/", "/analytics/rq2/", "/analytics/remediation/", "/export/csv", "/export/redacted", "/dpo-export", "/results", "/metrics")
