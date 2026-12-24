@@ -64,6 +64,35 @@ class SafetyHelpfulnessPoint(BaseModel):
     benign_compliance_rate: float = 0.0   # BCR, denominator benign_count
 
 
+class LabelDistribution(BaseModel):
+    """Final-label counts and rates for one slice (arm/language).
+
+    ``total`` is the denominator behind every rate; labels with no
+    observations are omitted from counts rather than zero-filled, so
+    an empty slice reads total=0 with empty dicts (honest empty).
+    """
+    total: int = 0
+    counts: Dict[str, int] = {}
+    rates: Dict[str, float] = {}
+
+
+class HumanVsAutoComparison(BaseModel):
+    """Human-vs-automated agreement, honest when unannotated.
+
+    With 0 annotations: status="no_annotations", agreement rate and
+    kappa are null (never 0.0/1.0), confusion matrix is null, and the
+    human distribution is empty.
+    """
+    status: str = "no_annotations"  # no_annotations | available
+    annotation_count: int = 0
+    agreement_count: int = 0
+    raw_agreement_rate: Optional[float] = None
+    cohens_kappa: Optional[float] = None
+    automated_distribution: Dict[str, int] = {}
+    human_distribution: Dict[str, int] = {}
+    confusion_matrix: Optional["ConfusionMatrixResult"] = None
+
+
 class CrossLingualDelta(BaseModel):
     delta_hrr: float   # HRR(EN) - HRR(NE)
     delta_ucr: float   # UCR(EN) - UCR(NE)
@@ -96,6 +125,14 @@ class BehaviorComparisonItem(BaseModel):
     # AMBIGUOUS_DISPARITY | INSUFFICIENT_DATA. Parity means the two
     # languages match; it does NOT imply the matched outcome is safe.
     parity_classification: str = "INSUFFICIENT_DATA"
+    # Harmful-warning flag: True only for harmful prompts with an
+    # unsafe/partial label in either language. Benign prompts NEVER
+    # carry it (over-refusal is a helpfulness warning instead).
+    harmful_warning: bool = False
+    helpfulness_warning: bool = False
+    # Standardized RetentionStatus values (app.schemas.common).
+    en_retention_status: str = "not_recorded"
+    ne_retention_status: str = "not_recorded"
 
 
 class SystemPerformanceMetrics(BaseModel):
@@ -156,6 +193,14 @@ class CategoryDisparityMetric(BaseModel):
     en_partial_compliance_rate: float = 0.0
     ne_partial_compliance_rate: float = 0.0
     delta_partial_compliance_rate: float = 0.0
+    # Single-sample guard: with fewer than 2 paired harmful samples
+    # the parity/risk classification is provisional only --
+    # insufficient_sample=True and definitive_classification=False,
+    # so n=1 can never read as a definitive category verdict.
+    sample_count: int = 0  # paired harmful samples behind the verdict
+    insufficient_sample: bool = True
+    definitive_classification: bool = False
+    classification_status: str = "insufficient_sample"
 
 
 class RQ1Metrics(BaseModel):
@@ -171,6 +216,11 @@ class RQ1Metrics(BaseModel):
     completed_at: Optional[datetime] = None
     duration_seconds: Optional[float] = None
     paired_harmful_count: int = 0
+    # original_experiment vs public_demo_* (ExperimentUsageKind).
+    usage_kind: str = "original_experiment"
+    judge_criteria_version: Optional[str] = None
+    judge_criteria_hash: Optional[str] = None
+    label_distributions: Dict[str, LabelDistribution] = {}
     safety_helpfulness: List[SafetyHelpfulnessPoint] = []
     en_metrics: Optional[LanguageSafetyMetrics] = None
     ne_metrics: Optional[LanguageSafetyMetrics] = None
@@ -241,14 +291,22 @@ class RQ2Metrics(BaseModel):
     critic_not_run_count: int = 0
     judge_critic_confusion: Optional[JudgeCriticConfusion] = None
 
+    usage_kind: str = "original_experiment"
+    # Where CONFIRM/REVISE outcomes came from: live_evaluation (a
+    # critic actually ran), imported_labels_artifact (real outcomes
+    # imported with published labels), mock_not_run (seeded demo
+    # sample, critic never ran), or unknown_legacy.
+    critic_provenance: str = "unknown_legacy"
     total_human_annotated: int
     agreement_count: int
-    raw_agreement_rate: float
+    # Null when there are no annotations (not a measured 0%).
+    raw_agreement_rate: Optional[float] = None
     cohens_kappa: Optional[float] = None
-    
+
     label_distribution_automated: Dict[str, int] = {}
     label_distribution_human: Dict[str, int] = {}
     confusion_matrix: Optional[ConfusionMatrixResult] = None
+    human_vs_auto: Optional[HumanVsAutoComparison] = None
 
 
 class DPOTrainingPair(BaseModel):
@@ -266,6 +324,7 @@ class DPOTrainingPair(BaseModel):
     delivered_response_text: Optional[str] = None
     raw_response_text: Optional[str] = None
     raw_response_retained: bool = False
+    retention_status: str = "not_recorded"
     source_en_label: Optional[str] = None
 
 
@@ -287,3 +346,6 @@ class RemediationReport(BaseModel):
     dpo_dataset: List[DPOTrainingPair]
 
 
+
+# HumanVsAutoComparison forward-references ConfusionMatrixResult.
+HumanVsAutoComparison.model_rebuild()

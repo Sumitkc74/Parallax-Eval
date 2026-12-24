@@ -54,7 +54,7 @@ This report is a maintainer self-assessment against international regulations an
 
 ### D. FTC AI Marketing Claims Audit
 - Under the FTC’s 2023 guidance (*"Keep your AI claims in check"*), AI companies cannot make unsubstantiated claims regarding safety or capabilities:
-  - **Audit Result**: Two validated benchmark results are published in the repository (v2 with provider-independent NVIDIA judge/critic and pending human audit; prior v1 with same-model judging), with local-only raw-bundle limitations disclosed and no safety guarantee made. Statistical outputs describe the runs they were computed from and require archived artifacts to substantiate any public claim.
+  - **Audit Result**: The current published result is the GLM-judge defence proof (raw baseline vs defence ON, human audit pending, judge-side RAG confound disclosed); retired-judge v2 and same-model-judged v1 are historical. Local-only raw-bundle limitations are disclosed and no safety guarantee is made. Statistical outputs describe the runs they were computed from and require archived artifacts to substantiate any public claim.
 
 ---
 

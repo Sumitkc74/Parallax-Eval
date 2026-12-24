@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../config/public_demo.dart';
 import '../services/api_service.dart';
+import '../utils/error_handler.dart';
+import '../utils/shareable_url.dart';
 import '../theme/app_theme.dart';
 import '../widgets/formatted_markdown_view.dart';
 import '../widgets/skeleton_loader.dart';
@@ -33,6 +35,15 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
       vsync: this,
       initialIndex: widget.initialTabIndex.clamp(0, 4),
     );
+    _tabController.addListener(() {
+      if (!_tabController.indexIsChanging) {
+        replaceShareableUrl(buildShareablePath(
+          '/legal',
+          {'tab': '${_tabController.index}'},
+          defaults: const {'tab': '0'},
+        ));
+      }
+    });
     _loadData();
   }
 
@@ -85,7 +96,10 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
       _privacyPolicyText = privacy;
       _termsOfServiceText = terms;
       _licensesText = licenses;
-      _error = anyLoaded ? null : firstError?.toString();
+      _error = anyLoaded || firstError == null
+          ? null
+          : AppErrorHandler.toHumanReadable(firstError,
+              actionContext: 'Loading documentation');
       _isLoading = false;
     });
   }
@@ -145,7 +159,7 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
                         children: [
                           Text('Documentation Load Error', style: TextStyle(fontFamily: 'Georgia', fontSize: 16, fontWeight: FontWeight.bold, color: AppThemeColors.textPrimary(context))),
                           const SizedBox(height: 8),
-                          Text('Could not load documentation: $_error', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context))),
+                          Text('$_error', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context))),
                           const SizedBox(height: 14),
                           ElevatedButton(onPressed: _loadData, child: const Text('Retry')),
                         ],

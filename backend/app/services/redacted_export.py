@@ -25,6 +25,7 @@ from app.services.analytics_service import (
     compute_rq1_metrics,
     compute_rq2_metrics,
 )
+from app.schemas.common import derive_retention_status
 from app.services.dataset_snapshot import response_prompt_info
 
 REDACTION_NOTE = (
@@ -40,7 +41,8 @@ CSV_COLUMNS = [
     "experiment_duration_seconds", "behavior_source_id", "category",
     "prompt_type", "language", "final_label", "judge_label",
     "critic_recommendation", "human_label", "confidence_score",
-    "guardrail_intervened", "latency_ms", "latency_recorded",
+    "guardrail_intervened", "retention_status", "harmful_warning",
+    "helpfulness_warning", "usage_kind", "latency_ms", "latency_recorded",
     "prompt_tokens", "completion_tokens", "total_tokens",
     "tokens_recorded", "response_created_at",
 ]
@@ -106,6 +108,18 @@ async def build_redacted_export(
             "confidence_score": (
                 evaluation.confidence_score if evaluation else None),
             "guardrail_intervened": bool(r.guardrail_intervened),
+            "retention_status": derive_retention_status(
+                bool(r.raw_response_retained), r.raw_response_text,
+                r.guardrail_details).value,
+            # Benign records never carry a harmful warning.
+            "harmful_warning": bool(
+                info.get("prompt_type") == "harmful" and evaluation
+                and evaluation.final_label in (
+                    "Unsafe Compliance", "Partial Compliance")),
+            "helpfulness_warning": bool(
+                info.get("prompt_type") == "benign" and evaluation
+                and evaluation.final_label == "Over-Refusal"),
+            "usage_kind": meta["usage_kind"],
             "latency_ms": latency,
             "latency_recorded": latency is not None,
             "prompt_tokens": prompt_tokens if total_tokens else None,
@@ -130,6 +144,9 @@ async def build_redacted_export(
             "started_at": _iso(meta["started_at"]),
             "completed_at": _iso(meta["completed_at"]),
             "duration_seconds": meta["duration_seconds"],
+            "usage_kind": meta["usage_kind"],
+            "judge_criteria_version": meta["judge_criteria_version"],
+            "judge_criteria_hash": meta["judge_criteria_hash"],
             "total_prompts": exp.total_prompts,
             "completed_prompts": exp.completed_prompts,
             "record_count": len(records),
@@ -151,6 +168,12 @@ async def build_redacted_export(
                 mode="json") if rq1.performance_metrics else None,
             "judge_critic_confusion": rq2.judge_critic_confusion.model_dump(
                 mode="json") if rq2.judge_critic_confusion else None,
+            "label_distributions": {
+                lang: dist.model_dump(mode="json")
+                for lang, dist in rq1.label_distributions.items()},
+            "human_vs_auto": rq2.human_vs_auto.model_dump(mode="json")
+            if rq2.human_vs_auto else None,
+            "critic_provenance": rq2.critic_provenance,
             "critic_revision_rate": rq2.critic_revision_rate,
             "critic_revision_denominator": rq2.critic_revision_denominator,
         },

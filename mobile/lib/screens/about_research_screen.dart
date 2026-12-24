@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../config/app_version.dart';
 import '../theme/app_theme.dart';
 
 /// About the Research: research questions, headline findings,
@@ -180,6 +181,19 @@ class AboutResearchScreen extends StatelessWidget {
                     'AI Safety Benchmark & Red-Teaming. '
                     'https://github.com/Sumitkc74/Parallax-Eval',
                     style: TextStyle(fontSize: 13, height: 1.5),
+                  ),
+                ]),
+                section('This app', [
+                  Text(
+                    'Parallax-Eval app ${AppVersion.label}.',
+                    style: body,
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () =>
+                        Navigator.pushNamed(context, '/architecture'),
+                    icon: const Icon(Icons.account_tree_outlined, size: 16),
+                    label: const Text('How it works (architecture)'),
                   ),
                 ]),
                 section('Links', [

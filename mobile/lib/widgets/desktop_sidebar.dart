@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 
+import '../config/app_version.dart';
 import '../config/public_demo.dart';
 import '../theme/app_theme.dart';
 
@@ -21,10 +22,13 @@ class SidebarDestination {
 /// The dashboard is reachable as both '/' (initial route) and
 /// '/dashboard'; both names select the same sidebar destination.
 bool sidebarRouteMatches(String? currentRouteName, String destinationRoute) {
+  // Shareable URLs carry query state (?tab=, ?baseline=...);
+  // selection is by path only.
+  final path = currentRouteName?.split('?').first;
   if (destinationRoute == '/') {
-    return currentRouteName == '/' || currentRouteName == '/dashboard';
+    return path == '/' || path == '/dashboard';
   }
-  return currentRouteName == destinationRoute;
+  return path == destinationRoute;
 }
 
 /// Tracks the Navigator's page-route stack so the desktop sidebar can
@@ -329,6 +333,16 @@ class DesktopSidebar extends StatelessWidget {
                         selectedBg: selectedBg,
                       ),
                   ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Text(
+                  'Parallax-Eval app ${AppVersion.label}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppThemeColors.textMuted(context),
+                  ),
                 ),
               ),
             ],

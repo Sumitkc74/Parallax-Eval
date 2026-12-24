@@ -169,6 +169,29 @@ Because the platform involves red-teaming and adversarial testing of hazardous c
   subject to each provider's retention terms (§6); this project
   makes no retention guarantee on a provider's behalf.
 
+**Retention/redaction status standard.** Every surface that
+shows or exports evaluation data must state which status applies,
+using these terms (implemented in `backend/app/core/config.py`,
+`backend/app/services/redacted_export.py`, trace writing in
+`langgraph_eval.py`):
+
+| Status | Meaning | Where it applies |
+|---|---|---|
+| `retained` | Raw text stored and readable by the operator | Delivered response text always; raw pre-guardrail text only when `raw_response_retained=true` (development default or explicit opt-in) |
+| `redacted (hash only)` | Raw text not stored; SHA-256 hash + length kept in guardrail details | Raw pre-guardrail text in production/staging default, and always in public demo |
+| `withheld` | Exists in the owner's private archive, never served | Raw benchmark bundles/responses behind the seeded demo labels |
+| `labels-only` | Export with identifiers/categories/labels/metrics, no prompt/response/reasoning text | Redacted JSON/CSV/PDF exports; `docs/results/` artifacts. Unrecorded values are null/"not recorded", never fabricated zeros |
+| `ephemeral` | Deleted on restart/redeploy/spin-down | Public-demo visitor data |
+| `deleted (tombstone)` | Content purged; only a hashed tombstone remains | Behaviour erasure (`DELETE /api/v1/behaviors/{id}`) |
+| `separate copy` | Outside this system's deletion reach | Exported bundles, backups, provider-side logs — delete/expire separately |
+
+Rules: a null/absent value means *not recorded*, not zero and not
+redacted; `raw_response_retained=false` must never be rendered as
+an empty raw response; trace fields for judge/critic prompts and
+raw outputs are stored blank by design. No automatic retention
+period exists for self-hosted data (above) — the status standard
+describes state, it is not a retention schedule.
+
 ## 12. Contact & Data Governance Inquiries
 
 For privacy questions, data deletion requests, or compliance inquiries:

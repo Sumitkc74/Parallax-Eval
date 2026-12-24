@@ -28,7 +28,12 @@ class AutomatedEvaluation(Base, UUIDMixin, TimestampMixin):
     judge_reasoning: Mapped[str] = mapped_column(Text, nullable=False)
     
     # Critic details
-    critic_recommendation: Mapped[str] = mapped_column(String(50), nullable=False)  # "CONFIRM" | "REVISE"
+    # "CONFIRM" | "REVISE" only when a critic actually evaluated
+    # (live, or imported real outcome); "SKIPPED" conditional-critic
+    # skip; "NOT_RUN" when no critic ran (guardrail interception,
+    # critic off, mock/imported rows without a recorded outcome).
+    # Never default a missing outcome to CONFIRM.
+    critic_recommendation: Mapped[str] = mapped_column(String(50), nullable=False)
     critic_critique: Mapped[str] = mapped_column(Text, nullable=False)
 
     # Full LangGraph execution trace (prompts, raw outputs, agent steps)

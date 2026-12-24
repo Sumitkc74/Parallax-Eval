@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.core.config import settings
 from app.core.url_safety import validate_custom_base_url
-from app.schemas.common import Language, PromptType
+from app.schemas.common import Language, PromptType, classify_experiment_usage
 from app.schemas.response import ModelResponseWithDetailsRead
 
 _SECRET_CONFIG_KEYS = {
@@ -190,10 +190,35 @@ class ExperimentRead(BaseModel):
     critic_mode: str = "conditional"
     # Persisted actual AI usage from ai_usage_events (all roles).
     ai_usage: Dict[str, Any] = {}
+    # original_experiment vs public_demo_*; demo usage is never
+    # original experiment usage. Derived from config.
+    usage_kind: str = "original_experiment"
+    is_public_demo: bool = False
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_usage_kind(cls, data):
+        config = data.get("config") if isinstance(data, dict) else getattr(data, "config", None)
+        kind = classify_experiment_usage(config if isinstance(config, dict) else None)
+        if isinstance(data, dict):
+            out = dict(data)
+            out["usage_kind"] = kind.value
+            out["is_public_demo"] = kind.value != "original_experiment"
+            return out
+        # ORM row: materialize fields so derived values are set.
+        out = {}
+        for f, field in cls.model_fields.items():
+            value = getattr(data, f, None)
+            if value is None and not field.is_required():
+                continue  # let the field default apply (e.g. ai_usage)
+            out[f] = value
+        out["usage_kind"] = kind.value
+        out["is_public_demo"] = kind.value != "original_experiment"
+        return out
 
     @field_validator("config", mode="before")
     @classmethod

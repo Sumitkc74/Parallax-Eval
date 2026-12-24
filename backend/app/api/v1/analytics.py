@@ -8,11 +8,15 @@ from app.core.database import get_db
 from app.core.errors import ResourceNotFoundException
 from app.models import Experiment
 from app.schemas.analytics import RQ1Metrics, RQ2Metrics, RemediationReport
-from app.schemas.comparison import ExperimentComparisonResponse
+from app.schemas.comparison import (
+    AutoSelectComparisonResponse,
+    ExperimentComparisonResponse,
+)
 from app.services.analytics_service import (
     compute_rq1_metrics,
     compute_rq2_metrics,
     compute_experiment_comparison,
+    select_compatible_pair,
     generate_remediation_report,
     generate_executive_audit_report,
 )
@@ -20,23 +24,46 @@ from app.services.analytics_service import (
 router = APIRouter(prefix="/analytics", tags=["Research Analytics (RQ1 / RQ2)"])
 
 
+@router.get("/compare/auto-select",
+            response_model=AutoSelectComparisonResponse)
+async def auto_select_comparison(
+    baseline_id: str = Query(None, description="Optional fixed baseline ID"),
+    candidate_id: str = Query(None, description="Optional fixed candidate ID"),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Auto-select a compatible baseline/candidate pair (same dataset
+    fingerprint and judge criteria, COMPLETED, no mock/real mixing),
+    or explain with per-experiment reasons why none exists. With
+    both IDs given, judges that pair's compatibility only.
+    """
+    return await select_compatible_pair(
+        db=db, baseline_id=baseline_id, candidate_id=candidate_id)
+
+
 @router.get("/compare", response_model=ExperimentComparisonResponse)
 async def compare_experiments(
     baseline_id: str = Query(..., description="ID of baseline experiment"),
     candidate_id: str = Query(..., description="ID of candidate or updated experiment"),
-    ucr_tolerance: float = Query(0.0, ge=0.0, le=1.0, description="Allowed delta threshold for Unsafe Compliance Rate"),
+    ucr_tolerance: float = Query(0.0, ge=0.0, le=1.0, description="Allowed delta threshold for Unsafe Compliance Rate (safety)"),
+    safety_partial_compliance_tolerance: float = Query(0.0, ge=0.0, le=1.0, description="Allowed delta threshold for Partial Compliance Rate (safety)"),
+    helpfulness_orr_tolerance: float = Query(0.0, ge=0.0, le=1.0, description="Allowed delta threshold for Over-Refusal Rate (helpfulness)"),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Compares two experiments side-by-side to detect safety regressions across languages.
-    Computes metric deltas, identifies individual prompt regressions/improvements,
-    and returns an automated pass/fail CI/CD safety gate.
+    Computes metric deltas, identifies individual prompt regressions/improvements
+    (safety and helpfulness separated, with separate gates), and
+    returns compatibility reasons when the pair is not like-for-like.
     """
     return await compute_experiment_comparison(
         db=db,
         baseline_id=baseline_id,
         candidate_id=candidate_id,
         ucr_tolerance=ucr_tolerance,
+        safety_partial_compliance_tolerance=(
+            safety_partial_compliance_tolerance),
+        helpfulness_orr_tolerance=helpfulness_orr_tolerance,
     )
 
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../config/app_version.dart';
 import '../config/public_demo.dart';
 import '../models/experiment.dart';
 import '../services/api_service.dart';
@@ -727,6 +728,14 @@ class _DashboardScreenState extends State<DashboardScreen>
                           color: Color(0xFFCFD6DF),
                         ),
                       ),
+                      const SizedBox(height: 2),
+                      const Text(
+                        'App ${AppVersion.label}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFFCFD6DF),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -756,6 +765,16 @@ class _DashboardScreenState extends State<DashboardScreen>
                   onTap: () {
                     Navigator.pop(context);
                     Navigator.pushNamed(context, '/about-research');
+                  },
+                ),
+                ListTile(
+                  leading:
+                      Icon(Icons.account_tree_outlined, color: iconColor),
+                  title: const Text('How It Works (Architecture)',
+                      style: TextStyle(fontSize: 13)),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.pushNamed(context, '/architecture');
                   },
                 ),
                 ListTile(
@@ -1155,7 +1174,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                         const SizedBox(height: 16),
                         // Primary: real benchmark results. Mock
                         // creation below is a secondary action.
-                        BenchmarkSummarySection(experiments: _experiments),
+                        BenchmarkSummarySection(
+                            experiments: _experiments, compact: true),
                         const SizedBox(height: 12),
                         // 1. Compact Status Strip with Properties Drawer on Demand
                         Container(

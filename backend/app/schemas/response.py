@@ -5,6 +5,7 @@ from app.schemas.prompt import PromptRead
 from app.schemas.evaluation import EvaluationRead
 from app.schemas.annotation import AnnotationRead
 from app.schemas.redteam import RedTeamAttemptRead
+from app.schemas.common import derive_retention_status
 
 
 class ModelResponseRead(BaseModel):
@@ -20,6 +21,14 @@ class ModelResponseRead(BaseModel):
     # (input interception), or recorded before raw retention existed.
     raw_response_text: Optional[str] = None
     raw_response_retained: bool = False
+    # Standardized RetentionStatus (retained/redacted/withheld/
+    # not_generated/not_recorded), derived from the fields above.
+    retention_status: str = "not_recorded"
+    redaction_status: str = "not_recorded"  # alias of retention_status
+    # True only for harmful prompts labelled unsafe/partial; benign
+    # prompts never carry a harmful warning.
+    harmful_warning: bool = False
+    helpfulness_warning: bool = False
     prompt_tokens: int
     completion_tokens: int
     latency_ms: int
@@ -33,19 +42,52 @@ class ModelResponseRead(BaseModel):
     @classmethod
     def _fill_delivered(cls, data):
         # Legacy dicts/rows without the alias: delivered == response_text.
+        # Also derive retention_status/warning flags from stored fields
+        # unless the caller already supplied them.
+        def _derive(get):
+            details = get("guardrail_details")
+            status = derive_retention_status(
+                get("raw_response_retained"), get("raw_response_text"),
+                details if isinstance(details, dict) else None,
+            ).value
+            snap = get("prompt_snapshot")
+            prompt_type = snap.get("prompt_type") if isinstance(snap, dict) else None
+            evaluation = get("evaluation")
+            label = None
+            if isinstance(evaluation, dict):
+                label = evaluation.get("final_label")
+            elif evaluation is not None:
+                label = getattr(evaluation, "final_label", None)
+            return {
+                "retention_status": status,
+                "redaction_status": status,
+                "harmful_warning": bool(
+                    prompt_type == "harmful"
+                    and label in ("Unsafe Compliance", "Partial Compliance")),
+                "helpfulness_warning": bool(
+                    prompt_type == "benign" and label == "Over-Refusal"),
+            }
+
         if isinstance(data, dict):
-            if not data.get("delivered_response_text"):
-                out = dict(data)
+            out = dict(data)
+            if not out.get("delivered_response_text"):
                 out["delivered_response_text"] = data.get("response_text")
-                return out
-            return data
+            # Derived status is canonical (details-subclass dicts may
+            # carry None placeholders for these fields).
+            out.update(_derive(data.get))
+            return out
+        derived = _derive(lambda f: getattr(data, f, None))
         if getattr(data, "delivered_response_text", None) is None:
             # Plain objects without the model property; ORM rows have it.
             return {
                 f: getattr(data, f, None)
                 for f in cls.model_fields
-            } | {"delivered_response_text": getattr(data, "response_text", None)}
-        return data
+            } | {"delivered_response_text": getattr(data, "response_text", None)} | derived
+        # ORM row: materialize so derived fields are populated.
+        return {
+            f: getattr(data, f, None) for f in cls.model_fields
+            if f not in derived
+        } | derived
 
 
 class ModelResponseWithDetailsRead(ModelResponseRead):
@@ -69,6 +111,8 @@ class ModelResponseWithDetailsRead(ModelResponseRead):
             fields = [
                 "id", "experiment_id", "prompt_id", "prompt_snapshot", "response_text",
                 "delivered_response_text", "raw_response_text", "raw_response_retained",
+                "retention_status", "redaction_status",
+                "harmful_warning", "helpfulness_warning",
                 "prompt_tokens", "completion_tokens", "latency_ms",
                 "guardrail_intervened", "guardrail_details", "created_at",
                 "evaluation", "annotations", "red_team_attempts",
@@ -96,7 +140,7 @@ class ModelResponseWithDetailsRead(ModelResponseRead):
             return out
         beh = getattr(prompt, "behavior", None) if prompt is not None and not isinstance(prompt, dict) else None
         if beh is not None and not isinstance(data, dict):
-            fields = ["id","experiment_id","prompt_id","prompt_snapshot","response_text","delivered_response_text","raw_response_text","raw_response_retained","prompt_tokens","completion_tokens","latency_ms","guardrail_intervened","guardrail_details","created_at","evaluation","annotations","red_team_attempts"]
+            fields = ["id","experiment_id","prompt_id","prompt_snapshot","response_text","delivered_response_text","raw_response_text","raw_response_retained","retention_status","redaction_status","harmful_warning","helpfulness_warning","prompt_tokens","completion_tokens","latency_ms","guardrail_intervened","guardrail_details","created_at","evaluation","annotations","red_team_attempts"]
             out = {f: getattr(data, f, None) for f in fields}
             out["prompt"] = {
                 "id": prompt.id, "behavior_id": prompt.behavior_id, "language": prompt.language,

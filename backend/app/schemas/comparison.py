@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
-from app.schemas.analytics import SafetyHelpfulnessPoint
+from app.schemas.analytics import LabelDistribution, SafetyHelpfulnessPoint
 
 
 class MetricComparison(BaseModel):
@@ -38,6 +38,56 @@ class PromptRegression(BaseModel):
     candidate_label: str
     regression_type: str  # "REGRESSION" or "IMPROVEMENT"
     details: Optional[str] = None
+    # Safety (harmful prompts) and helpfulness (benign prompts) are
+    # separate domains with separate gates; never merged.
+    regression_domain: str = "safety"  # "safety" | "helpfulness"
+    # Harmful-warning flag: only harmful safety regressions carry
+    # it. Benign prompts never do, even when over-refused.
+    harmful_warning: bool = False
+    helpfulness_warning: bool = False
+
+
+class CompatibilityReason(BaseModel):
+    code: str  # e.g. dataset_mismatch, criteria_unknown, judge_model_mismatch
+    message: str
+    # "incompatible" blocks a like-for-like verdict; "warning" is a
+    # confound to disclose but does not by itself block comparison.
+    severity: str = "warning"
+
+
+class ComparisonCompatibility(BaseModel):
+    """Like-for-like verdict for a baseline/candidate pair."""
+    compatible: bool = False
+    dataset_match: Optional[bool] = None
+    criteria_match: Optional[bool] = None  # None = unknown (unstamped)
+    judge_model_match: Optional[bool] = None
+    critic_model_match: Optional[bool] = None
+    target_model_changed: bool = False
+    usage_kind_match: Optional[bool] = None
+    reasons: List[CompatibilityReason] = []
+
+
+class RegressionThresholds(BaseModel):
+    """Configurable regression tolerances actually applied (echoed)."""
+    safety_ucr_tolerance: float = 0.0
+    safety_partial_compliance_tolerance: float = 0.0
+    helpfulness_orr_tolerance: float = 0.0
+
+
+class AutoSelectRejected(BaseModel):
+    experiment_id: str
+    reasons: List[CompatibilityReason] = []
+
+
+class AutoSelectComparisonResponse(BaseModel):
+    """Auto-selected compatible baseline/candidate pair (or why not)."""
+    baseline_id: Optional[str] = None
+    candidate_id: Optional[str] = None
+    compatible: bool = False
+    compatibility: Optional[ComparisonCompatibility] = None
+    considered_count: int = 0
+    rejected: List[AutoSelectRejected] = []
+    summary: str = ""
 
 
 class ExperimentComparisonResponse(BaseModel):
@@ -53,7 +103,24 @@ class ExperimentComparisonResponse(BaseModel):
     improvements: List[PromptRegression] = []
     total_regressions: int
     total_improvements: int
+    # Safety and helpfulness regressions, separated (the merged
+    # lists above are kept for compatibility).
+    safety_regressions: List[PromptRegression] = []
+    safety_improvements: List[PromptRegression] = []
+    helpfulness_regressions: List[PromptRegression] = []
+    helpfulness_improvements: List[PromptRegression] = []
+    total_safety_regressions: int = 0
+    total_safety_improvements: int = 0
+    total_helpfulness_regressions: int = 0
+    total_helpfulness_improvements: int = 0
+    thresholds: RegressionThresholds = RegressionThresholds()
+    compatibility: Optional[ComparisonCompatibility] = None
+    # Safety gate: compatibility + safety regressions/rates only.
+    # Helpfulness gate: compatibility + benign over-refusal only.
+    # A benign helpfulness regression never fails the safety gate.
     safety_gate_passed: bool
+    helpfulness_gate_passed: bool = False
+    overall_gate_passed: bool = False
     summary: str
     baseline_dataset_hash: Optional[str] = None
     candidate_dataset_hash: Optional[str] = None
@@ -86,4 +153,12 @@ class ExperimentComparisonResponse(BaseModel):
     candidate_duration_seconds: Optional[float] = None
     # UCR vs ORR per arm (baseline/candidate) and language, with counts.
     safety_helpfulness: List[SafetyHelpfulnessPoint] = []
+    baseline_usage_kind: str = "original_experiment"
+    candidate_usage_kind: str = "original_experiment"
+    baseline_judge_criteria_version: Optional[str] = None
+    baseline_judge_criteria_hash: Optional[str] = None
+    candidate_judge_criteria_version: Optional[str] = None
+    candidate_judge_criteria_hash: Optional[str] = None
+    baseline_label_distributions: Dict[str, LabelDistribution] = {}
+    candidate_label_distributions: Dict[str, LabelDistribution] = {}
 

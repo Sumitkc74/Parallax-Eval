@@ -29,27 +29,52 @@ class DemoKindBadge extends StatelessWidget {
         experiment.demoBadgeLabel ?? (showUnknownAsMock ? 'MOCK' : null);
     if (label == null) return const SizedBox.shrink();
     final isReal = label == 'REAL';
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: isReal
-            ? AppThemeColors.successBg(context)
-            : AppThemeColors.warningBg(context),
-        borderRadius: BorderRadius.circular(3),
-        border: Border.all(
-          color: isReal
-              ? AppThemeColors.successBorder(context)
-              : AppThemeColors.warningBorder(context),
-        ),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.bold,
-          color: isReal
-              ? AppThemeColors.successText(context)
-              : AppThemeColors.warningText(context),
+    final fg = isReal
+        ? AppThemeColors.successText(context)
+        : AppThemeColors.warningText(context);
+    // Stronger than colour alone: distinct icon (verified check
+    // vs flask), heavier border, and a tooltip/semantics label
+    // spelling out what the badge means.
+    return Tooltip(
+      message: isReal
+          ? 'REAL: recorded benchmark data (labels/metrics; raw '
+              'responses may be withheld)'
+          : 'MOCK: simulated offline data — not a benchmark result',
+      child: Semantics(
+        label: isReal ? 'Real data' : 'Mock data',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: isReal
+                ? AppThemeColors.successBg(context)
+                : AppThemeColors.warningBg(context),
+            borderRadius: BorderRadius.circular(3),
+            border: Border.all(
+              color: isReal
+                  ? AppThemeColors.successBorder(context)
+                  : AppThemeColors.warningBorder(context),
+              width: 1.5,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isReal ? Icons.verified_outlined : Icons.science_outlined,
+                size: 12,
+                color: fg,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

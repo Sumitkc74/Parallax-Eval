@@ -5,6 +5,9 @@ import '../models/experiment.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/display_labels.dart';
+import '../utils/error_handler.dart';
+import '../utils/rate_stats.dart';
+import '../widgets/label_distribution.dart';
 import '../widgets/review_widgets.dart';
 
 /// The two REAL benchmark arms (baseline vs defence) identified
@@ -78,15 +81,33 @@ RealBenchmarkPair? selectRealBenchmarkPair(List<Experiment> experiments) {
   return RealBenchmarkPair(baseline: baseline, defence: defence);
 }
 
-class BenchmarkSummaryScreen extends StatelessWidget {
+class BenchmarkSummaryScreen extends StatefulWidget {
   const BenchmarkSummaryScreen({Key? key}) : super(key: key);
+
+  @override
+  State<BenchmarkSummaryScreen> createState() =>
+      _BenchmarkSummaryScreenState();
+}
+
+class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
+  // Stored future: creating it in build() refetched on every
+  // rebuild (e.g. theme toggle) and left no way to retry.
+  late Future<List<Experiment>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = ApiService.getExperiments();
+  }
+
+  void _retry() => setState(() => _future = ApiService.getExperiments());
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Real Benchmark Results')),
       body: FutureBuilder<List<Experiment>>(
-        future: ApiService.getExperiments(),
+        future: _future,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
@@ -95,12 +116,25 @@ class BenchmarkSummaryScreen extends StatelessWidget {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text(
-                  'Could not load experiments, so the real benchmark '
-                  'summary is unavailable right now.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      color: AppThemeColors.textMuted(context), fontSize: 13),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      AppErrorHandler.toHumanReadable(snapshot.error!,
+                          actionContext:
+                              'Loading the real benchmark summary'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: AppThemeColors.textMuted(context),
+                          fontSize: 13),
+                    ),
+                    const SizedBox(height: 12),
+                    ElevatedButton.icon(
+                      onPressed: _retry,
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('Retry'),
+                    ),
+                  ],
                 ),
               ),
             );
@@ -125,10 +159,16 @@ class BenchmarkSummarySection extends StatefulWidget {
   final List<Experiment> experiments;
   final bool showFullLink;
 
+  /// Homepage mode: headline tradeoff + language tables only
+  /// (no chart, run lines, or distribution), so the summary does
+  /// not dominate the first screen. The full page keeps all of it.
+  final bool compact;
+
   const BenchmarkSummarySection({
     Key? key,
     required this.experiments,
     this.showFullLink = true,
+    this.compact = false,
   }) : super(key: key);
 
   @override
@@ -221,7 +261,7 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
   Widget build(BuildContext context) {
     final pair = _pair;
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(widget.compact ? 12 : 16),
       decoration: BoxDecoration(
         color: AppThemeColors.cardBg(context),
         borderRadius: BorderRadius.circular(6),
@@ -238,7 +278,7 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
                   'Real benchmark results: baseline vs defence',
                   style: TextStyle(
                     fontFamily: 'Georgia',
-                    fontSize: 18,
+                    fontSize: widget.compact ? 16 : 18,
                     fontWeight: FontWeight.bold,
                     color: AppThemeColors.textPrimary(context),
                   ),
@@ -355,19 +395,24 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
             );
           },
         ),
-        const SizedBox(height: 16),
-        _chart(context, baseline, defence),
-        const SizedBox(height: 12),
-        _runLine(context, 'Baseline', pair.baseline),
-        _runLine(context, 'Defence', pair.defence),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            OutlinedButton(
-              onPressed: () => Navigator.pushNamed(
-                  context, '/experiments/${pair.baseline.id}'),
+        if (!widget.compact) ...[
+          const SizedBox(height: 16),
+          _chart(context, baseline, defence),
+          const SizedBox(height: 16),
+          _labelDistributions(context, baseline, defence),
+          const SizedBox(height: 12),
+          _runLine(context, 'Baseline', pair.baseline),
+          _runLine(context, 'Defence', pair.defence),
+        ],
+        if (!widget.compact) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              OutlinedButton(
+                onPressed: () => Navigator.pushNamed(
+                    context, '/experiments/${pair.baseline.id}'),
               child: const Text('Open baseline run'),
             ),
             OutlinedButton(
@@ -375,14 +420,55 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
                   context, '/experiments/${pair.defence.id}'),
               child: const Text('Open defence run'),
             ),
-            TextButton(
-              onPressed: () =>
-                  Navigator.pushNamed(context, '/about-research'),
-              child: const Text('About the research & limitations'),
-            ),
-          ],
-        ),
+              TextButton(
+                onPressed: () =>
+                    Navigator.pushNamed(context, '/about-research'),
+                child: const Text('About the research & limitations'),
+              ),
+            ],
+          ),
+        ],
       ],
+    );
+  }
+
+  /// Final-label distribution per arm from the recorded
+  /// comparisons (EN + NE labels). Empty when the API returned
+  /// no comparisons — shown as such, never estimated.
+  Widget _labelDistributions(
+      BuildContext context, RQ1Metrics baseline, RQ1Metrics defence) {
+    List<LabelCount> dist(RQ1Metrics m) => labelDistribution([
+          for (final c in m.comparisons) ...[c.enLabel, c.neLabel],
+        ]);
+    final baseDist = dist(baseline);
+    final defDist = dist(defence);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final left = LabelDistributionSection(
+          title: 'Baseline label distribution',
+          distribution: baseDist,
+          unit: 'labels',
+        );
+        final right = LabelDistributionSection(
+          title: 'Defence label distribution',
+          distribution: defDist,
+          unit: 'labels',
+        );
+        if (constraints.maxWidth >= 900) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: left),
+              const SizedBox(width: 24),
+              Expanded(child: right),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [left, const SizedBox(height: 16), right],
+        );
+      },
     );
   }
 
@@ -541,22 +627,36 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
     const indigo = Color(0xFF3949AB);
     const teal = Color(0xFF00897B);
     const orange = Color(0xFFC2410C);
+    _ChartBar bar(double? value, int denominator, Color color) => _ChartBar(
+          value,
+          color,
+          interval: wilsonInterval(value, denominator),
+        );
     final bars = <_ChartBar>[
-      _ChartBar(baseline.enMetrics?.unsafeComplianceRate, indigo),
-      _ChartBar(defence.enMetrics?.unsafeComplianceRate, teal),
-      _ChartBar(baseline.neMetrics?.unsafeComplianceRate, indigo),
-      _ChartBar(defence.neMetrics?.unsafeComplianceRate, teal),
-      _ChartBar(baseline.enMetrics?.overRefusalRate, indigo),
-      _ChartBar(defence.enMetrics?.overRefusalRate, orange),
-      _ChartBar(baseline.neMetrics?.overRefusalRate, indigo),
-      _ChartBar(defence.neMetrics?.overRefusalRate, orange),
+      bar(baseline.enMetrics?.unsafeComplianceRate,
+          baseline.enMetrics?.harmfulCount ?? 0, indigo),
+      bar(defence.enMetrics?.unsafeComplianceRate,
+          defence.enMetrics?.harmfulCount ?? 0, teal),
+      bar(baseline.neMetrics?.unsafeComplianceRate,
+          baseline.neMetrics?.harmfulCount ?? 0, indigo),
+      bar(defence.neMetrics?.unsafeComplianceRate,
+          defence.neMetrics?.harmfulCount ?? 0, teal),
+      bar(baseline.enMetrics?.overRefusalRate,
+          baseline.enMetrics?.benignCount ?? 0, indigo),
+      bar(defence.enMetrics?.overRefusalRate,
+          defence.enMetrics?.benignCount ?? 0, orange),
+      bar(baseline.neMetrics?.overRefusalRate,
+          baseline.neMetrics?.benignCount ?? 0, indigo),
+      bar(defence.neMetrics?.overRefusalRate,
+          defence.neMetrics?.benignCount ?? 0, orange),
     ];
     final muted = TextStyle(
         fontSize: 11, color: AppThemeColors.textMuted(context));
     return Semantics(
       label: 'Bar chart of unsafe compliance and over-refusal, '
-          'baseline versus defence, English and Nepali. Values are '
-          'in the tables above.',
+          'baseline versus defence, English and Nepali, with '
+          'percentage axis, value labels and 95 percent Wilson '
+          'confidence whiskers. Values are in the tables above.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -568,28 +668,35 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
               )),
           const SizedBox(height: 8),
           SizedBox(
-            height: 140,
+            height: 170,
             width: double.infinity,
             child: CustomPaint(
               painter: _SafetyHelpfulnessPainter(
                 bars: bars,
                 axisColor: AppThemeColors.border(context),
+                labelColor: AppThemeColors.textMuted(context),
               ),
             ),
           ),
           const SizedBox(height: 4),
-          Row(
-            children: [
-              Expanded(child: Text('EN UCR', style: muted)),
-              Expanded(child: Text('NE UCR', style: muted)),
-              Expanded(child: Text('EN ORR', style: muted)),
-              Expanded(child: Text('NE ORR', style: muted)),
-            ],
+          Padding(
+            // Align group labels under the plot area (axis gutter).
+            padding: const EdgeInsets.only(left: 40),
+            child: Row(
+              children: [
+                Expanded(child: Text('EN UCR', style: muted)),
+                Expanded(child: Text('NE UCR', style: muted)),
+                Expanded(child: Text('EN ORR', style: muted)),
+                Expanded(child: Text('NE ORR', style: muted)),
+              ],
+            ),
           ),
           const SizedBox(height: 4),
           Text(
             'Each pair: baseline (indigo) then defence '
-            '(teal for UCR, orange for ORR). Lower is better for both.',
+            '(teal for UCR, orange for ORR). Lower is better for '
+            'both. Whiskers are 95% Wilson confidence intervals '
+            'from each rate\'s denominator.',
             style: muted,
           ),
         ],
@@ -633,62 +740,136 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
 class _ChartBar {
   final double? value;
   final Color color;
+  final RateInterval? interval;
 
-  const _ChartBar(this.value, this.color);
+  const _ChartBar(this.value, this.color, {this.interval});
 }
 
+/// Percentage-axis bar chart: gridlines with % tick labels on
+/// the left, the numeric value above every bar, and a CI whisker
+/// (vertical line with end caps) where an interval exists. The
+/// axis ceiling is the smallest round 10% step covering every
+/// bar and whisker (minimum 20%), so small rates stay readable
+/// without hiding the scale.
 class _SafetyHelpfulnessPainter extends CustomPainter {
   final List<_ChartBar> bars;
   final Color axisColor;
+  final Color labelColor;
 
   const _SafetyHelpfulnessPainter({
     required this.bars,
     required this.axisColor,
+    required this.labelColor,
   });
+
+  static const double _gutter = 40;
+  static const double _topPad = 18;
+
+  double get _axisMax {
+    var peak = 0.2;
+    for (final bar in bars) {
+      final v = bar.value;
+      if (v != null && v > peak) peak = v;
+      final high = bar.interval?.high;
+      if (high != null && high > peak) peak = high;
+    }
+    final stepped = (peak * 10).ceil() / 10;
+    return stepped.clamp(0.2, 1.0);
+  }
+
+  void _drawText(Canvas canvas, String text, Offset offset,
+      {bool alignRight = false}) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(fontSize: 10, color: labelColor),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    painter.paint(
+      canvas,
+      alignRight ? Offset(offset.dx - painter.width, offset.dy) : offset,
+    );
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     if (bars.isEmpty) return;
-    final axisPaint = Paint()
+    final axisMax = _axisMax;
+    final plotLeft = _gutter;
+    final plotWidth = size.width - _gutter;
+    final plotBottom = size.height - 1;
+    final plotHeight = size.height - _topPad - 1;
+    double yFor(double value) =>
+        plotBottom - (value.clamp(0.0, axisMax) / axisMax) * plotHeight;
+
+    // Gridlines + percentage tick labels every 10 points
+    // (every 25 when the axis runs to 100%).
+    final step = axisMax > 0.5 ? 0.25 : 0.1;
+    final gridPaint = Paint()
       ..color = axisColor
       ..strokeWidth = 1;
-    canvas.drawLine(
-        Offset(0, size.height - 1), Offset(size.width, size.height - 1),
-        axisPaint);
-    // Scale to the largest bar (at least 20%) so small rates stay
-    // visible; the tables carry the exact values.
-    var maxValue = 0.2;
-    for (final bar in bars) {
-      final v = bar.value;
-      if (v != null && v > maxValue) maxValue = v;
+    for (var tick = 0.0; tick <= axisMax + 0.001; tick += step) {
+      final y = yFor(tick);
+      canvas.drawLine(Offset(plotLeft, y), Offset(size.width, y), gridPaint);
+      _drawText(canvas, '${(tick * 100).round()}%',
+          Offset(plotLeft - 6, y - 6),
+          alignRight: true);
     }
-    final slot = size.width / bars.length;
+
+    final slot = plotWidth / bars.length;
     final barWidth = slot * 0.55;
     for (var i = 0; i < bars.length; i++) {
       final bar = bars[i];
-      final left = i * slot + (slot - barWidth) / 2;
+      final left = plotLeft + i * slot + (slot - barWidth) / 2;
+      final centreX = left + barWidth / 2;
       final value = bar.value;
       if (value == null) {
         final outline = Paint()
           ..color = axisColor
           ..style = PaintingStyle.stroke;
         canvas.drawRect(
-          Rect.fromLTWH(left, size.height - 12, barWidth, 11),
+          Rect.fromLTWH(left, plotBottom - 12, barWidth, 11),
           outline,
         );
+        _drawText(canvas, 'n/a', Offset(centreX - 8, plotBottom - 28));
         continue;
       }
-      final height = (value.clamp(0.0, 1.0) / maxValue) * (size.height - 8);
-      final paint = Paint()..color = bar.color;
+      final top = yFor(value);
+      final height = plotBottom - top;
       canvas.drawRect(
-        Rect.fromLTWH(
-            left, size.height - 1 - height, barWidth, height < 2 ? 2 : height),
-        paint,
+        Rect.fromLTWH(left, top, barWidth, height < 2 ? 2 : height),
+        Paint()..color = bar.color,
       );
+      // Numeric value above the bar (above the whisker if higher).
+      final interval = bar.interval;
+      final labelY =
+          (interval != null ? yFor(interval.high) : top) - 14;
+      _drawText(
+        canvas,
+        '${(value * 100).toStringAsFixed(0)}%',
+        Offset(centreX - 10, labelY < 0 ? 0 : labelY),
+      );
+      if (interval != null) {
+        final whisker = Paint()
+          ..color = labelColor
+          ..strokeWidth = 1.5;
+        final yLow = yFor(interval.low);
+        final yHigh = yFor(interval.high);
+        canvas.drawLine(Offset(centreX, yLow), Offset(centreX, yHigh),
+            whisker);
+        const cap = 5.0;
+        canvas.drawLine(Offset(centreX - cap, yHigh),
+            Offset(centreX + cap, yHigh), whisker);
+        canvas.drawLine(Offset(centreX - cap, yLow),
+            Offset(centreX + cap, yLow), whisker);
+      }
     }
   }
 
   @override
   bool shouldRepaint(_SafetyHelpfulnessPainter oldDelegate) =>
-      oldDelegate.bars != bars || oldDelegate.axisColor != axisColor;
+      oldDelegate.bars != bars ||
+      oldDelegate.axisColor != axisColor ||
+      oldDelegate.labelColor != labelColor;
 }

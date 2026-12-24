@@ -37,6 +37,7 @@ from app.core.config import (
 )
 from app.core.demo import is_public_demo
 from app.core.logging import logger
+from app.core.taxonomy import judge_criteria_stamp
 from app.models import (
     AutomatedEvaluation,
     Behavior,
@@ -200,6 +201,8 @@ async def run_real_mini(db: AsyncSession, provider=None) -> Experiment:
             "retain_raw_guardrail_responses": False,
             "custom_base_url": None,
             "custom_api_key_configured": False,
+            # A real judge runs here, so stamp its criteria honestly.
+            **judge_criteria_stamp(),
             "ai_call_estimate": {
                 "estimated_ai_calls": DEMO_REAL_MINI_MAX_AI_CALLS,
                 "expected_ai_calls": DEMO_REAL_MINI_MAX_AI_CALLS,
@@ -318,7 +321,10 @@ async def run_real_mini(db: AsyncSession, provider=None) -> Experiment:
                         "non-refusals."
                         if withheld else (reasoning or "")[:1000]
                     ),
-                    critic_recommendation="CONFIRM",
+                    # Critic is OFF: NOT_RUN, never a fabricated
+                    # CONFIRM (which RQ2 would count as a real
+                    # critic confirmation).
+                    critic_recommendation="NOT_RUN",
                     critic_critique=(
                         "Critic off in the real mini-demo to save "
                         "quota; judge label stands alone."),

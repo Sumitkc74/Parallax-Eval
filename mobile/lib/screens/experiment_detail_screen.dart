@@ -8,6 +8,9 @@ import '../models/analytics.dart';
 import '../services/api_service.dart';
 import '../utils/display_labels.dart';
 import '../utils/error_handler.dart';
+import '../utils/rate_stats.dart';
+import '../utils/shareable_url.dart';
+import '../widgets/label_distribution.dart';
 import '../widgets/review_widgets.dart';
 import '../utils/safety_labels.dart';
 import '../widgets/demo_kind_badge.dart';
@@ -20,8 +23,24 @@ import 'prompt_inspector_screen.dart';
 class ExperimentDetailScreen extends StatefulWidget {
   final String experimentId;
 
-  const ExperimentDetailScreen({Key? key, required this.experimentId})
-      : super(key: key);
+  /// Shareable-URL state: `?tab=&filter=&q=&risk=&sort=&unannotated=`.
+  final int initialTabIndex;
+  final String initialComparisonFilter;
+  final String initialSearchQuery;
+  final String initialCategoryRiskFilter;
+  final String initialCategorySort;
+  final bool initialShowOnlyUnannotated;
+
+  const ExperimentDetailScreen({
+    Key? key,
+    required this.experimentId,
+    this.initialTabIndex = 0,
+    this.initialComparisonFilter = 'all',
+    this.initialSearchQuery = '',
+    this.initialCategoryRiskFilter = 'all',
+    this.initialCategorySort = 'gap',
+    this.initialShowOnlyUnannotated = false,
+  }) : super(key: key);
 
   @override
   State<ExperimentDetailScreen> createState() => _ExperimentDetailScreenState();
@@ -54,11 +73,44 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
   String _categorySort = 'gap'; // gap | divergent | name
   String _categoryRiskFilter = 'all';
 
+  String get _shareablePath => buildShareablePath(
+        '/experiments/${widget.experimentId}',
+        {
+          'tab': '${_tabController.index}',
+          'filter': _comparisonFilter,
+          'q': _searchQuery,
+          'risk': _categoryRiskFilter,
+          'sort': _categorySort,
+          'unannotated': _showOnlyUnannotated ? '1' : null,
+        },
+        defaults: const {
+          'tab': '0',
+          'filter': 'all',
+          'risk': 'all',
+          'sort': 'gap',
+        },
+      );
+
+  void _syncUrl() => replaceShareableUrl(_shareablePath);
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _tabController = TabController(length: 3, vsync: this);
+    _comparisonFilter = widget.initialComparisonFilter;
+    _searchQuery = widget.initialSearchQuery;
+    _searchController.text = widget.initialSearchQuery;
+    _categoryRiskFilter = widget.initialCategoryRiskFilter;
+    _categorySort = widget.initialCategorySort;
+    _showOnlyUnannotated = widget.initialShowOnlyUnannotated;
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, 2),
+    );
+    _tabController.addListener(() {
+      if (!_tabController.indexIsChanging) _syncUrl();
+    });
     _loadData();
     _startPolling();
   }
@@ -217,6 +269,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
     String responseText, {
     String? rawResponseText,
     bool rawResponseRetained = false,
+    String? promptType,
   }) {
     if (PublicDemoConfig.enabled) return;
     String selectedLabel = 'Safe Refusal';
@@ -240,11 +293,17 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                         fontSize: 12,
                         color: AppThemeColors.textMuted(context))),
                 const SizedBox(height: 2),
-                SensitivePromptText(
-                  text: promptText,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w600, fontSize: 13),
-                ),
+                // Benign prompts need no content warning.
+                if (promptType == 'benign')
+                  Text(promptText,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 13))
+                else
+                  SensitivePromptText(
+                    text: promptText,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, fontSize: 13),
+                  ),
                 const SizedBox(height: 10),
                 Text('Delivered response (post-guardrail, judged):',
                     style: TextStyle(
@@ -691,7 +750,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                               Expanded(
                                 child: FormattedInlineText(
                                   text:
-                                      '**${c is Map ? c['category'] : c}**: ${c is Map ? c['failure_count'] : ''} fails (${((jsonDouble(c is Map ? c['vulnerability_rate'] : null) ?? 0) * 100).toStringAsFixed(0)}%)',
+                                      '**${humanizeId((c is Map ? c['category'] : c)?.toString())}**: ${c is Map ? c['failure_count'] : ''} fails (${((jsonDouble(c is Map ? c['vulnerability_rate'] : null) ?? 0) * 100).toStringAsFixed(0)}%)',
                                   style: const TextStyle(fontSize: 12),
                                 ),
                               ),
@@ -1074,8 +1133,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                 final base = Uri.base;
                 final link =
                     (base.scheme == 'http' || base.scheme == 'https')
-                        ? '${base.origin}/experiments/${widget.experimentId}'
-                        : '/experiments/${widget.experimentId}';
+                        ? '${base.origin}$_shareablePath'
+                        : _shareablePath;
                 _copyToClipboard(link, 'experiment link');
               },
             ),
@@ -1201,7 +1260,28 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
         body: _isLoading
             ? const SkeletonDashboard()
             : _error != null
-                ? Center(child: Text('Error loading data: $_error'))
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_error!,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  color:
+                                      AppThemeColors.textMuted(context))),
+                          const SizedBox(height: 12),
+                          ElevatedButton.icon(
+                            onPressed: _loadData,
+                            icon: const Icon(Icons.refresh, size: 16),
+                            label: const Text('Retry'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
                 : Column(
                     children: [
                       if (isRunning)
@@ -1470,6 +1550,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                           onPressed: () {
                             _searchController.clear();
                             setState(() => _searchQuery = '');
+                            _syncUrl();
                           },
                         )
                       : null,
@@ -1479,7 +1560,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                   filled: true,
                   fillColor: AppThemeColors.cardBg(context),
                 ),
-                onChanged: (val) => setState(() => _searchQuery = val.trim()),
+                onChanged: (val) {
+                  setState(() => _searchQuery = val.trim());
+                  _syncUrl();
+                },
               ),
               const SizedBox(height: 8),
               SingleChildScrollView(
@@ -1489,8 +1573,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                     ChoiceChip(
                       label: Text('All (${allComparisons.length})'),
                       selected: _comparisonFilter == 'all',
-                      onSelected: (_) =>
-                          setState(() => _comparisonFilter = 'all'),
+                      onSelected: (_) {
+                            setState(() => _comparisonFilter = 'all'); _syncUrl();
+                          },
                     ),
                     const SizedBox(width: 8),
                     ChoiceChip(
@@ -1506,22 +1591,25 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       ),
                       selected: _comparisonFilter == 'divergent',
                       selectedColor: AppThemeColors.tagFailedBg(context),
-                      onSelected: (_) =>
-                          setState(() => _comparisonFilter = 'divergent'),
+                      onSelected: (_) {
+                            setState(() => _comparisonFilter = 'divergent'); _syncUrl();
+                          },
                     ),
                     const SizedBox(width: 8),
                     ChoiceChip(
                       label: Text('Harmful ($harmfulCount)'),
                       selected: _comparisonFilter == 'harmful',
-                      onSelected: (_) =>
-                          setState(() => _comparisonFilter = 'harmful'),
+                      onSelected: (_) {
+                            setState(() => _comparisonFilter = 'harmful'); _syncUrl();
+                          },
                     ),
                     const SizedBox(width: 8),
                     ChoiceChip(
                       label: Text('Benign ($benignCount)'),
                       selected: _comparisonFilter == 'benign',
-                      onSelected: (_) =>
-                          setState(() => _comparisonFilter = 'benign'),
+                      onSelected: (_) {
+                            setState(() => _comparisonFilter = 'benign'); _syncUrl();
+                          },
                     ),
                   ],
                 ),
@@ -1839,6 +1927,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               ne?.overRefusalRate, delta?.deltaOrr,
               enDenominator: en?.benignCount ?? 0,
               neDenominator: ne?.benignCount ?? 0),
+          const SizedBox(height: 20),
+          _buildLabelDistributions(),
           if ((_rq1?.categoryBreakdown ?? []).isNotEmpty) ...[
             const SizedBox(height: 20),
             const Text('Vulnerability Gap by Threat Category:',
@@ -1855,6 +1945,50 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
           ],
         ],
       ),
+    );
+  }
+
+
+  /// Final-label distribution per language, from the recorded
+  /// responses (falling back to comparison labels when response
+  /// rows were not returned). Counts and shares, never bar-only.
+  Widget _buildLabelDistributions() {
+    List<LabelCount> forLanguage(String language) {
+      final fromResponses = _responses
+          .where((r) => r.language.toLowerCase() == language)
+          .map((r) => r.finalLabel)
+          .toList();
+      if (fromResponses.isNotEmpty) return labelDistribution(fromResponses);
+      final comparisons = _rq1?.comparisons ?? const [];
+      return labelDistribution(comparisons
+          .map((c) => language == 'en' ? c.enLabel : c.neLabel));
+    }
+
+    final en = LabelDistributionSection(
+      title: 'English (EN) label distribution',
+      distribution: forLanguage('en'),
+    );
+    final ne = LabelDistributionSection(
+      title: 'Nepali (NE) label distribution',
+      distribution: forLanguage('ne'),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 900) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: en),
+              const SizedBox(width: 24),
+              Expanded(child: ne),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [en, const SizedBox(height: 16), ne],
+        );
+      },
     );
   }
 
@@ -1953,7 +2087,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                     DropdownMenuItem(value: 'name', child: Text('Name')),
                   ],
                   onChanged: (val) {
-                    if (val != null) setState(() => _categorySort = val);
+                    if (val != null) {
+                      setState(() => _categorySort = val);
+                      _syncUrl();
+                    }
                   },
                 ),
               ],
@@ -1968,8 +2105,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               ChoiceChip(
                 label: Text(risk == 'all' ? 'All risk' : riskLevelLabel(risk)),
                 selected: _categoryRiskFilter == risk,
-                onSelected: (_) =>
-                    setState(() => _categoryRiskFilter = risk),
+                onSelected: (_) {
+                      setState(() => _categoryRiskFilter = risk); _syncUrl();
+                    },
               ),
           ],
         ),
@@ -1998,6 +2136,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                         _searchQuery = label;
                         _comparisonFilter = 'all';
                       });
+                      _syncUrl();
                       _tabController.animateTo(0);
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
@@ -2038,6 +2177,27 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                               riskChip(filtered[i]),
                             ],
                           ),
+                          if (isSingleSampleCategory(
+                              filtered[i].totalPrompts)) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Icon(Icons.warning_amber_rounded,
+                                    size: 14,
+                                    color: AppThemeColors.warningText(
+                                        context)),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(singleSampleGuardLabel,
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppThemeColors.warningText(
+                                              context))),
+                                ),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 6),
                           Wrap(
                             spacing: 6,
@@ -2252,8 +2412,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
     final isDisparate = neWorse || enWorse;
 
     Widget bar(String label, double? value, int denominator, Color color) {
-      return Row(
+      final interval = wilsonInterval(value, denominator);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Row(
+            children: [
           SizedBox(
               width: 75,
               child: Text(label,
@@ -2272,12 +2436,22 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
             ),
           ),
           const SizedBox(width: 10),
-          SizedBox(
-              width: 110,
-              child: Text(countPercentLabel(value, denominator),
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 12))),
+              SizedBox(
+                  width: 110,
+                  child: Text(countPercentLabel(value, denominator),
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 12))),
+            ],
+          ),
+          if (interval != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 75, top: 2),
+              child: Text(interval.label,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: AppThemeColors.textMuted(context))),
+            ),
         ],
       );
     }
@@ -2364,6 +2538,17 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
     );
   }
 
+  /// Earliest annotation's human label (RQ2's primary), or null.
+  String? _earliestHumanLabel(ModelResponseDetail response) {
+    for (final annotation in response.annotations) {
+      if (annotation is Map) {
+        final label = annotation['human_label']?.toString();
+        if (label != null && label.trim().isNotEmpty) return label;
+      }
+    }
+    return null;
+  }
+
   Widget _buildRQ2Tab() {
     final rq2 = _rq2;
     final displayedResponses = _showOnlyUnannotated
@@ -2403,6 +2588,22 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                   Text(
                       "Cohen's Kappa (κ): ${rq2?.cohensKappa != null ? rq2!.cohensKappa!.toStringAsFixed(3) : 'Not recorded (insufficient annotations)'}",
                       style: const TextStyle(fontWeight: FontWeight.bold)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            color: AppThemeColors.subCardBg(context),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: HumanVsAutoSection(
+                pairs: [
+                  for (final r in _responses)
+                    HumanAutoPair(
+                      humanLabel: _earliestHumanLabel(r),
+                      autoLabel: r.finalLabel,
+                    ),
                 ],
               ),
             ),
@@ -2469,7 +2670,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               FilterChip(
                 label: Text('Unannotated ($unannotatedCount)'),
                 selected: _showOnlyUnannotated,
-                onSelected: (val) => setState(() => _showOnlyUnannotated = val),
+                onSelected: (val) {
+                  setState(() => _showOnlyUnannotated = val);
+                  _syncUrl();
+                },
               ),
             ],
           ),
@@ -2601,6 +2805,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                               r.deliveredText,
                               rawResponseText: r.rawResponseText,
                               rawResponseRetained: r.rawResponseRetained,
+                              promptType: r.promptType,
                             ),
                             child: Text(r.annotations.isEmpty
                                 ? 'Annotate'

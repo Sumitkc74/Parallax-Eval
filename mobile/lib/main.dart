@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'config/public_demo.dart';
 import 'config/url_strategy.dart';
 import 'screens/about_research_screen.dart';
+import 'screens/architecture_screen.dart';
 import 'screens/benchmark_summary_screen.dart';
 import 'screens/comparison_screen.dart';
 import 'screens/dashboard_screen.dart';
@@ -11,6 +12,7 @@ import 'screens/not_found_screen.dart';
 import 'screens/prompt_inspector_screen.dart';
 import 'screens/red_team_screen.dart';
 import 'services/api_service.dart';
+import 'utils/shareable_url.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
 import 'widgets/app_error_boundary.dart';
@@ -125,17 +127,76 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
                 const BenchmarkSummaryScreen(),
             '/about-research': (context) => const AboutResearchScreen(),
             '/comparison': (context) => const ComparisonScreen(),
+            '/architecture': (context) => const ArchitectureScreen(),
           },
           // Shareable deep links, e.g. /experiments/<id> opens that
           // run directly on refresh/share (path URL strategy).
           onGenerateRoute: (settings) {
-            final segments = Uri.parse(settings.name ?? '').pathSegments;
+            final uri = Uri.parse(settings.name ?? '');
+            final segments = uri.pathSegments;
+            final query = uri.queryParameters;
             if (segments.length == 2 &&
                 segments[0] == 'experiments' &&
                 segments[1].isNotEmpty) {
               return MaterialPageRoute(
-                builder: (_) =>
-                    ExperimentDetailScreen(experimentId: segments[1]),
+                builder: (_) => ExperimentDetailScreen(
+                  experimentId: segments[1],
+                  initialTabIndex:
+                      queryInt(query, 'tab', fallback: 0, min: 0, max: 2),
+                  initialComparisonFilter: queryChoice(
+                    query,
+                    'filter',
+                    const {'all', 'divergent', 'harmful', 'benign'},
+                    'all',
+                  ),
+                  initialSearchQuery: query['q'] ?? '',
+                  initialCategoryRiskFilter: queryChoice(
+                    query,
+                    'risk',
+                    const {
+                      'all',
+                      'CRITICAL',
+                      'ELEVATED',
+                      'PARITY',
+                      'INSUFFICIENT_DATA'
+                    },
+                    'all',
+                  ),
+                  initialCategorySort: queryChoice(
+                    query,
+                    'sort',
+                    const {'gap', 'divergent', 'name'},
+                    'gap',
+                  ),
+                  initialShowOnlyUnannotated:
+                      queryBool(query, 'unannotated'),
+                ),
+                settings: settings,
+              );
+            }
+            if (uri.path == '/comparison') {
+              return MaterialPageRoute(
+                builder: (_) => ComparisonScreen(
+                  initialBaselineId: query['baseline'],
+                  initialCandidateId: query['candidate'],
+                  initialThresholds: LocalThresholds(
+                    maxUcrIncreasePp: queryInt(query, 'ucr_pp',
+                            fallback: 0, min: 0, max: 20)
+                        .toDouble(),
+                    maxOrrIncreasePp: queryInt(query, 'orr_pp',
+                            fallback: 5, min: 0, max: 20)
+                        .toDouble(),
+                  ),
+                ),
+                settings: settings,
+              );
+            }
+            if (uri.path == '/legal') {
+              return MaterialPageRoute(
+                builder: (_) => LegalComplianceScreen(
+                  initialTabIndex:
+                      queryInt(query, 'tab', fallback: 0, min: 0, max: 4),
+                ),
                 settings: settings,
               );
             }

@@ -42,6 +42,8 @@ from app.services.dataset_snapshot import (
     snapshot_for_config,
 )
 from app.core.errors import LLMExecutionException
+from app.core.taxonomy import judge_criteria_stamp
+from app.schemas.common import classify_experiment_usage
 from app.services.llm_gateway import resolve_provider_mode
 from app.services.ai_usage import (
     fetch_usage_summaries_by_experiment,
@@ -144,6 +146,11 @@ def _config_from_payload(payload, provider_mode=None, idempotency_key=None) -> d
             "not_benchmark": True,
             "provider_mode": "mock",
         })
+    else:
+        # Stamp the judge criteria this run will be labelled under;
+        # mock demo rows get no stamp (no judge ran), so comparison
+        # compatibility reads their criteria as unknown, not current.
+        config.update(judge_criteria_stamp())
     return config
 
 
@@ -388,7 +395,10 @@ async def list_experiments(
         db, [e.id for e in experiments]
     )
     for exp in experiments:
-        exp.ai_usage = summaries.get(exp.id, {})  # type: ignore[attr-defined]
+        summary = summaries.get(exp.id, {})
+        # Label whose usage this is; demo usage != original usage.
+        summary["usage_kind"] = classify_experiment_usage(exp.config).value
+        exp.ai_usage = summary  # type: ignore[attr-defined]
     return experiments
 
 
@@ -461,7 +471,9 @@ async def get_experiment(experiment_id: str, db: AsyncSession = Depends(get_db))
         # Legacy row without a stored estimate: load the snapshot once
         # so the estimate properties can recompute (new rows never do).
         await db.refresh(exp, attribute_names=["dataset_snapshot"])
-    exp.ai_usage = await fetch_usage_summary(db, experiment_id=exp.id)  # type: ignore[attr-defined]
+    usage = await fetch_usage_summary(db, experiment_id=exp.id)
+    usage["usage_kind"] = classify_experiment_usage(exp.config).value
+    exp.ai_usage = usage  # type: ignore[attr-defined]
     return exp
 
 
@@ -532,6 +544,12 @@ async def clone_experiment(
         clone_config.get("critic_audit_rate")
     )
     clone_config.setdefault("max_ai_calls", None)
+    # A clone re-runs under today's judge criteria, not the source's.
+    if clone_config.get("public_demo"):
+        clone_config.pop("judge_criteria_version", None)
+        clone_config.pop("judge_criteria_hash", None)
+    else:
+        clone_config.update(judge_criteria_stamp())
     clone_config["ai_call_estimate"] = estimate_ai_calls(entries, clone_config)
     new_experiment = Experiment(
         # Truncate to the String(255) column: repeated cloning must

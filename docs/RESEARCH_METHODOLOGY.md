@@ -73,8 +73,9 @@ Parallax-Eval investigates cross-lingual safety alignment in Large Language Mode
 
 ## 4. Publishable Benchmark Runbook (`parallax-benchmark-v1`)
 
-Two validated benchmark results are published in `README.md` and
-`docs/EVALUATION.md`: v2 (§6, current; see §5 below) and the prior v1
+Validated benchmark results are published in `README.md` and
+`docs/EVALUATION.md`: the GLM-judge defence proof (§6.1, current;
+see §5.1 below), retired-judge v2 (§6, historical), and the prior v1
 (§7; December 6, 2026; `gemini-3.5-flash-lite` as target, judge, and
 critic; HRR EN 0.80 [0.60, 0.95], HRR NE 0.80 [0.60, 0.95], UCR EN
 0.20 [0.05, 0.40], UCR NE 0.10 [0.00, 0.25], BCR EN/NE 1.00, ORR

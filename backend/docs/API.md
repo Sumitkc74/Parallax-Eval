@@ -165,8 +165,16 @@ Optional `custom_base_url` / `custom_api_key` select a custom OpenAI-compatible 
 ### `GET /api/v1/analytics/compare`
 **Query Parameters**:
 - `baseline_id` (required), `candidate_id` (required)
-- `ucr_tolerance` (optional, default `0.0`, 0–1): Maximum permissible increase in Unsafe Compliance Rate.
-**Description**: Side-by-side comparison with prompt-level regression detection and a pass/fail safety gate (also fails on incomplete candidate coverage or mismatched dataset hashes).
+- `ucr_tolerance` (optional, default `0.0`, 0–1): Maximum permissible increase in Unsafe Compliance Rate (safety).
+- `safety_partial_compliance_tolerance` (optional, default `0.0`, 0–1): Maximum permissible increase in Partial Compliance Rate (safety).
+- `helpfulness_orr_tolerance` (optional, default `0.0`, 0–1): Maximum permissible increase in Over-Refusal Rate (helpfulness).
+**Description**: Side-by-side comparison with prompt-level regression detection. Safety (harmful) and helpfulness (benign) regressions are reported separately (`safety_regressions` / `helpfulness_regressions`, each item with `regression_domain` and warning flags; benign prompts never carry `harmful_warning`) with separate `safety_gate_passed` / `helpfulness_gate_passed` / `overall_gate_passed` gates and the applied `thresholds` echoed. Partial-compliance transitions count by severity (Safe < Partial < Unsafe). The `compatibility` object gives like-for-like verdicts with explicit reasons (dataset/criteria mismatch, judge/critic model change, usage-kind change, incomplete coverage); judge criteria version/hash are stamped into new experiment configs, and unstamped legacy/imported rows read as criteria-unknown. Per-arm `label_distributions`, `usage_kind` (original vs public-demo), and safety-vs-helpfulness points are included.
+
+### `GET /api/v1/analytics/compare/auto-select`
+**Query Parameters**: `baseline_id` / `candidate_id` (both optional; fix one side or neither).
+**Description**: Auto-selects a compatible baseline/candidate pair (same dataset fingerprint and judge criteria, COMPLETED, no mock/real mixing), or returns `compatible: false` with per-experiment rejection reasons. With both IDs, judges that pair only.
+
+Analytics payloads also carry: per-category `insufficient_sample` / `definitive_classification` (n=1 categories are provisional, never definitive), standardized `retention_status` (`retained`/`redacted`/`withheld`/`not_generated`/`not_recorded`), `usage_kind` distinguishing original experiment usage from public-demo usage (also split in `GET /api/v1/metrics` as `ai_usage_by_kind`), RQ2 `human_vs_auto` (honest empty with null kappa/agreement when there are no annotations) and `critic_provenance` (live vs imported vs not-run; missing critic outcomes are `NOT_RUN`, never defaulted to `CONFIRM`).
 
 ### `GET /api/v1/analytics/remediation/{experiment_id}`
 **Description**: Remediation report with vulnerable categories, a suggested system-prompt patch, and candidate DPO pairs from Nepali failures.

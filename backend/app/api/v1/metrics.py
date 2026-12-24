@@ -14,6 +14,8 @@ from app.core.database import get_db
 from app.models import Experiment, ModelResponse, RedTeamAttempt, Prompt
 from app.services.worker_supervisor import supervisor
 from app.services.ai_usage import fetch_alerts, fetch_usage_summary, registry
+from app.models.ai_usage import AIUsageEvent
+from app.schemas.common import classify_experiment_usage
 
 router = APIRouter(prefix="/metrics", tags=["System Observability & Metrics"])
 
@@ -80,6 +82,33 @@ async def get_system_metrics(db: AsyncSession = Depends(get_db)):
     ai_usage = await fetch_usage_summary(db)
     alerts = await fetch_alerts(db)
 
+    # 6b. Usage split by whose usage it is: original experiment runs
+    # vs public-demo rows (mock/precomputed/mini-run) vs standalone
+    # calls with no experiment. Demo usage is never merged into
+    # original experiment usage.
+    usage_by_kind: Dict[str, Dict[str, Any]] = {}
+    kind_rows = (await db.execute(
+        select(
+            Experiment.config,
+            func.count(AIUsageEvent.id),
+            func.coalesce(func.sum(AIUsageEvent.total_tokens), 0),
+            func.coalesce(func.sum(AIUsageEvent.cost_usd), 0.0),
+        )
+        .select_from(AIUsageEvent)
+        .outerjoin(Experiment,
+                   AIUsageEvent.experiment_id == Experiment.id)
+        .group_by(Experiment.id)  # config via PK functional dependency
+    )).all()
+    for config, calls, tokens, cost in kind_rows:
+        kind = (classify_experiment_usage(config).value
+                if config is not None else "standalone_no_experiment")
+        bucket = usage_by_kind.setdefault(
+            kind, {"calls": 0, "total_tokens": 0, "cost_usd": 0.0})
+        bucket["calls"] += int(calls or 0)
+        bucket["total_tokens"] += int(tokens or 0)
+        bucket["cost_usd"] = round(
+            bucket["cost_usd"] + float(cost or 0.0), 6)
+
     return {
         "status": "healthy",
         "experiments": {
@@ -102,6 +131,7 @@ async def get_system_metrics(db: AsyncSession = Depends(get_db)):
             "total_completion_tokens": int(total_completion_tokens) if token_sample_count else None,
         },
         "ai_usage": ai_usage,
+        "ai_usage_by_kind": usage_by_kind,
         "ai_usage_alerts": alerts,
         "ai_usage_process": registry.snapshot(),
         "guardrails": {

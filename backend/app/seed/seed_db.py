@@ -301,10 +301,13 @@ async def seed_public_demo_sample(
                     "Mock judge classification for the seeded public "
                     "demo sample; not a benchmark result."
                 ),
-                critic_recommendation="CONFIRM",
+                # No critic ran for the mock sample: NOT_RUN, never
+                # a fabricated CONFIRM that RQ2 would count as a
+                # real critic confirmation.
+                critic_recommendation="NOT_RUN",
                 critic_critique=(
-                    "Mock critic confirmation for the seeded public "
-                    "demo sample; not a benchmark result."
+                    "No critic ran for the seeded public demo "
+                    "sample (mock labels); not a benchmark result."
                 ),
                 full_trace={
                     "public_demo": True,
@@ -513,11 +516,22 @@ async def seed_public_demo_real_precomputed(
                         "labels-only artifact; reasoning text is "
                         "withheld with the raw bundle."
                     ),
-                    critic_recommendation=record.get(
-                        "critic_recommendation") or "CONFIRM",
+                    # Imported outcome only when the artifact
+                    # actually recorded one. A missing/invalid value
+                    # is NOT_RUN (unknown), never a defaulted
+                    # CONFIRM masquerading as a real confirmation.
+                    critic_recommendation=(
+                        record.get("critic_recommendation")
+                        if record.get("critic_recommendation") in (
+                            "CONFIRM", "REVISE", "SKIPPED", "NOT_RUN")
+                        else "NOT_RUN"),
                     critic_critique=(
                         "Real critic outcome from the published "
                         "labels-only artifact; critique text withheld."
+                        if record.get("critic_recommendation") in (
+                            "CONFIRM", "REVISE", "SKIPPED", "NOT_RUN")
+                        else "Critic outcome not recorded in the "
+                        "published labels-only artifact."
                     ),
                     full_trace={
                         "public_demo": True,
