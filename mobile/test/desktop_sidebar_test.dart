@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/config/public_demo.dart';
 import 'package:mobile/main.dart';
+import 'package:mobile/screens/about_research_screen.dart';
 import 'package:mobile/theme/app_theme.dart';
 import 'package:mobile/widgets/desktop_sidebar.dart';
 
@@ -205,25 +206,42 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.byType(DesktopSidebar), findsOneWidget);
-      expect(find.text('Safety Dashboard'), findsOneWidget);
+      // Scope label finders to the sidebar: 'About the Research'
+      // also appears as the pushed screen's AppBar title (and on
+      // the dashboard itself), so unscoped text counts vary with
+      // which route is in the tree.
+      Finder sidebarText(String label) => find.descendant(
+            of: find.byType(DesktopSidebar),
+            matching: find.text(label),
+          );
 
-      await tester.tap(find.text('About the Research'));
+      expect(find.byType(DesktopSidebar), findsOneWidget);
+      expect(sidebarText('Safety Dashboard'), findsOneWidget);
+      expect(sidebarText('About the Research'), findsOneWidget);
+
+      await tester.tap(sidebarText('About the Research'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      // Sidebar is still there beside the pushed screen, whose own
-      // AppBar title accounts for the second 'About the Research'.
+      // Sidebar is still there beside the pushed screen.
       expect(find.byType(DesktopSidebar), findsOneWidget);
-      expect(find.text('About the Research'), findsNWidgets(2));
-      expect(find.text('Safety Dashboard'), findsOneWidget);
+      expect(find.byType(AboutResearchScreen), findsOneWidget);
+      expect(sidebarText('About the Research'), findsOneWidget);
+      expect(sidebarText('Safety Dashboard'), findsOneWidget);
 
       // Selecting the dashboard pops back to the existing dashboard
       // route instead of stacking a second one.
-      await tester.tap(find.text('Safety Dashboard'));
+      await tester.tap(sidebarText('Safety Dashboard'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('About the Research'), findsOneWidget);
+      expect(sidebarText('About the Research'), findsOneWidget);
       expect(find.byType(DesktopSidebar), findsOneWidget);
+      final dashboardTile = tester.widget<ListTile>(
+        find.ancestor(
+          of: sidebarText('Safety Dashboard'),
+          matching: find.byType(ListTile),
+        ),
+      );
+      expect(dashboardTile.selected, isTrue);
     });
 
     testWidgets('mobile width: no sidebar, drawer navigation unchanged',

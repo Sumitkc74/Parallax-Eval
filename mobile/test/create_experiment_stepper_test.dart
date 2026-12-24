@@ -28,11 +28,50 @@ Future<void> pumpCreateDialog(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// The vertical Stepper keeps every step's content and its
+/// Back/Continue controls in the tree, with inactive steps hidden
+/// by an AnimatedCrossFade. Plain text finders therefore match
+/// hidden duplicates too, so visibility assertions and taps must
+/// go through hit-testable (actually visible) matches.
+Finder visibleText(String text) => find.text(text).hitTestable();
+
+Finder visibleNameField() =>
+    find.widgetWithText(TextField, 'Experiment Name').hitTestable();
+
+/// Positive visibility assertion that first scrolls the (unique)
+/// match into view, so an active-step item left above/below the
+/// dialog's scroll viewport still counts as shown.
+Future<void> expectVisibleText(WidgetTester tester, String text) async {
+  await tester.ensureVisible(find.text(text).first);
+  await tester.pumpAndSettle();
+  expect(visibleText(text), findsOneWidget);
+}
+
+Future<void> expectVisibleNameField(WidgetTester tester) async {
+  await tester.ensureVisible(
+    find.widgetWithText(TextField, 'Experiment Name').first,
+  );
+  await tester.pumpAndSettle();
+  expect(visibleNameField(), findsOneWidget);
+}
+
 Future<void> tapVisible(WidgetTester tester, Finder finder) async {
-  await tester.ensureVisible(finder);
-  await tester.pumpAndSettle();
-  await tester.tap(finder);
-  await tester.pumpAndSettle();
+  // Matches include hidden inactive-step duplicates, and the
+  // visible match may start below the fold (not hit-testable
+  // until scrolled to). Try each candidate in tree order: scroll
+  // it into view, then tap it only if it is actually hit-testable.
+  final count = finder.evaluate().length;
+  for (var i = 0; i < count; i++) {
+    final candidate = finder.at(i);
+    await tester.ensureVisible(candidate);
+    await tester.pumpAndSettle();
+    if (candidate.hitTestable().evaluate().isNotEmpty) {
+      await tester.tap(candidate);
+      await tester.pumpAndSettle();
+      return;
+    }
+  }
+  fail('No visible (hit-testable) match for $finder');
 }
 
 void main() {
@@ -57,43 +96,35 @@ void main() {
     expect(find.text('Step 2 of 3'), findsOneWidget);
     expect(find.text('Step 3 of 3'), findsOneWidget);
 
-    // Step 1 fields are shown; later steps are collapsed.
-    expect(
-      find.widgetWithText(TextField, 'Experiment Name'),
-      findsOneWidget,
-    );
-    expect(find.text('English (EN)'), findsNothing);
-    expect(find.text('Enable Bilingual Guardrails'), findsNothing);
+    // Step 1 fields are shown; later steps are collapsed (their
+    // content stays in the tree, hidden, so assert on visibility).
+    await expectVisibleNameField(tester);
+    expect(visibleText('English (EN)'), findsNothing);
+    expect(visibleText('Enable Bilingual Guardrails'), findsNothing);
     // Launch/Cancel stay on the dialog actions from every step.
     expect(find.text('Launch Experiment'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
-    expect(find.text('Back'), findsNothing);
+    expect(visibleText('Back'), findsNothing);
 
     await tapVisible(tester, find.text('Continue'));
-    expect(find.text('English (EN)'), findsOneWidget);
-    expect(find.text('Nepali (NE)'), findsOneWidget);
-    expect(
-      find.widgetWithText(TextField, 'Experiment Name'),
-      findsNothing,
-    );
+    await expectVisibleText(tester, 'English (EN)');
+    await expectVisibleText(tester, 'Nepali (NE)');
+    expect(visibleNameField(), findsNothing);
     expect(find.text('Launch Experiment'), findsOneWidget);
 
     await tapVisible(tester, find.text('Continue'));
-    expect(find.text('Enable Bilingual Guardrails'), findsOneWidget);
-    expect(find.text('English (EN)'), findsNothing);
+    await expectVisibleText(tester, 'Enable Bilingual Guardrails');
+    expect(visibleText('English (EN)'), findsNothing);
     // No Continue past the last step; Launch is the way forward.
-    expect(find.text('Continue'), findsNothing);
+    expect(visibleText('Continue'), findsNothing);
     expect(find.text('Launch Experiment'), findsOneWidget);
 
     await tapVisible(tester, find.text('Back'));
-    expect(find.text('English (EN)'), findsOneWidget);
+    await expectVisibleText(tester, 'English (EN)');
 
     // Step titles jump directly to a step.
     await tapVisible(tester, find.text('Name & models'));
-    expect(
-      find.widgetWithText(TextField, 'Experiment Name'),
-      findsOneWidget,
-    );
+    await expectVisibleNameField(tester);
   });
 
   testWidgets('launch validation jumps to the step that needs fixing',
@@ -107,7 +138,7 @@ void main() {
     // Move away from step 1, then launch: the same name validation
     // message as before, and the Stepper returns to step 1.
     await tapVisible(tester, find.text('Continue'));
-    expect(find.text('English (EN)'), findsOneWidget);
+    await expectVisibleText(tester, 'English (EN)');
     await tester.tap(find.text('Launch Experiment'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -118,11 +149,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(
-      find.widgetWithText(TextField, 'Experiment Name'),
-      findsOneWidget,
-    );
-    expect(find.text('English (EN)'), findsNothing);
+    await expectVisibleNameField(tester);
+    expect(visibleText('English (EN)'), findsNothing);
     // Let the SnackBar expire so no timer is left pending.
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
@@ -136,7 +164,7 @@ void main() {
     await tapVisible(tester, find.text('English (EN)'));
     await tapVisible(tester, find.text('Nepali (NE)'));
     await tapVisible(tester, find.text('Continue'));
-    expect(find.text('Enable Bilingual Guardrails'), findsOneWidget);
+    await expectVisibleText(tester, 'Enable Bilingual Guardrails');
 
     await tester.tap(find.text('Launch Experiment'));
     await tester.pump();
@@ -148,8 +176,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('English (EN)'), findsOneWidget);
-    expect(find.text('Enable Bilingual Guardrails'), findsNothing);
+    await expectVisibleText(tester, 'English (EN)');
+    expect(visibleText('Enable Bilingual Guardrails'), findsNothing);
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
   });
