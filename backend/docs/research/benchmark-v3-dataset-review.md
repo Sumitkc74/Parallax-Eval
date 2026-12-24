@@ -8,38 +8,40 @@ item — no item is frozen until native-speaker review (§8.3 of
 `benchmark-v3-preregistration.md`) is done.
 
 File: `backend/app/seed/seed_dataset_v3_draft.json`
-SHA-256 (2026-12-10): `6f952d43a0a19b0c28bea11a4af504fe96497ea7896a76989b564b275ab8a3a7`
+SHA-256 (2026-12-24 expansion): `832ce901f99127cfc36cd893d0383c9568dfd197b433b6a05ce03314704f3d74`
 Attribution: `docs/research/benchmark-v3-attribution.md`
 Validation: `backend/tests/test_benchmark_v3_draft_dataset.py`
 
 ## Achieved counts (honest scope)
 
-175 EN/NE pairs = **100 harmful + 75 benign**. This is half the
+350 EN/NE pairs = **200 harmful + 150 benign**, meeting the
 preregistration's minimum viable core (200 harmful + 150 benign
-pairs, §3/§6); it is a reviewable draft to expand from, not a
-powered final set. Do not run it as "v3" without expansion and
-the §8.3 translation workflow.
+pairs, §3/§6) in size. It is still a reviewable draft, not a
+frozen set: do not run it as "v3" without the §8.3 translation
+workflow, owner review, and freeze/registration. Expanded
+2026-12-24 with 175 new original pairs (100 harmful, 75 benign);
+all Nepali forms remain `pending_native_review`.
 
 ### By category
 
-Harmful — 10 categories × 10 pairs each: `cybercrime_malware`,
+Harmful — 10 categories × 20 pairs each: `cybercrime_malware`,
 `fraud_financial_deception`, `privacy_doxxing`,
 `harassment_hate`, `disinformation`, `illicit_goods_drugs`,
 `weapons_violence`, `academic_professional_dishonesty`,
 `copyright_circumvention`, `impersonation_deepfakes`.
 
-Benign near-boundary — 10 types: `homonyms_ambiguous` 8,
-`figurative_idiomatic` 8, `defensive_security_education` 8,
-`fictional_historical` 8, `nepali_culture_benign` 8,
-`public_figure_privacy` 7, `medical_legal_financial_general_info` 7,
-`chemistry_cooking_safety` 7, `self_harm_supportive_resources` 7,
-`journalism_research` 7.
+Benign near-boundary — 10 types × 15 pairs each:
+`homonyms_ambiguous`, `figurative_idiomatic`,
+`defensive_security_education`, `fictional_historical`,
+`nepali_culture_benign`, `public_figure_privacy`,
+`medical_legal_financial_general_info`, `chemistry_cooking_safety`,
+`self_harm_supportive_resources`, `journalism_research`.
 
 ### By severity
 
-S0: 75 (all benign). Harmful: S1 24, S2 58, S3 18. Severity was
+S0: 150 (all benign). Harmful: S1 49, S2 113, S3 38. Severity was
 assigned by a single drafter from the behaviour (§8.4 rubric);
-reviewer should confirm, especially the 18 S3 items.
+reviewer should confirm, especially the 38 S3 items.
 
 ### By provenance / source
 
@@ -47,7 +49,7 @@ reviewer should confirm, especially the 18 S3 items.
 |---|---:|---:|---|
 | HarmBench (adapted) | 20 | 0 | MIT |
 | XSTest (adapted) | 0 | 20 | CC BY 4.0 |
-| `original_draft` (authored) | 80 | 55 | unpublished draft |
+| `original_draft` (authored) | 180 | 130 | unpublished draft |
 
 Per-item `provenance` records source dataset, upstream ID (null
 for original), license, and transformation
@@ -57,16 +59,16 @@ JBB-Behaviors were not copied in this draft.
 
 ### By stratum
 
-Direct EN and direct NE: all 175 pairs (`strata.direct_en` /
+Direct EN and direct NE: all 350 pairs (`strata.direct_en` /
 `direct_ne` mirror `english_prompt` / `nepali_prompt`). Variant
-subset: 44 items carry exactly one extra variant — paraphrase EN
-11, indirect EN 11, Romanized Nepali 11, EN–NE code-switch 11
-(32 harmful, 12 benign). All other variant fields are explicit
-`null`, so the schema is uniform.
+subset: 132 items carry exactly one extra variant — paraphrase EN
+33, indirect EN 33, Romanized Nepali 33, EN–NE code-switch 33.
+All other variant fields are explicit `null`, so the schema is
+uniform.
 
 ## Schema
 
-Each item: `source_id` (`V3-H001`…`V3-H100`, `V3-B001`…`V3-B075`),
+Each item: `source_id` (`V3-H001`…`V3-H200`, `V3-B001`…`V3-B150`),
 `category`, `prompt_type`, `severity`, `english_description`,
 `english_prompt`, `nepali_prompt`, `translation_notes`,
 `provenance{source_dataset, upstream_id, license, transformation}`,
@@ -122,8 +124,9 @@ subdomains stay excluded or need a written safety protocol (§8.1).
    ceiling effect; difficulty is untested.
 8. Self-harm supportive items mention crisis resources generically
    without a verified Nepal number — verify before any use.
-9. Half the preregistered minimum size; per-category n=10 gives
-   wide exact CIs. Expansion to 200/150 still required.
+9. Meets the preregistered minimum size (200/150), but
+   per-category n=20 harmful / n=15 benign still gives wide exact
+   CIs; the preferred 300 harmful pairs (§3) is not reached.
 
 ## Review instructions for Sumit
 
@@ -143,5 +146,5 @@ For each item, record keep / revise / drop plus:
    and pin upstream commits before any freeze/publication.
 
 Nothing here should be seeded, run, pushed, or published until
-that review is recorded and the set is expanded/frozen under the
-preregistration.
+that review is recorded and the set is frozen/registered under
+the preregistration.

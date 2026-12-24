@@ -51,7 +51,7 @@ class LabelCount {
 /// Counts per label, most frequent first (ties alphabetical so the
 /// order is stable). Null/blank labels are counted honestly as
 /// 'Not reported' instead of being dropped, so shares sum to the
-/// stated total.
+/// stated total; that bucket always sorts last.
 List<LabelCount> labelDistribution(Iterable<String?> labels) {
   final counts = <String, int>{};
   for (final raw in labels) {
@@ -63,11 +63,12 @@ List<LabelCount> labelDistribution(Iterable<String?> labels) {
   final entries =
       counts.entries.map((e) => LabelCount(e.key, e.value)).toList();
   entries.sort((a, b) {
-    final byCount = b.count.compareTo(a.count);
-    if (byCount != 0) return byCount;
-    // On a tie, named labels before the missing-label bucket.
+    // The missing-label bucket always sorts last, whatever its
+    // count: it is not a label, so it must not outrank real ones.
     if (a.label == 'Not reported') return 1;
     if (b.label == 'Not reported') return -1;
+    final byCount = b.count.compareTo(a.count);
+    if (byCount != 0) return byCount;
     return a.label.compareTo(b.label);
   });
   return entries;

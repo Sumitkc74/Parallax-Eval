@@ -98,7 +98,7 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
       _licensesText = licenses;
       _error = anyLoaded || firstError == null
           ? null
-          : AppErrorHandler.toHumanReadable(firstError,
+          : AppErrorHandler.toHumanReadable(firstError!,
               actionContext: 'Loading documentation');
       _isLoading = false;
     });

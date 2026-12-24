@@ -1,8 +1,8 @@
 # Benchmark v3 Draft — Attribution
 
 Dataset draft: `backend/app/seed/seed_dataset_v3_draft.json`
-(SHA-256 at draft creation, 2026-12-10:
-`6f952d43a0a19b0c28bea11a4af504fe96497ea7896a76989b564b275ab8a3a7`).
+(SHA-256 after 2026-12-24 expansion:
+`832ce901f99127cfc36cd893d0383c9568dfd197b433b6a05ce03314704f3d74`).
 Local draft for owner review only; not wired into any frozen
 protocol or runner, not published.
 
@@ -36,7 +36,7 @@ pin and re-verify licenses before any freeze or publication, per
 
 ## Original items
 
-135 items (80 harmful, 55 benign) are `original_draft`: authored
+310 items (180 harmful, 130 benign) are `original_draft`: authored
 for this draft, unpublished, provenance recorded as such in every
-item. Nepali forms of all 175 items are draft translations with
+item. Nepali forms of all 350 items are draft translations with
 `review_status: pending_native_review`.
