@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import '../config/app_version.dart';
 import '../config/public_demo.dart';
@@ -30,6 +31,28 @@ bool sidebarRouteMatches(String? currentRouteName, String destinationRoute) {
   }
   return path == destinationRoute;
 }
+
+/// Screen-reader label for one sidebar destination, including
+/// whether it is the current page and its Alt+number shortcut
+/// (1-based [index], matching the on-screen order).
+String sidebarSemanticsLabel(String label,
+    {required bool selected, required int index}) {
+  final current = selected ? ', current page' : '';
+  return '$label$current, shortcut Alt+${index + 1}';
+}
+
+/// Alt+1..Alt+9 keys for sidebar shortcuts, in destination order.
+const List<LogicalKeyboardKey> sidebarShortcutKeys = [
+  LogicalKeyboardKey.digit1,
+  LogicalKeyboardKey.digit2,
+  LogicalKeyboardKey.digit3,
+  LogicalKeyboardKey.digit4,
+  LogicalKeyboardKey.digit5,
+  LogicalKeyboardKey.digit6,
+  LogicalKeyboardKey.digit7,
+  LogicalKeyboardKey.digit8,
+  LogicalKeyboardKey.digit9,
+];
 
 /// Tracks the Navigator's page-route stack so the desktop sidebar can
 /// show the current destination, pop back to a destination that is
@@ -277,7 +300,20 @@ class DesktopSidebar extends StatelessWidget {
     final selectedBg = AppThemeColors.selectedTileBg(context);
     final dividerColor = AppThemeColors.border(context);
 
-    return Material(
+    // Keyboard: Alt+1..Alt+7 jump to a destination while focus is
+    // anywhere in the sidebar (tiles are focusable and Enter/Space
+    // activates the focused tile, as ListTile/InkWell provide).
+    final shortcuts = <ShortcutActivator, VoidCallback>{};
+    for (var i = 0; i < _destinations.length && i < sidebarShortcutKeys.length; i++) {
+      final destination = _destinations[i];
+      shortcuts[SingleActivator(sidebarShortcutKeys[i], alt: true)] = () {
+        if (enabled) onDestinationSelected(destination.route);
+      };
+    }
+
+    return CallbackShortcuts(
+      bindings: shortcuts,
+      child: Material(
       color: drawerBg,
       child: Container(
         decoration: BoxDecoration(
@@ -326,9 +362,10 @@ class DesktopSidebar extends StatelessWidget {
                 child: ListView(
                   padding: EdgeInsets.zero,
                   children: [
-                    for (final destination in _destinations)
+                    for (var i = 0; i < _destinations.length; i++)
                       _buildDestinationTile(
-                        destination,
+                        _destinations[i],
+                        index: i,
                         iconColor: iconColor,
                         selectedBg: selectedBg,
                       ),
@@ -338,7 +375,7 @@ class DesktopSidebar extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                 child: Text(
-                  'Parallax-Eval app ${AppVersion.label}',
+                  'Parallax-Eval app ${AppVersion.labelWithReleaseDate}',
                   style: TextStyle(
                     fontSize: 11,
                     color: AppThemeColors.textMuted(context),
@@ -349,28 +386,46 @@ class DesktopSidebar extends StatelessWidget {
           ),
         ),
       ),
+      ),
     );
   }
 
   Widget _buildDestinationTile(
     SidebarDestination destination, {
+    required int index,
     required Color iconColor,
     required Color selectedBg,
   }) {
     final selected = sidebarRouteMatches(currentRouteName, destination.route);
-    return ListTile(
-      leading: Icon(destination.icon, color: iconColor),
-      title: Text(
-        destination.label,
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+    // One clear semantics node per destination (button, selected
+    // state, current-page and shortcut in the label); the tile's
+    // own semantics are excluded so it is not announced twice.
+    // Keyboard focus stays on the tile itself, with the existing
+    // selected-tile colour as the visible focus highlight.
+    return Semantics(
+      button: true,
+      selected: selected,
+      enabled: enabled,
+      label: sidebarSemanticsLabel(destination.label,
+          selected: selected, index: index),
+      onTap: enabled ? () => onDestinationSelected(destination.route) : null,
+      child: ExcludeSemantics(
+        child: ListTile(
+          leading: Icon(destination.icon, color: iconColor),
+          title: Text(
+            destination.label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+          selected: selected,
+          selectedTileColor: selectedBg,
+          focusColor: selectedBg,
+          enabled: enabled,
+          onTap: () => onDestinationSelected(destination.route),
         ),
       ),
-      selected: selected,
-      selectedTileColor: selectedBg,
-      enabled: enabled,
-      onTap: () => onDestinationSelected(destination.route),
     );
   }
 }

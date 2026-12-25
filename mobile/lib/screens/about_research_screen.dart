@@ -80,7 +80,10 @@ class AboutResearchScreen extends StatelessWidget {
       );
     }
 
-    return Scaffold(
+    return Title(
+      title: 'Parallax-Eval | About the Research',
+      color: AppThemeColors.primarySlate(context),
+      child: Scaffold(
       appBar: AppBar(title: const Text('About the Research')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -185,7 +188,7 @@ class AboutResearchScreen extends StatelessWidget {
                 ]),
                 section('This app', [
                   Text(
-                    'Parallax-Eval app ${AppVersion.label}.',
+                    'Parallax-Eval app ${AppVersion.labelWithReleaseDate}.',
                     style: body,
                   ),
                   const SizedBox(height: 8),
@@ -205,6 +208,7 @@ class AboutResearchScreen extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

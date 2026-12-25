@@ -12,6 +12,27 @@
 - When a first tagged release is cut, record it here with date,
   tag, and the benchmark protocols/artifacts it contains.
 
+## Unreleased
+
+- CI regression gate over the published labels artifacts:
+  `scripts/regression_gate.py` + versioned
+  `research/regression-policy.json` (`regression-policy-v1`),
+  enforced by `backend/tests/test_regression_gate.py` in the
+  existing pytest CI jobs; proposed standalone workflow in
+  `ci-regression-gate.yml` (web-UI install only — connector pushes
+  cannot write `.github/workflows/`). See `TESTING.md` §5.
+- Docs: findings report + framework comparison
+  (`research/findings-and-framework-comparison.md`); statistical
+  methodology for newer backend statistics (paired-difference CI,
+  Cohen's h, named p-value tests, persistent/versioned thresholds,
+  timestamp split) in `EVALUATION.md` §5.1.1, with exact field
+  names flagged for confirmation against shipped code. Published
+  §6/§6.1 artifacts predate those statistics and are unchanged.
+- No new benchmark run, result, or human label in this entry;
+  human audit, ablation, multi-model, repeats, external validation
+  and translation equivalence remain pending (plans in
+  `research/`).
+
 ## Benchmark protocol history
 
 | Protocol | Date (UTC) | Size | Target / judge | Status |

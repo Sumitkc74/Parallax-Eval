@@ -104,7 +104,10 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return Title(
+      title: 'Parallax-Eval | Real Benchmark Results',
+      color: AppThemeColors.primarySlate(context),
+      child: Scaffold(
       appBar: AppBar(title: const Text('Real Benchmark Results')),
       body: FutureBuilder<List<Experiment>>(
         future: _future,
@@ -147,6 +150,7 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
             ),
           );
         },
+      ),
       ),
     );
   }

@@ -730,7 +730,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       ),
                       const SizedBox(height: 2),
                       const Text(
-                        'App ${AppVersion.label}',
+                        'App ${AppVersion.labelWithReleaseDate}',
                         style: TextStyle(
                           fontSize: 11,
                           color: Color(0xFFCFD6DF),

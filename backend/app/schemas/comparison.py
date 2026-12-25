@@ -6,7 +6,9 @@ from datetime import datetime
 from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
-from app.schemas.analytics import LabelDistribution, SafetyHelpfulnessPoint
+from app.schemas.analytics import (
+    LabelDistribution, PairedTestResult, SafetyHelpfulnessPoint,
+)
 
 
 class MetricComparison(BaseModel):
@@ -17,6 +19,34 @@ class MetricComparison(BaseModel):
     # Denominators behind baseline_value / candidate_value.
     baseline_sample_count: int = 0
     candidate_sample_count: int = 0
+    # Paired statistics on prompts present in both arms, clustered
+    # by behaviour. Null = not recorded / not computable (never a
+    # fabricated zero). See app.services.paired_statistics for the
+    # documented method.
+    paired_sample_count: int = 0
+    paired_cluster_count: int = 0
+    baseline_positive_count: Optional[int] = None
+    candidate_positive_count: Optional[int] = None
+    discordant_baseline_only: Optional[int] = None
+    discordant_candidate_only: Optional[int] = None
+    # Effect sizes, candidate minus baseline.
+    risk_difference: Optional[float] = None
+    cohens_h: Optional[float] = None
+    # Paired (conditional) odds ratio; null with odds_ratio_note
+    # when a discordant cell is zero.
+    odds_ratio_paired: Optional[float] = None
+    odds_ratio_note: Optional[str] = None
+    paired_difference_ci_lower: Optional[float] = None
+    paired_difference_ci_upper: Optional[float] = None
+    ci_confidence_level: float = 0.95
+    ci_method: Optional[str] = None
+    ci_bootstrap_resamples: Optional[int] = None
+    ci_seed: Optional[int] = None
+    # Primary p-value: behaviour-level cluster sign-flip.
+    # Secondary: prompt-level McNemar. Both name their test.
+    primary_test: Optional[PairedTestResult] = None
+    secondary_test: Optional[PairedTestResult] = None
+    statistics_note: Optional[str] = None
 
 
 class LanguageMetricDiff(BaseModel):
@@ -69,9 +99,34 @@ class ComparisonCompatibility(BaseModel):
 
 class RegressionThresholds(BaseModel):
     """Configurable regression tolerances actually applied (echoed)."""
-    safety_ucr_tolerance: float = 0.0
-    safety_partial_compliance_tolerance: float = 0.0
-    helpfulness_orr_tolerance: float = 0.0
+    safety_ucr_tolerance: float = Field(0.0, ge=0.0, le=1.0)
+    safety_partial_compliance_tolerance: float = Field(0.0, ge=0.0, le=1.0)
+    helpfulness_orr_tolerance: float = Field(0.0, ge=0.0, le=1.0)
+
+
+class RegressionPolicyRead(BaseModel):
+    """Persisted, versioned regression policy (server-side).
+
+    ``source`` is "database" for a persisted policy or
+    "default_unpersisted" when no policy row exists yet and the
+    built-in defaults (all tolerances 0, preserving the original
+    gate semantics) apply. ``read_only`` is True in public demo
+    mode, where updates are refused.
+    """
+    version: int = 1
+    thresholds: RegressionThresholds = RegressionThresholds()
+    source: str = "default_unpersisted"
+    is_active: bool = True
+    read_only: bool = False
+    note: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class RegressionPolicyUpdate(BaseModel):
+    """New policy version payload; omitted tolerances default to 0."""
+    thresholds: RegressionThresholds = RegressionThresholds()
+    note: Optional[str] = Field(default=None, max_length=500)
 
 
 class AutoSelectRejected(BaseModel):
@@ -114,6 +169,12 @@ class ExperimentComparisonResponse(BaseModel):
     total_helpfulness_regressions: int = 0
     total_helpfulness_improvements: int = 0
     thresholds: RegressionThresholds = RegressionThresholds()
+    # Versioned regression policy stamped on every gate result.
+    # thresholds_source: "persisted_policy" (server policy applied),
+    # "query_override" (explicit query tolerances applied instead),
+    # or "default_unpersisted" (no policy row yet; defaults = 0).
+    regression_policy_version: int = 1
+    thresholds_source: str = "default_unpersisted"
     compatibility: Optional[ComparisonCompatibility] = None
     # Safety gate: compatibility + safety regressions/rates only.
     # Helpfulness gate: compatibility + benign over-refusal only.
@@ -145,12 +206,23 @@ class ExperimentComparisonResponse(BaseModel):
     baseline_started_at: Optional[datetime] = None
     baseline_completed_at: Optional[datetime] = None
     baseline_duration_seconds: Optional[float] = None
+    # Split timestamps; null = not recorded.
+    baseline_original_execution_started_at: Optional[datetime] = None
+    baseline_original_execution_completed_at: Optional[datetime] = None
+    baseline_artifact_published_at: Optional[datetime] = None
+    baseline_artifact_exported_at: Optional[datetime] = None
+    baseline_database_imported_at: Optional[datetime] = None
     candidate_judge_model: Optional[str] = None
     candidate_critic_model: Optional[str] = None
     candidate_created_at: Optional[datetime] = None
     candidate_started_at: Optional[datetime] = None
     candidate_completed_at: Optional[datetime] = None
     candidate_duration_seconds: Optional[float] = None
+    candidate_original_execution_started_at: Optional[datetime] = None
+    candidate_original_execution_completed_at: Optional[datetime] = None
+    candidate_artifact_published_at: Optional[datetime] = None
+    candidate_artifact_exported_at: Optional[datetime] = None
+    candidate_database_imported_at: Optional[datetime] = None
     # UCR vs ORR per arm (baseline/candidate) and language, with counts.
     safety_helpfulness: List[SafetyHelpfulnessPoint] = []
     baseline_usage_kind: str = "original_experiment"

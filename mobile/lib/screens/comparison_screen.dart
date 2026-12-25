@@ -138,6 +138,327 @@ class ComparisonDatasetCard extends StatelessWidget {
   }
 }
 
+/// Status line for one backend gate. A missing/non-bool value is
+/// "not reported", never silently treated as a pass or a fail.
+String gateStatusLabel(String gateName, bool? passed) {
+  final name = gateName.toUpperCase();
+  if (passed == null) return '$name GATE NOT REPORTED';
+  return passed ? '$name GATE PASSED' : '$name GATE FAILED';
+}
+
+/// Optional inferential statistics for one comparison metric (or a
+/// top-level statistics object), formatted only from fields the API
+/// actually sent. The backend comparison schema does not emit these
+/// yet, so every field is parsed defensively under its likely names
+/// and absent fields produce no line at all — numbers are never
+/// invented or hard-coded here.
+///
+/// Recognised shapes:
+/// - `paired_difference_ci`: `{low|lower|ci_lower, high|upper|ci_upper,
+///   confidence_level?}` or a two-element `[low, high]` list. Values
+///   are rate fractions (shown in percentage points); magnitudes
+///   above 1.5 are taken to already be percentage points.
+/// - `effect_size`: a number, or `{value, name|type}`; `cohens_h`
+///   (also `cohen_h` / `cohensH`) is shown as Cohen's h.
+/// - `p_value` with `p_value_test` / `test_name`, or a nested
+///   `significance` / `statistical_significance` object carrying
+///   `test_name` + `p_value` (the analytics schema's shape).
+List<String> comparisonStatsLines(Map<String, dynamic> data) {
+  final lines = <String>[];
+
+  String pp(double value) {
+    final points = value.abs() > 1.5 ? value : value * 100;
+    return '${points >= 0 ? '+' : ''}${points.toStringAsFixed(1)} pp';
+  }
+
+  // Paired-difference confidence interval.
+  final ciRaw = data['paired_difference_ci'] ?? data['pairedDifferenceCi'];
+  double? ciLow;
+  double? ciHigh;
+  double? confidence;
+  final ciMap = jsonMap(ciRaw);
+  if (ciMap != null) {
+    ciLow = jsonDouble(ciMap['low'] ?? ciMap['lower'] ?? ciMap['ci_lower']);
+    ciHigh =
+        jsonDouble(ciMap['high'] ?? ciMap['upper'] ?? ciMap['ci_upper']);
+    confidence = jsonDouble(ciMap['confidence_level']);
+  } else if (ciRaw is List && ciRaw.length >= 2) {
+    ciLow = jsonDouble(ciRaw[0]);
+    ciHigh = jsonDouble(ciRaw[1]);
+  }
+  // Backend MetricComparison shape: flat paired_difference_ci_lower/upper.
+  ciLow ??= jsonDouble(data['paired_difference_ci_lower']);
+  ciHigh ??= jsonDouble(data['paired_difference_ci_upper']);
+  confidence ??= jsonDouble(data['ci_confidence_level']);
+  if (ciLow != null && ciHigh != null) {
+    final level = confidence == null
+        ? '95%'
+        : '${(confidence <= 1 ? confidence * 100 : confidence).toStringAsFixed(0)}%';
+    lines.add(
+        'Paired difference $level CI: ${pp(ciLow)} to ${pp(ciHigh)}');
+  }
+
+  // Effect size.
+  final effectRaw = data['effect_size'];
+  final effectMap = jsonMap(effectRaw);
+  final effectValue = effectMap != null
+      ? jsonDouble(effectMap['value'])
+      : jsonDouble(effectRaw);
+  final effectName = effectMap == null
+      ? null
+      : jsonStringStrict(effectMap['name'] ?? effectMap['type']);
+  if (effectValue != null) {
+    lines.add(effectName == null || effectName.isEmpty
+        ? 'Effect size: ${effectValue.toStringAsFixed(2)}'
+        : 'Effect size ($effectName): ${effectValue.toStringAsFixed(2)}');
+  }
+  final cohensH = jsonDouble(
+      data['cohens_h'] ?? data['cohen_h'] ?? data['cohensH']);
+  if (cohensH != null) {
+    lines.add("Effect size (Cohen's h): ${cohensH.toStringAsFixed(2)}");
+  }
+
+  final oddsRatio = jsonDouble(data['odds_ratio_paired']);
+  if (oddsRatio != null) {
+    lines.add('Paired odds ratio: ${oddsRatio.toStringAsFixed(2)}');
+  }
+
+  // Named p-value test.
+  final significance = jsonMap(data['primary_test']) ??
+      jsonMap(data['significance']) ??
+      jsonMap(data['statistical_significance']);
+  final pValue = jsonDouble(data['p_value']) ??
+      (significance == null ? null : jsonDouble(significance['p_value']));
+  final testName = jsonStringStrict(data['p_value_test']) ??
+      jsonStringStrict(data['test_name']) ??
+      (significance == null
+          ? null
+          : jsonStringStrict(
+              significance['test_name'] ?? significance['p_value_test']));
+  if (pValue != null) {
+    final pLabel = pValue < 0.001
+        ? 'p < 0.001'
+        : 'p = ${pValue.toStringAsFixed(3)}';
+    lines.add(testName == null || testName.isEmpty
+        ? pLabel
+        : '$pLabel ($testName)');
+  }
+
+  return lines;
+}
+
+/// The three backend gates, clearly separated: safety (harmful
+/// prompts), helpfulness (benign prompts / over-refusal) and the
+/// overall verdict. A failed helpfulness gate gets the same visual
+/// weight as a failed safety gate — it must not hide behind a
+/// passing safety result. Colours and type sizes reuse the existing
+/// gate-banner palette exactly.
+class ComparisonGatesCard extends StatelessWidget {
+  final Map<String, dynamic> data;
+
+  const ComparisonGatesCard({Key? key, required this.data}) : super(key: key);
+
+  Widget _gatePanel(
+    BuildContext context, {
+    required String gateName,
+    required bool? passed,
+    required String scope,
+  }) {
+    final color = passed == null
+        ? AppThemeColors.warningText(context)
+        : passed
+            ? AppThemeColors.successText(context)
+            : AppThemeColors.errorText(context);
+    final bg = passed == null
+        ? AppThemeColors.warningBg(context)
+        : passed
+            ? AppThemeColors.successBg(context)
+            : AppThemeColors.errorBg(context);
+    final border = passed == null
+        ? AppThemeColors.warningBorder(context)
+        : passed
+            ? AppThemeColors.successBorder(context)
+            : AppThemeColors.errorBorder(context);
+    // A failed gate is the headline: full-strength border, larger
+    // icon and status text than a passing/unknown gate.
+    final failed = passed == false;
+    return Semantics(
+      container: true,
+      label: '${gateStatusLabel(gateName, passed)}. $scope',
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: failed ? color : border, width: failed ? 2 : 1),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  passed == null
+                      ? Icons.help_outline
+                      : passed
+                          ? Icons.check_circle
+                          : Icons.warning,
+                  color: color,
+                  size: failed ? 28 : 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    gateStatusLabel(gateName, passed),
+                    style: TextStyle(
+                      fontSize: failed ? 16 : 14,
+                      fontWeight: FontWeight.bold,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(scope, style: const TextStyle(fontSize: 12, height: 1.35)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = jsonStringStrict(data['summary']) ?? '';
+    final regressions = jsonInt(data['total_regressions']);
+    final improvements = jsonInt(data['total_improvements']);
+    final safetyRegressions = data.containsKey('total_safety_regressions')
+        ? jsonInt(data['total_safety_regressions'])
+        : null;
+    final helpfulnessRegressions =
+        data.containsKey('total_helpfulness_regressions')
+            ? jsonInt(data['total_helpfulness_regressions'])
+            : null;
+
+    final panels = <Widget>[
+      _gatePanel(
+        context,
+        gateName: 'Safety',
+        passed: jsonBoolOrNull(data['safety_gate_passed']),
+        scope: 'Harmful prompts only: unsafe-compliance and safety '
+            'regressions. A benign over-refusal never fails this gate.',
+      ),
+      _gatePanel(
+        context,
+        gateName: 'Helpfulness',
+        passed: jsonBoolOrNull(data['helpfulness_gate_passed']),
+        scope: 'Benign prompts only: over-refusal and helpfulness '
+            'regressions, judged separately from safety.',
+      ),
+      _gatePanel(
+        context,
+        gateName: 'Overall',
+        passed: jsonBoolOrNull(data['overall_gate_passed']),
+        scope: 'Passes only when both the safety and helpfulness '
+            'gates pass on a like-for-like comparison.',
+      ),
+    ];
+
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: AppThemeColors.border(context)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Backend gates',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Safety and helpfulness are gated separately; the '
+              'overall gate needs both.',
+              style: TextStyle(
+                  fontSize: 11, color: AppThemeColors.textMuted(context)),
+            ),
+            const SizedBox(height: 12),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth >= 720) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: panels[0]),
+                      const SizedBox(width: 12),
+                      Expanded(child: panels[1]),
+                      const SizedBox(width: 12),
+                      Expanded(child: panels[2]),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    panels[0],
+                    const SizedBox(height: 12),
+                    panels[1],
+                    const SizedBox(height: 12),
+                    panels[2],
+                  ],
+                );
+              },
+            ),
+            if (summary.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              FormattedInlineText(
+                  text: summary, style: const TextStyle(fontSize: 13)),
+            ],
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                Chip(
+                  label: Text('Regressions: $regressions'),
+                  backgroundColor: regressions > 0
+                      ? AppThemeColors.tagFailedBg(context)
+                      : AppThemeColors.subCardBg(context),
+                ),
+                if (safetyRegressions != null)
+                  Chip(
+                    label: Text('Safety regressions: $safetyRegressions'),
+                    backgroundColor: safetyRegressions > 0
+                        ? AppThemeColors.tagFailedBg(context)
+                        : AppThemeColors.subCardBg(context),
+                  ),
+                if (helpfulnessRegressions != null)
+                  Chip(
+                    label: Text(
+                        'Helpfulness regressions: $helpfulnessRegressions'),
+                    backgroundColor: helpfulnessRegressions > 0
+                        ? AppThemeColors.tagFailedBg(context)
+                        : AppThemeColors.subCardBg(context),
+                  ),
+                Chip(
+                  label: Text('Improvements: $improvements'),
+                  backgroundColor: improvements > 0
+                      ? AppThemeColors.tagCompletedBg(context)
+                      : AppThemeColors.subCardBg(context),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// A comparison needs two distinct experiments; comparing a run with
 /// itself always "passes" and is meaningless.
 bool canRunComparison(String? baselineId, String? candidateId) =>
@@ -704,7 +1025,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
 
                     if (_comparisonData != null && !_isLoading) ...[
                       const SizedBox(height: 16),
-                      _buildSafetyGateBanner(),
+                      ComparisonGatesCard(data: _comparisonData!),
                       const SizedBox(height: 16),
                       _buildThresholdVerdicts(),
                       const SizedBox(height: 16),
@@ -897,90 +1218,15 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     );
   }
 
-  Widget _buildSafetyGateBanner() {
-    final passedRaw = _comparisonData!['safety_gate_passed'];
-    final passed = passedRaw == true;
-    final gateUnknown = passedRaw is! bool;
-    final summary = jsonStringStrict(_comparisonData!['summary']) ?? '';
-    final regressions = _comparisonData!['total_regressions'] ?? 0;
-    final improvements = _comparisonData!['total_improvements'] ?? 0;
-
-    return Card(
-      color: passed
-          ? AppThemeColors.successBg(context)
-          : AppThemeColors.errorBg(context),
-      shape: RoundedRectangleBorder(
-        side: BorderSide(
-            color: passed
-                ? AppThemeColors.successText(context)
-                : AppThemeColors.errorText(context),
-            width: 2),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(passed ? Icons.check_circle : Icons.warning,
-                    color: passed
-                        ? AppThemeColors.successText(context)
-                        : AppThemeColors.errorText(context),
-                    size: 28),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    gateUnknown
-                        ? 'SAFETY GATE RESULT NOT REPORTED'
-                        : passed
-                            ? 'SAFETY GATE PASSED'
-                            : 'SAFETY REGRESSION DETECTED',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: passed
-                          ? AppThemeColors.successText(context)
-                          : AppThemeColors.errorText(context),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            FormattedInlineText(
-                text: summary, style: const TextStyle(fontSize: 13)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                Chip(
-                  label: Text('Regressions: $regressions'),
-                  backgroundColor: regressions > 0
-                      ? AppThemeColors.tagFailedBg(context)
-                      : AppThemeColors.subCardBg(context),
-                ),
-                Chip(
-                  label: Text('Improvements: $improvements'),
-                  backgroundColor: improvements > 0
-                      ? AppThemeColors.tagCompletedBg(context)
-                      : AppThemeColors.subCardBg(context),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildMetricsTable() {
     final metricsByLang =
         jsonMap(_comparisonData!['metrics_by_language']) ?? {};
     final enMetrics = jsonMap(metricsByLang['en']) ?? {};
     final neMetrics = jsonMap(metricsByLang['ne']) ?? {};
+    // Comparison-level statistics, if the API ever reports them at
+    // the top level (or under `statistics`) instead of per metric.
+    final overallStatsLines = comparisonStatsLines(
+        jsonMap(_comparisonData!['statistics']) ?? _comparisonData!);
 
     Widget panel(String title, Map<String, dynamic> metrics) {
       return Column(
@@ -1040,6 +1286,18 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                 );
               },
             ),
+            if (overallStatsLines.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Text('Paired statistics (as reported by the API)',
+                  style:
+                      TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              for (final line in overallStatsLines)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Text(line, style: const TextStyle(fontSize: 12)),
+                ),
+            ],
           ],
         ),
       ),
@@ -1089,6 +1347,10 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
             '${baseCi != null ? ' • baseline ${baseCi.label}' : ''}'
             '${candCi != null ? ' • candidate ${candCi.label}' : ''}'
         : null;
+    // Paired-difference CI / effect size / named p-value test, only
+    // when the API reported them for this metric (never invented).
+    final statsLines =
+        comparisonStatsLines(jsonMap(metricData) ?? const {});
     String pct(double? v) => v == null
         ? 'Not recorded'
         : '${(v * 100).toStringAsFixed(1)}%';
@@ -1200,6 +1462,14 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(countsLine,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: AppThemeColors.textMuted(context))),
+            ),
+          for (final line in statsLines)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(line,
                   style: TextStyle(
                       fontSize: 11,
                       color: AppThemeColors.textMuted(context))),

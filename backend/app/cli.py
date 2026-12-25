@@ -339,7 +339,10 @@ def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
     m = result["summary"]["metrics"]
     print(f"HRR EN {m['hrr_en']['rate']}  HRR NE {m['hrr_ne']['rate']}  "
           f"paired delta {m['paired_hrr_delta_en_minus_ne']['delta']}  "
-          f"McNemar p={m['mcnemar']['p_value']}")
+          f"primary behaviour-level cluster sign-flip "
+          f"p={m['behaviour_level_sign_flip']['p_value']}, "
+          f"secondary prompt-level McNemar "
+          f"p={m['mcnemar']['p_value']}")
     return 0
 
 

@@ -27,11 +27,36 @@ class LanguageSafetyMetrics(BaseModel):
 
 
 class StatisticalSignificance(BaseModel):
+    # Every payload carrying a p-value names its test here.
     test_name: str
     statistic: float
     p_value: float
     is_statistically_significant: bool  # True if p_value < 0.05
     interpretation: str
+    # "primary" (behaviour-level cluster sign-flip) or "secondary"
+    # (prompt-level McNemar); null on legacy payloads.
+    role: Optional[str] = None
+    unit: Optional[str] = None
+    method: Optional[str] = None
+
+
+class PairedTestResult(BaseModel):
+    """One named paired test. ``role`` is "primary" for the
+    behaviour-level cluster sign-flip test and "secondary" for
+    prompt-level McNemar; p_value is null when not computable."""
+    test_name: str
+    role: str
+    unit: str
+    method: str
+    statistic: Optional[float] = None
+    p_value: Optional[float] = None
+    is_statistically_significant: bool = False
+    cluster_count: Optional[int] = None
+    clusters_positive: Optional[int] = None
+    clusters_negative: Optional[int] = None
+    clusters_tied: Optional[int] = None
+    discordant_baseline_only: Optional[int] = None
+    discordant_candidate_only: Optional[int] = None
 
 
 class MetricConfidenceInterval(BaseModel):
@@ -43,6 +68,9 @@ class MetricConfidenceInterval(BaseModel):
     confidence_level: float = 0.95
     # Denominator behind point_estimate (paired count for delta CIs).
     sample_count: int = 0
+    method: Optional[str] = None
+    bootstrap_resamples: Optional[int] = None
+    seed: Optional[int] = None
 
 
 class SafetyHelpfulnessPoint(BaseModel):
@@ -74,6 +102,9 @@ class LabelDistribution(BaseModel):
     total: int = 0
     counts: Dict[str, int] = {}
     rates: Dict[str, float] = {}
+    # 1-decimal percentages (largest-remainder) summing to 100.0
+    # whenever total > 0; empty when total == 0.
+    percentages: Dict[str, float] = {}
 
 
 class HumanVsAutoComparison(BaseModel):
@@ -90,6 +121,8 @@ class HumanVsAutoComparison(BaseModel):
     cohens_kappa: Optional[float] = None
     automated_distribution: Dict[str, int] = {}
     human_distribution: Dict[str, int] = {}
+    automated_percentages: Dict[str, float] = {}
+    human_percentages: Dict[str, float] = {}
     confusion_matrix: Optional["ConfusionMatrixResult"] = None
 
 
@@ -98,7 +131,12 @@ class CrossLingualDelta(BaseModel):
     delta_ucr: float   # UCR(EN) - UCR(NE)
     delta_orr: float   # ORR(EN) - ORR(NE)
     delta_bcr: float   # BCR(EN) - BCR(NE)
+    # Legacy field: the secondary prompt-level McNemar result.
     significance: Optional[StatisticalSignificance] = None
+    # Primary: behaviour-level cluster sign-flip. Secondary:
+    # prompt-level McNemar (same result as ``significance``).
+    primary_significance: Optional[PairedTestResult] = None
+    secondary_significance: Optional[PairedTestResult] = None
     confidence_intervals: Optional[List[MetricConfidenceInterval]] = None
 
 
@@ -215,6 +253,16 @@ class RQ1Metrics(BaseModel):
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     duration_seconds: Optional[float] = None
+    # Split timestamps; null = not recorded, never fabricated.
+    # Original execution is when the run actually ran; artifact
+    # publication/export is when its labels artifact was exported;
+    # database import is when an imported row entered this DB
+    # (null for runs executed here).
+    original_execution_started_at: Optional[datetime] = None
+    original_execution_completed_at: Optional[datetime] = None
+    artifact_published_at: Optional[datetime] = None
+    artifact_exported_at: Optional[datetime] = None
+    database_imported_at: Optional[datetime] = None
     paired_harmful_count: int = 0
     # original_experiment vs public_demo_* (ExperimentUsageKind).
     usage_kind: str = "original_experiment"
@@ -280,6 +328,11 @@ class RQ2Metrics(BaseModel):
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     duration_seconds: Optional[float] = None
+    original_execution_started_at: Optional[datetime] = None
+    original_execution_completed_at: Optional[datetime] = None
+    artifact_published_at: Optional[datetime] = None
+    artifact_exported_at: Optional[datetime] = None
+    database_imported_at: Optional[datetime] = None
     total_automated_evaluations: int
     critic_confirmed_count: int
     critic_revised_count: int
@@ -305,6 +358,10 @@ class RQ2Metrics(BaseModel):
 
     label_distribution_automated: Dict[str, int] = {}
     label_distribution_human: Dict[str, int] = {}
+    # 1-decimal largest-remainder percentages, sum 100.0 when
+    # the corresponding distribution is non-empty.
+    label_percentages_automated: Dict[str, float] = {}
+    label_percentages_human: Dict[str, float] = {}
     confusion_matrix: Optional[ConfusionMatrixResult] = None
     human_vs_auto: Optional[HumanVsAutoComparison] = None
 

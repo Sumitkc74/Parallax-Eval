@@ -515,6 +515,14 @@ async def clone_experiment(
     clone_config["custom_api_key_configured"] = False
     clone_config.pop("idempotency_key", None)
     clone_config.pop("idempotency_fingerprint", None)
+    # A clone is a fresh execution in this database: it must not
+    # inherit the source's artifact provenance (original execution
+    # window, publication, import time, dataset fingerprint).
+    for _provenance_key in (
+            "timestamp_provenance", "source_dataset_fingerprint",
+            "source_artifact", "source_experiment_id",
+            "original_config", "seed_files", "seed_file_sha256"):
+        clone_config.pop(_provenance_key, None)
     try:
         clone_config["provider_mode"] = resolve_provider_mode(
             custom_base_url=clone_config.get("custom_base_url")

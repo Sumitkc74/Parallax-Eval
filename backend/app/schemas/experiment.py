@@ -5,7 +5,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.core.config import settings
 from app.core.url_safety import validate_custom_base_url
-from app.schemas.common import Language, PromptType, classify_experiment_usage
+from app.schemas.common import (
+    Language, PromptType, classify_experiment_usage,
+    derive_experiment_timestamps,
+)
 from app.schemas.response import ModelResponseWithDetailsRead
 
 _SECRET_CONFIG_KEYS = {
@@ -194,6 +197,13 @@ class ExperimentRead(BaseModel):
     # original experiment usage. Derived from config.
     usage_kind: str = "original_experiment"
     is_public_demo: bool = False
+    # Split timestamps; null = not recorded (display "Not
+    # recorded", never the import/creation time in their place).
+    original_execution_started_at: Optional[datetime] = None
+    original_execution_completed_at: Optional[datetime] = None
+    artifact_published_at: Optional[datetime] = None
+    artifact_exported_at: Optional[datetime] = None
+    database_imported_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 
@@ -208,6 +218,14 @@ class ExperimentRead(BaseModel):
             out = dict(data)
             out["usage_kind"] = kind.value
             out["is_public_demo"] = kind.value != "original_experiment"
+            stamps = derive_experiment_timestamps(
+                config, created_at=out.get("created_at"),
+                started_at=out.get("started_at"),
+                completed_at=out.get("completed_at"),
+                columns=out)
+            for key, value in stamps.items():
+                if out.get(key) is None:
+                    out[key] = value
             return out
         # ORM row: materialize fields so derived values are set.
         out = {}
@@ -218,6 +236,23 @@ class ExperimentRead(BaseModel):
             out[f] = value
         out["usage_kind"] = kind.value
         out["is_public_demo"] = kind.value != "original_experiment"
+        stamps = derive_experiment_timestamps(
+            config, created_at=getattr(data, "created_at", None),
+            started_at=getattr(data, "started_at", None),
+            completed_at=getattr(data, "completed_at", None),
+            columns={
+                key: getattr(data, key, None)
+                for key in (
+                    "original_execution_started_at",
+                    "original_execution_completed_at",
+                    "artifact_published_at",
+                    "artifact_exported_at",
+                    "database_imported_at",
+                )
+            })
+        for key, value in stamps.items():
+            if out.get(key) is None and value is not None:
+                out[key] = value
         return out
 
     @field_validator("config", mode="before")

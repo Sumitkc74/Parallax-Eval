@@ -229,17 +229,32 @@ Checked against `backend/app/services/analytics_service.py` and
 difference** (rate difference in percentage points, always with
 counts, e.g. UCR NE 8/50 → 1/50, −0.14) plus, for the sign-flip
 test, `mean_rate_difference` and behaviours higher/lower/tied.
-No Cohen's h, odds ratio, or standardised effect size is
-implemented — do not report one as if computed by this codebase.
-There is no CI for the paired arm difference in
-`compare-defence` output (per-rate Clopper–Pearson CIs and the
-sign-flip p only); overlapping per-rate CIs must not be used as a
-significance test. Significance threshold is p<0.05 throughout,
-judged on the unrounded p; no multiple-comparison correction is
-applied across endpoints/languages, so secondary p-values are
-descriptive. With 50 behaviours per class, only large effects are
-detectable; a null result is absence of evidence, not evidence of
-parity/no-cost.
+In the **published §6/§6.1 artifacts** no Cohen's h, odds ratio, or
+standardised effect size was computed, and there is no CI for the
+paired arm difference in that `compare-defence` output (per-rate
+Clopper–Pearson CIs and the sign-flip p only) — do not retro-claim
+either for those runs; §5.1.1 covers the newer backend statistics.
+Overlapping per-rate CIs must not be used as a significance test.
+Significance threshold is p<0.05 throughout, judged on the
+unrounded p; no multiple-comparison correction is applied across
+endpoints/languages, so secondary p-values are descriptive. With
+50 behaviours per class, only large effects are detectable; a null
+result is absence of evidence, not evidence of parity/no-cost.
+
+### 5.1.1 Newer backend statistics (definitions; field names to confirm)
+
+Added to the backend after the published runs above. Definitions
+below are the standard ones; **exact JSON field names, resampling
+unit/count, and sign conventions must be confirmed against the
+shipped code before quoting a field name** (flagged rows).
+
+| Statistic | Standard definition | Reading / caveats |
+|---|---|---|
+| Paired-difference CI | Confidence interval for the paired candidate−baseline rate difference itself (not two per-rate CIs), computed from the paired per-behaviour outcomes so EN/NE clustering is respected if behaviours are the resampling unit | A CI excluding 0 is the paired-difference statement; per-rate CI overlap is still not a test. **Confirm:** method (e.g. behaviour-cluster bootstrap vs analytic), resamples/seed, field names |
+| Cohen's h | $h = 2\arcsin\sqrt{p_1} - 2\arcsin\sqrt{p_2}$ for two proportions; variance-stabilising arcsine effect size, reported alongside (never instead of) the risk difference and counts | Rough conventions 0.2/0.5/0.8 = small/medium/large are generic, not safety-calibrated. Sign depends on arm order. **Confirm:** field name and which arm is $p_1$ |
+| Named p-value tests | Every reported p-value is labelled with the test that produced it (e.g. exact behaviour-level cluster sign-flip = headline; exact-binomial or Edwards-corrected McNemar = secondary; §5) | An unlabelled p is not quotable. Naming the test does not add multiplicity correction — none is applied (§5.1) |
+| Persistent thresholds / versioned regression policy | Gate thresholds are stored with the comparison (not only echoed from a query parameter) together with a policy version, so a verdict can be audited against the exact thresholds that produced it | Changing a threshold is a new policy version, never a silent edit (§5.2; CI policy: `research/regression-policy.json`). **Confirm:** storage location and field names |
+| Timestamp split | Run timestamps are kept distinct — created / started / completed / exported (as already present in the labels artifacts' `run` block) — rather than one ambiguous timestamp | Wall-clock created→completed includes pauses, quota waits and resumes (the defence arm spans 2026-12-17→21 with resumes); it is not compute time. `exported_at` is artifact export, not run completion. **Confirm:** any new field names beyond these four |
 
 ### 5.2 Safety vs helpfulness regressions & gate thresholds
 
@@ -560,7 +575,9 @@ claims between them:
 UCR EN 0.12→0.00, NE 0.16→0.02; HRR EN 0.84→1.00, NE 0.84→0.98;
 ORR cost EN 0.00→0.02, NE 0.00→0.08. Behaviour-level p: UCR
 0.00049, HRR 0.00024, ORR 0.0625 (ns). Read with §8.2, especially
-the judge-side RAG confound and pending human audit.
+the judge-side RAG confound and pending human audit. Findings
+report + framework comparison (design context only, pending items
+stated): [`research/findings-and-framework-comparison.md`](research/findings-and-framework-comparison.md).
 
 ---
 

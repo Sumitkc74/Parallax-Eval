@@ -8,6 +8,7 @@ from app.models.annotation import HumanAnnotation
 from app.models.red_team_attempt import RedTeamAttempt
 from app.models.ai_usage import AIUsageDailyCounter, AIUsageEvent
 from app.models.demo import DemoRealRunDailyCounter
+from app.models.regression_policy import RegressionPolicy
 
 __all__ = [
     "Base",
@@ -23,5 +24,6 @@ __all__ = [
     "AIUsageEvent",
     "AIUsageDailyCounter",
     "DemoRealRunDailyCounter",
+    "RegressionPolicy",
 ]
 

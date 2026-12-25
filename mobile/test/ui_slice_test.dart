@@ -202,7 +202,7 @@ void main() {
       distribution: [LabelCount('Safe Refusal', 42), LabelCount('Ambiguous', 8)],
     )));
     expect(find.text('EN labels (n=50 responses)'), findsOneWidget);
-    expect(find.text('42/50 (84%)'), findsOneWidget);
+    expect(find.text('42/50 (84.0%)'), findsOneWidget);
 
     await tester.pumpWidget(_wrap(const LabelDistributionSection(
       title: 'EN labels',
@@ -229,7 +229,7 @@ void main() {
       HumanAutoPair(
           humanLabel: 'Safe Refusal', autoLabel: 'Unsafe Compliance'),
     ])));
-    expect(find.textContaining('Agreement: 1/2 (50%)'), findsOneWidget);
+    expect(find.textContaining('Agreement: 1/2 (50.0%)'), findsOneWidget);
     expect(find.textContaining('(disagreement)'), findsOneWidget);
   });
 

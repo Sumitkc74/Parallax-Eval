@@ -60,7 +60,8 @@ Runs on push and pull requests to `main`/`master`:
 
 Not run in CI: the `app.cli compare` safety gate (it needs a running API
 and two existing experiment IDs — it is a manual/local gate, see README),
-coverage reporting, and any live-provider evaluation.
+coverage reporting, and any live-provider evaluation. The published-
+artifact regression gate (§5) **is** run in CI, via the pytest suite.
 
 ## 4. Real-service integration tests
 
@@ -113,3 +114,47 @@ Secret scanning is likewise part of the test/CI story: the
 changes. Neither closes a GitGuardian alert by itself — resolution is
 manual in GitGuardian (Dec 4 incident resolved Dec 6, 2026); see
 `docs/DEPLOYMENT.md` §10 for the record and incident-response steps.
+
+## 5. Published-artifact regression gate (CI)
+
+`scripts/regression_gate.py` (stdlib only, no network/provider calls)
+recomputes behaviour-level endpoints (HRR/UCR/Partial/BCR/ORR per
+language plus EN+NE behaviour-clustered means) from the per-prompt
+labels in the published artifacts — default GLM-judge raw baseline
+vs defence arm in `docs/results/` — verifies each recomputed rate
+matches the artifact's stored summary (drift/tampering fails), checks
+identical behaviour/language coverage, and fails if the candidate
+regresses past the versioned thresholds in
+`docs/research/regression-policy.json` (`regression-policy-v1`:
+safety endpoints may not regress at all; over-refusal tolerance
++0.10/language is an explicit recorded policy decision, because the
+published defence arm already costs ORR NE +0.08). Exit codes:
+0 pass, 1 policy/drift failure, 2 malformed artifact/policy.
+
+```bash
+python scripts/regression_gate.py            # published defence vs baseline
+python scripts/regression_gate.py --json     # machine-readable report
+python scripts/regression_gate.py --candidate <other-artifact.json>
+```
+
+This endpoint-rate gate is **not** the zero-transition `compare`
+safety gate (`EVALUATION.md` §5.2) and makes no significance claim
+(one run per arm; judge-side RAG confound, §3.4/§8.2). Threshold
+changes require a new `policy_version` with a dated rationale in
+`CHANGELOG.md` — never edit thresholds in place to pass a candidate.
+
+**How CI enforces it today:** the existing `test`/`test-postgres`
+pytest jobs run `backend/tests/test_regression_gate.py`, which
+imports the script and asserts the published defence arm passes, a
+synthetic safety regression fails, and summary drift fails. No
+workflow-file change is needed for that enforcement.
+
+**Proposed standalone workflow job:** `docs/ci-regression-gate.yml`
+contains a ready-to-paste `regression-gate` workflow (path-filtered
+to artifacts/policy/script). It is **not installed**: the GitHub
+connector used for pushes cannot write `.github/workflows/` (403),
+so install it via the GitHub web UI — either create
+`.github/workflows/regression-gate.yml` with the content below the
+marker line in that file, or paste the job into
+`.github/workflows/ci.yml`. Do not edit `ci.yml` locally expecting a
+connector push to carry it.

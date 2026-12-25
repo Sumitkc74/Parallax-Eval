@@ -2197,6 +2197,43 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                 ),
                               ],
                             ),
+                          ] else if (isSmallSampleCategory(
+                              filtered[i].totalPrompts)) ...[
+                            // n=2..4: severity band beside the risk
+                            // chip above rests on very few prompts.
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: AppThemeColors.warningBg(context),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                    color:
+                                        AppThemeColors.warningBorder(context)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.warning_amber_rounded,
+                                      size: 14,
+                                      color: AppThemeColors.warningText(
+                                          context)),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      smallSampleWarningLabel(
+                                          filtered[i].totalPrompts),
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppThemeColors.warningText(
+                                              context)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                           const SizedBox(height: 6),
                           Wrap(

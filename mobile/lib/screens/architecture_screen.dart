@@ -14,7 +14,10 @@ class ArchitectureScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final muted = TextStyle(
         fontSize: 12, height: 1.45, color: AppThemeColors.textMuted(context));
-    return Scaffold(
+    return Title(
+      title: 'Parallax-Eval | How It Works (Architecture)',
+      color: AppThemeColors.primarySlate(context),
+      child: Scaffold(
       appBar: AppBar(title: const Text('How It Works (Architecture)')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -65,7 +68,7 @@ class ArchitectureScreen extends StatelessWidget {
                   _layerRow(context, 'This app (Flutter web)',
                       'Dashboard, benchmark summary, inspector, '
                           'comparison, red-team and governance '
-                          'screens. App ${AppVersion.label}.'),
+                          'screens. App ${AppVersion.labelWithReleaseDate}.'),
                   _layerRow(context, 'API (FastAPI)',
                       'Experiments, analytics (RQ1/RQ2), '
                           'comparison gates, annotations, legal '
@@ -89,6 +92,7 @@ class ArchitectureScreen extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

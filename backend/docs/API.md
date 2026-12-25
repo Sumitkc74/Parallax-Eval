@@ -176,6 +176,14 @@ Optional `custom_base_url` / `custom_api_key` select a custom OpenAI-compatible 
 
 Analytics payloads also carry: per-category `insufficient_sample` / `definitive_classification` (n=1 categories are provisional, never definitive), standardized `retention_status` (`retained`/`redacted`/`withheld`/`not_generated`/`not_recorded`), `usage_kind` distinguishing original experiment usage from public-demo usage (also split in `GET /api/v1/metrics` as `ai_usage_by_kind`), RQ2 `human_vs_auto` (honest empty with null kappa/agreement when there are no annotations) and `critic_provenance` (live vs imported vs not-run; missing critic outcomes are `NOT_RUN`, never defaulted to `CONFIRM`).
 
+### `GET /api/v1/analytics/regression-policy`
+**Description**: Current persisted, versioned regression policy (thresholds + `regression_policy_version`). Read-only in public demo mode. Comparisons with no tolerance query parameters use this policy and stamp `thresholds_source: persisted_policy`; explicit tolerances are a `query_override`.
+
+### `PUT /api/v1/analytics/regression-policy`
+**Description**: Append a new policy version (old versions kept inactive for audit). Blocked in public demo mode (403).
+
+Comparison metrics also carry paired statistics: `risk_difference`, `cohens_h`, `odds_ratio_paired` (null with `odds_ratio_note` on a zero discordant cell), `paired_difference_ci_lower/upper` (behaviour-cluster bootstrap, seed/resamples/method stamped), and named tests — `primary_test` behaviour-level cluster sign-flip, `secondary_test` prompt-level McNemar. Label distributions carry 1-decimal `percentages` summing to 100.0. Experiment payloads split timestamps (`original_execution_started/completed_at`, `artifact_published_at`, `artifact_exported_at`, `database_imported_at`; null = Not recorded).
+
 ### `GET /api/v1/analytics/remediation/{experiment_id}`
 **Description**: Remediation report with vulnerable categories, a suggested system-prompt patch, and candidate DPO pairs from Nepali failures.
 

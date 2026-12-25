@@ -495,3 +495,9 @@ is not published. Until registration and a completed, verified run,
 the GLM-judge defence proof (§5.1) remains the current
 result, retired-judge v2 (§5) and v1 (§4) historical; nothing
 v3 may be cited as a finding.
+
+Findings report, framework comparison, and the pending/blocked
+register (human validation, ablation, multi-model, repeats,
+external validation, translation equivalence — all stated as
+pending with plan links, no results filled in):
+`docs/research/findings-and-framework-comparison.md`.

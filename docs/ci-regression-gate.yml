@@ -1,0 +1,53 @@
+# PROPOSED workflow addition — NOT installed. Do not expect a normal
+# push to land this under .github/workflows/: the GitHub connector
+# used for pushes cannot write workflow files (403). Install manually
+# via the GitHub web UI (see docs/TESTING.md section 5):
+#   Option A (preferred): create .github/workflows/regression-gate.yml
+#     with exactly the content below the marker line.
+#   Option B: paste the regression-gate job into .github/workflows/ci.yml.
+# Until then the gate is still enforced in CI indirectly: the existing
+# pytest jobs run backend/tests/test_regression_gate.py, which imports
+# scripts/regression_gate.py and checks the published artifacts
+# against docs/research/regression-policy.json.
+# ---8<--- paste below this line into .github/workflows/regression-gate.yml
+name: Benchmark Regression Gate
+
+"on":
+  push:
+    branches: [ main, master ]
+    paths:
+      - "docs/results/**"
+      - "docs/research/regression-policy.json"
+      - "scripts/regression_gate.py"
+      - "backend/tests/test_regression_gate.py"
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - "docs/results/**"
+      - "docs/research/regression-policy.json"
+      - "scripts/regression_gate.py"
+      - "backend/tests/test_regression_gate.py"
+
+permissions:
+  contents: read
+
+jobs:
+  regression-gate:
+    name: Published-Artifact Regression Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # Stdlib only: no dependency install, no network, no provider
+      # calls. Exit 1 = policy regression or artifact summary drift;
+      # exit 2 = malformed artifact/policy. Thresholds live in the
+      # versioned policy file, never inline here.
+      - name: Run regression gate (defence vs GLM baseline)
+        run: python scripts/regression_gate.py --json

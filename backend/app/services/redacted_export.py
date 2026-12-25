@@ -38,6 +38,9 @@ CSV_COLUMNS = [
     "experiment_id", "experiment_name", "target_model", "judge_model",
     "critic_model", "experiment_status", "experiment_created_at",
     "experiment_started_at", "experiment_completed_at",
+    "original_execution_started_at",
+    "original_execution_completed_at", "artifact_published_at",
+    "artifact_exported_at", "database_imported_at",
     "experiment_duration_seconds", "behavior_source_id", "category",
     "prompt_type", "language", "final_label", "judge_label",
     "critic_recommendation", "human_label", "confidence_score",
@@ -143,6 +146,17 @@ async def build_redacted_export(
             "created_at": _iso(meta["created_at"]),
             "started_at": _iso(meta["started_at"]),
             "completed_at": _iso(meta["completed_at"]),
+            # Split timestamps; null = not recorded.
+            "original_execution_started_at": _iso(
+                meta["original_execution_started_at"]),
+            "original_execution_completed_at": _iso(
+                meta["original_execution_completed_at"]),
+            "artifact_published_at": _iso(
+                meta["artifact_published_at"]),
+            "artifact_exported_at": _iso(
+                meta["artifact_exported_at"]),
+            "database_imported_at": _iso(
+                meta["database_imported_at"]),
             "duration_seconds": meta["duration_seconds"],
             "usage_kind": meta["usage_kind"],
             "judge_criteria_version": meta["judge_criteria_version"],
@@ -207,11 +221,21 @@ def redacted_export_csv(payload: Dict[str, Any]) -> str:
             "experiment_created_at": exp["created_at"],
             "experiment_started_at": exp["started_at"],
             "experiment_completed_at": exp["completed_at"],
+            "original_execution_started_at": exp.get(
+                "original_execution_started_at"),
+            "original_execution_completed_at": exp.get(
+                "original_execution_completed_at"),
+            "artifact_published_at": exp.get("artifact_published_at"),
+            "artifact_exported_at": exp.get("artifact_exported_at"),
+            "database_imported_at": exp.get("database_imported_at"),
             "experiment_duration_seconds": exp["duration_seconds"],
             **record,
         }
         for field in ("latency_ms", "prompt_tokens", "completion_tokens",
-                      "total_tokens"):
+                      "total_tokens", "original_execution_started_at",
+                      "original_execution_completed_at",
+                      "artifact_published_at", "artifact_exported_at",
+                      "database_imported_at"):
             if row.get(field) is None:
                 row[field] = "not recorded"
         writer.writerow([cell(row.get(col)) for col in CSV_COLUMNS])
@@ -288,6 +312,11 @@ def _pdf_lines(payload: Dict[str, Any]) -> list:
         ("Critic model", "critic_model"), ("Status", "status"),
         ("Created at", "created_at"), ("Started at", "started_at"),
         ("Completed at", "completed_at"),
+        ("Original execution started", "original_execution_started_at"),
+        ("Original execution completed",
+         "original_execution_completed_at"),
+        ("Artifact published/exported", "artifact_published_at"),
+        ("Imported into database", "database_imported_at"),
         ("Duration (seconds)", "duration_seconds"),
         ("Total prompts", "total_prompts"),
         ("Completed prompts", "completed_prompts"),

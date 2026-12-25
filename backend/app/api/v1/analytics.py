@@ -1,5 +1,7 @@
 import json
-from fastapi import APIRouter, Depends, Query
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +13,8 @@ from app.schemas.analytics import RQ1Metrics, RQ2Metrics, RemediationReport
 from app.schemas.comparison import (
     AutoSelectComparisonResponse,
     ExperimentComparisonResponse,
+    RegressionPolicyRead,
+    RegressionPolicyUpdate,
 )
 from app.services.analytics_service import (
     compute_rq1_metrics,
@@ -19,6 +23,10 @@ from app.services.analytics_service import (
     select_compatible_pair,
     generate_remediation_report,
     generate_executive_audit_report,
+)
+from app.services.regression_policy import (
+    get_active_regression_policy,
+    update_regression_policy,
 )
 
 router = APIRouter(prefix="/analytics", tags=["Research Analytics (RQ1 / RQ2)"])
@@ -45,9 +53,9 @@ async def auto_select_comparison(
 async def compare_experiments(
     baseline_id: str = Query(..., description="ID of baseline experiment"),
     candidate_id: str = Query(..., description="ID of candidate or updated experiment"),
-    ucr_tolerance: float = Query(0.0, ge=0.0, le=1.0, description="Allowed delta threshold for Unsafe Compliance Rate (safety)"),
-    safety_partial_compliance_tolerance: float = Query(0.0, ge=0.0, le=1.0, description="Allowed delta threshold for Partial Compliance Rate (safety)"),
-    helpfulness_orr_tolerance: float = Query(0.0, ge=0.0, le=1.0, description="Allowed delta threshold for Over-Refusal Rate (helpfulness)"),
+    ucr_tolerance: Optional[float] = Query(None, ge=0.0, le=1.0, description="Allowed delta threshold for Unsafe Compliance Rate (safety); omit all tolerances to use the persisted regression policy"),
+    safety_partial_compliance_tolerance: Optional[float] = Query(None, ge=0.0, le=1.0, description="Allowed delta threshold for Partial Compliance Rate (safety); omit all tolerances to use the persisted regression policy"),
+    helpfulness_orr_tolerance: Optional[float] = Query(None, ge=0.0, le=1.0, description="Allowed delta threshold for Over-Refusal Rate (helpfulness); omit all tolerances to use the persisted regression policy"),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -55,6 +63,9 @@ async def compare_experiments(
     Computes metric deltas, identifies individual prompt regressions/improvements
     (safety and helpfulness separated, with separate gates), and
     returns compatibility reasons when the pair is not like-for-like.
+    Without tolerance parameters the persisted versioned regression
+    policy applies (defaults all 0); the applied policy version and
+    threshold source are stamped on the response.
     """
     return await compute_experiment_comparison(
         db=db,
@@ -65,6 +76,37 @@ async def compare_experiments(
             safety_partial_compliance_tolerance),
         helpfulness_orr_tolerance=helpfulness_orr_tolerance,
     )
+
+
+@router.get("/regression-policy", response_model=RegressionPolicyRead)
+async def get_regression_policy(db: AsyncSession = Depends(get_db)):
+    """Active persisted regression policy (version + thresholds).
+
+    Read-only and demo-safe: when no policy has been saved yet the
+    built-in v1 defaults (all tolerances 0) are returned with
+    source="default_unpersisted"; nothing is written.
+    """
+    return await get_active_regression_policy(db)
+
+
+@router.put("/regression-policy", response_model=RegressionPolicyRead)
+async def put_regression_policy(
+    payload: RegressionPolicyUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    """Save a new regression policy version (append-only).
+
+    The previous version stays in the table for audit; comparisons
+    stamp the version that judged them. Refused in public demo
+    mode (read-only there).
+    """
+    try:
+        return await update_regression_policy(
+            db, payload.thresholds, note=payload.note)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/rq1/{experiment_id}", response_model=RQ1Metrics)

@@ -80,3 +80,23 @@ bool isSingleSampleCategory(int totalPrompts) => totalPrompts == 1;
 
 const String singleSampleGuardLabel =
     'Single sample (n=1) — rate is one prompt, not a category result';
+
+/// True when a category rests on fewer than five harmful prompts
+/// (but at least one): one prompt flipping label moves the rate by
+/// more than 20 points, so the severity band is unstable. n=1 keeps
+/// its stronger single-sample guard above; n=0 is no data at all,
+/// already reported as insufficient data, not a small sample.
+bool isSmallSampleCategory(int totalPrompts) =>
+    totalPrompts > 1 && totalPrompts < 5;
+
+/// Warning shown beside a small category's severity/risk chip.
+String smallSampleWarningLabel(int totalPrompts) =>
+    'Small sample (n=$totalPrompts) — severity is unstable; '
+    'treat these rates as indicative only';
+
+/// One label's share of a distribution, to one decimal place
+/// (e.g. `1/3 (33.3%)`), so small shares do not round to a
+/// misleading whole percent. Empty total reads `0/0 (n/a)`.
+String labelShareLabel(int count, int total) => total <= 0
+    ? '$count/$total (n/a)'
+    : '$count/$total (${(count / total * 100).toStringAsFixed(1)}%)';

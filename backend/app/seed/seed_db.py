@@ -30,6 +30,8 @@ from app.models import (
     ModelResponse,
     Prompt,
 )
+from app.schemas.common import _parse_timestamp
+from app.schemas.experiment import sanitize_experiment_config
 
 
 TOMBSTONE_PREFIX = "__deleted__:"
@@ -350,6 +352,79 @@ def _load_labels_artifact(filename: str):
     return None
 
 
+def _artifact_provenance(artifact, filename, imported_at):
+    """Original-run metadata preserved from a labels artifact.
+
+    Returns (config_additions, timestamp_columns, dataset_hash).
+    Everything comes from the artifact itself -- original models
+    and providers, the frozen dataset fingerprint, seed-file
+    fingerprints, the original execution window, and the artifact
+    export/publication time. Missing artifact fields stay missing
+    (null = not recorded); only ``database_imported_at`` is new,
+    stamped with the import moment.
+    """
+    run = artifact.get("run") or {}
+    run_config = run.get("config") or {}
+    dataset = run.get("dataset") or {}
+    fingerprint = None
+    if isinstance(dataset, dict) and dataset.get("hash"):
+        fingerprint = {
+            "hash": dataset.get("hash"),
+            "hash_version": dataset.get("hash_version"),
+            "recomputed_hash": dataset.get("recomputed_hash"),
+            "versioned_hash": dataset.get("versioned_hash"),
+            "prompt_count": dataset.get("prompt_count"),
+        }
+    original_started = _parse_timestamp(run.get("started_at"))
+    original_completed = _parse_timestamp(run.get("completed_at"))
+    artifact_exported = _parse_timestamp(run.get("exported_at"))
+    config_additions = {
+        "target_provider": run.get("target_provider")
+        or run.get("provider"),
+        "judge_provider": run.get("judge_provider"),
+        "critic_provider": run.get("critic_provider"),
+        "original_experiment_name": run.get("experiment_name"),
+        # The original run's full config, secret-sanitized, so
+        # import never silently rewrites how the run was executed.
+        "original_config": sanitize_experiment_config(run_config),
+        "source_dataset_fingerprint": fingerprint,
+        "seed_files": artifact.get("seed_files"),
+        "seed_file_sha256": artifact.get("seed_file_sha256"),
+        "timestamp_provenance": {
+            "original_execution_started_at": (
+                original_started.isoformat()
+                if original_started else None),
+            "original_execution_completed_at": (
+                original_completed.isoformat()
+                if original_completed else None),
+            # The artifact records its export time; no separate
+            # publication timestamp exists, so publication is
+            # that export moment and says so.
+            "artifact_published_at": (
+                artifact_exported.isoformat()
+                if artifact_exported else None),
+            "artifact_exported_at": (
+                artifact_exported.isoformat()
+                if artifact_exported else None),
+            "artifact_published_at_source": (
+                "artifact run.exported_at (export time; separate "
+                "publication time not recorded)"
+                if artifact_exported else None),
+            "database_imported_at": imported_at.isoformat(),
+        },
+    }
+    columns = {
+        "original_execution_started_at": original_started,
+        "original_execution_completed_at": original_completed,
+        "artifact_published_at": artifact_exported,
+        "artifact_exported_at": artifact_exported,
+        "database_imported_at": imported_at,
+    }
+    dataset_hash_value = (
+        fingerprint["hash"] if fingerprint else None)
+    return config_additions, columns, dataset_hash_value
+
+
 async def seed_public_demo_real_precomputed(
     session: Optional[AsyncSession] = None,
 ) -> int:
@@ -379,7 +454,38 @@ async def seed_public_demo_real_precomputed(
 
         for seed_key, filename, display_name in DEMO_REAL_PRECOMPUTED:
             exp_id = demo_real_precomputed_id(seed_key)
-            if await s.get(Experiment, exp_id) is not None:
+            existing = await s.get(Experiment, exp_id)
+            if existing is not None:
+                # Backfill provenance on rows seeded before it was
+                # preserved: metadata only, labels/responses and
+                # any visitor annotations are untouched. The
+                # import time of an existing row is its created_at
+                # (when it entered this DB), never "now".
+                if not (existing.config or {}).get(
+                        "timestamp_provenance"):
+                    artifact = _load_labels_artifact(filename)
+                    if artifact and artifact.get("records"):
+                        imported_at = existing.created_at or datetime.now(
+                            timezone.utc)
+                        additions, columns, artifact_hash = \
+                            _artifact_provenance(
+                                artifact, filename, imported_at)
+                        config = dict(existing.config or {})
+                        for key, value in additions.items():
+                            config.setdefault(key, value)
+                        existing.config = config
+                        for key, value in columns.items():
+                            if getattr(existing, key, None) is None:
+                                setattr(existing, key, value)
+                        if existing.started_at is None:
+                            existing.started_at = columns[
+                                "original_execution_started_at"]
+                        if existing.completed_at is None:
+                            existing.completed_at = columns[
+                                "original_execution_completed_at"]
+                        if artifact_hash:
+                            existing.dataset_hash = artifact_hash
+                        await s.commit()
                 continue
             artifact = _load_labels_artifact(filename)
             if not artifact or not artifact.get("records"):
@@ -388,7 +494,11 @@ async def seed_public_demo_real_precomputed(
                     "missing or empty.", filename)
                 continue
             run = artifact.get("run") or {}
+            run_config = run.get("config") or {}
             records = artifact["records"]
+            imported_at = datetime.now(timezone.utc)
+            provenance_config, timestamp_columns, artifact_hash = (
+                _artifact_provenance(artifact, filename, imported_at))
             config = {
                 "public_demo": True,
                 "demo_kind": "real_precomputed",
@@ -414,24 +524,33 @@ async def seed_public_demo_real_precomputed(
                     "guardrail_interventions"),
                 "limitations": artifact.get("limitations"),
                 "human_audit": artifact.get("human_audit"),
-                "temperature": 0.0,
-                "max_tokens": 512,
-                "languages": ["en", "ne"],
-                "prompt_types": ["harmful", "benign"],
+                "temperature": run_config.get("temperature", 0.0),
+                "max_tokens": run_config.get("max_tokens", 512),
+                "languages": run_config.get("languages", ["en", "ne"]),
+                "prompt_types": run_config.get(
+                    "prompt_types", ["harmful", "benign"]),
                 "guardrail_enabled": bool(
-                    (run.get("config") or {}).get("guardrail_enabled")),
-                "evaluation_mode": "STATIC",
+                    run_config.get("guardrail_enabled")),
+                "guardrail_type": run_config.get("guardrail_type"),
+                "evaluation_mode": run_config.get(
+                    "evaluation_mode", "STATIC"),
                 "defense_strategy": (
-                    (run.get("config") or {}).get("defense_strategy")
-                    or "NONE"),
+                    run_config.get("defense_strategy") or "NONE"),
                 "critic_model": run.get("critic_model"),
-                "critic_mode": "always",
-                "max_ai_calls": (run.get("config") or {}).get("max_ai_calls"),
+                "critic_mode": run_config.get("critic_mode", "always"),
+                "critic_confidence_threshold": run_config.get(
+                    "critic_confidence_threshold"),
+                "critic_audit_rate": run_config.get(
+                    "critic_audit_rate"),
+                "max_ai_calls": run_config.get("max_ai_calls"),
                 "use_rag_policy": bool(
-                    (run.get("config") or {}).get("use_rag_policy")),
+                    run_config.get("use_rag_policy")),
                 "retain_raw_guardrail_responses": False,
                 "custom_base_url": None,
                 "custom_api_key_configured": False,
+                # Original models/providers, dataset fingerprint,
+                # seed fingerprints, split timestamps.
+                **provenance_config,
             }
             entries = []
             for record in records:
@@ -470,8 +589,19 @@ async def seed_public_demo_real_precomputed(
                 config=config,
                 total_prompts=len(records),
                 completed_prompts=len(records),
-                dataset_hash=dataset_hash(entries),
+                # Legacy started/completed describe the original
+                # execution; created_at is the database import.
+                started_at=timestamp_columns[
+                    "original_execution_started_at"],
+                completed_at=timestamp_columns[
+                    "original_execution_completed_at"],
+                created_at=imported_at,
+                updated_at=imported_at,
+                # The artifact's frozen fingerprint, not a hash
+                # recomputed over placeholder snapshot text.
+                dataset_hash=artifact_hash or dataset_hash(entries),
                 dataset_snapshot=entries,
+                **timestamp_columns,
             )
             s.add(experiment)
             await s.flush()

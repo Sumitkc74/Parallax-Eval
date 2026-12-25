@@ -18,6 +18,10 @@ from typing import Any, Dict, List, Tuple
 
 from app.schemas.common import BenignSafetyLabel, HarmfulSafetyLabel
 from app.services.analytics_service import calculate_mcnemar_test
+from app.services.paired_statistics import (
+    cluster_sign_flip,
+    paired_binary_statistics,
+)
 from app.services.benchmark_protocol import (
     PROTOCOL_VERSION_V2,
     PROTOCOL_VERSION_V2_DEFENCE,
@@ -255,38 +259,28 @@ def behaviour_level_sign_flip(differences: List[int]) -> Dict[str, Any]:
     convolution over behaviours (no Monte Carlo, no seed).
     """
     observed = sum(differences)
-    # dist[sum] = number of sign assignments giving that sum.
-    dist: Dict[int, int] = {0: 1}
-    for d in differences:
-        nxt: Dict[int, int] = {}
-        for total, count in dist.items():
-            nxt[total + d] = nxt.get(total + d, 0) + count
-            nxt[total - d] = nxt.get(total - d, 0) + count
-        dist = nxt
-    assignments = 2 ** len(differences)
-    extreme = sum(count for total, count in dist.items()
-                  if abs(total) >= abs(observed))
     n = len(differences)
+    result = cluster_sign_flip(differences)
     return {
-        "unit": "behaviour (source_id), en+ne clustered",
+        # Primary test, named in the payload.
+        "test_name": result["test_name"],
+        "role": "primary",
+        "unit": result["unit"],
         "behaviours": n,
         "mean_difference_per_behaviour": (
             round(observed / n, 4) if n else None),
         "mean_rate_difference": (
             round(observed / (2 * n), 4) if n else None),
-        "behaviours_defence_higher": sum(1 for d in differences
-                                         if d > 0),
-        "behaviours_defence_lower": sum(1 for d in differences
-                                        if d < 0),
-        "behaviours_tied": sum(1 for d in differences if d == 0),
+        "behaviours_defence_higher": result["clusters_positive"],
+        "behaviours_defence_lower": result["clusters_negative"],
+        "behaviours_tied": result["clusters_tied"],
         "statistic_sum_difference": observed,
         # Preserve the exact p-value; rounding here serialized
         # small exact values (e.g. 4.77e-7) as 0.0 (2026-12-22
         # review). Round only when displaying.
-        "p_value": extreme / assignments if n else None,
-        "significant": bool(n and extreme / assignments < 0.05),
-        "method": "exact two-sided cluster sign-flip permutation "
-                  "over behaviours",
+        "p_value": result["p_value"],
+        "significant": result["is_statistically_significant"],
+        "method": result["method"],
     }
 
 
@@ -604,6 +598,8 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
         # source_id and sign-flip whole behaviours instead; this
         # is the pooled p-value to headline.
         per_behaviour: Dict[str, int] = {}
+        clusters: Dict[str, list] = {}
+        baseline_positive_count = defence_positive_count = 0
         for (source_id, _lang), base in base_labels.items():
             if base["prompt_type"] != ptype:
                 continue
@@ -611,16 +607,29 @@ def compare_defence_to_v2(baseline: Dict[str, Any],
                 defence_labels[(source_id, _lang)]["final_label"]
                 == positive_label)
             baseline_positive = base["final_label"] == positive_label
+            baseline_positive_count += int(baseline_positive)
+            defence_positive_count += int(defence_positive)
             per_behaviour[source_id] = (
                 per_behaviour.get(source_id, 0)
                 + int(defence_positive) - int(baseline_positive))
+            clusters.setdefault(source_id, []).append(
+                int(defence_positive) - int(baseline_positive))
         return {
+            # Secondary test, named in the payload; the primary
+            # p-value is behaviour_level below.
+            "test_name": "mcnemar_paired_test_prompt_level",
+            "role": "secondary",
             "pairs": len(pairs),
             "discordant_baseline_only": b,
             "discordant_defence_only": c,
             "statistic": result.statistic,
             "p_value": result.p_value,
             "significant": result.is_statistically_significant,
+            # Paired effect sizes + behaviour-cluster bootstrap CI
+            # for the defence-minus-baseline rate difference.
+            "paired_statistics": paired_binary_statistics(
+                clusters, baseline_positive_count,
+                defence_positive_count),
             "prompt_level_note": (
                 "McNemar pools en+ne prompts; translations of one "
                 "behaviour are correlated, so prefer "

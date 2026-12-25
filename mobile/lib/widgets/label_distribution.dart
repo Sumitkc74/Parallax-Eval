@@ -75,10 +75,9 @@ class LabelDistributionSection extends StatelessWidget {
                   ),
                   const SizedBox(width: 10),
                   SizedBox(
-                    width: 92,
+                    width: 104,
                     child: Text(
-                      '${entry.count}/$total '
-                      '(${(entry.count / total * 100).toStringAsFixed(0)}%)',
+                      labelShareLabel(entry.count, total),
                       textAlign: TextAlign.right,
                       style: const TextStyle(
                           fontSize: 12, fontWeight: FontWeight.bold),
@@ -176,8 +175,7 @@ class HumanVsAutoSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Agreement: $agreed/${annotated.length} '
-          '(${(agreed / annotated.length * 100).toStringAsFixed(0)}%) '
+          'Agreement: ${labelShareLabel(agreed, annotated.length)} '
           'on the earliest human annotation per response.',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         ),

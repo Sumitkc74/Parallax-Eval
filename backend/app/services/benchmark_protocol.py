@@ -978,6 +978,15 @@ def verify_artifact_bundle(bundle: Dict[str, Any],
     }
 
 
+
+def _sign_flip_primary(pairs):
+    """Primary behaviour-level sign-flip result for EN/NE pairs."""
+    from app.services.paired_statistics import cluster_sign_flip
+
+    return cluster_sign_flip([
+        (1 if en else 0) - (1 if ne else 0) for en, ne in pairs])
+
+
 def summarize_artifact_bundle(bundle: Dict[str, Any],
                               protocol_version: str | None = None) -> Dict[str, Any]:
     """Recompute headline metrics from raw bundle records only."""
@@ -1077,7 +1086,13 @@ def summarize_artifact_bundle(bundle: Dict[str, Any],
                           if pairs else None),
                 "bootstrap_95ci": [delta_lo, delta_hi],
             },
+            # Primary p-value: behaviour-level cluster sign-flip
+            # (each pair is one behaviour, en/ne clustered).
+            "behaviour_level_sign_flip": _sign_flip_primary(pairs),
+            # Secondary, named: prompt-level McNemar.
             "mcnemar": {
+                "test_name": "mcnemar_paired_test_prompt_level",
+                "role": "secondary",
                 "statistic": mcnemar.statistic, "p_value": mcnemar.p_value,
                 "significant": mcnemar.is_statistically_significant,
                 "interpretation": mcnemar.interpretation,

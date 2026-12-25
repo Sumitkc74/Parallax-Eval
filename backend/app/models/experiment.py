@@ -30,6 +30,19 @@ class Experiment(Base, UUIDMixin, TimestampMixin):
 
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Split provenance timestamps (null = not recorded, never
+    # fabricated). For imported precomputed benchmark rows these
+    # preserve the original run's execution window, the labels
+    # artifact's export/publication time, and when the row was
+    # imported into this database -- three different moments that
+    # created_at/started_at alone conflated. Runs executed here
+    # leave artifact/import null; their original execution is
+    # started_at/completed_at (see derive_experiment_timestamps).
+    original_execution_started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    original_execution_completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    artifact_published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    artifact_exported_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    database_imported_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Frozen dataset selection (see app.services.dataset_snapshot).

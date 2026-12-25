@@ -87,7 +87,10 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
   @override
   Widget build(BuildContext context) {
     if (PublicDemoConfig.enabled) {
-      return Scaffold(
+      return Title(
+        title: 'Parallax-Eval | Human Review Disabled',
+        color: AppThemeColors.primarySlate(context),
+        child: Scaffold(
         appBar: AppBar(title: const Text('Human Review Disabled')),
         body: const Center(
           child: Padding(
@@ -98,11 +101,15 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
             ),
           ),
         ),
+        ),
       );
     }
     final isFinished = _currentIndex >= _unreviewed.length;
 
-    return PopScope(
+    return Title(
+      title: 'Parallax-Eval | Rapid Human Review',
+      color: AppThemeColors.primarySlate(context),
+      child: PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop) {
@@ -125,6 +132,7 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
           ],
         ),
         body: isFinished ? _buildFinishedView() : _buildReviewView(),
+      ),
       ),
     );
   }
