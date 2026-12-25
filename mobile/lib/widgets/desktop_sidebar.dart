@@ -234,7 +234,7 @@ class DesktopSidebarShell extends StatelessWidget {
 /// Sidebar content. Header, colours, type sizes, icons, labels and
 /// selected-tile styling mirror the dashboard drawer exactly, so the
 /// desktop and mobile navigation read as the same menu.
-class DesktopSidebar extends StatelessWidget {
+class DesktopSidebar extends StatefulWidget {
   final String? currentRouteName;
 
   /// False while a modal route is open: the sidebar sits outside the
@@ -249,6 +249,38 @@ class DesktopSidebar extends StatelessWidget {
     required this.onDestinationSelected,
     this.enabled = true,
   }) : super(key: key);
+
+  @override
+  State<DesktopSidebar> createState() => _DesktopSidebarState();
+}
+
+class _DesktopSidebarState extends State<DesktopSidebar> {
+  // One focus node per destination tile. CallbackShortcuts only
+  // fires while a descendant has focus, and tapping a ListTile does
+  // not request focus by itself, so without these the Alt+number
+  // shortcuts would stay dead after a mouse click until the user
+  // tabbed into the sidebar.
+  final List<FocusNode> _tileFocusNodes = <FocusNode>[];
+
+  FocusNode _focusNodeFor(int index) {
+    while (_tileFocusNodes.length <= index) {
+      _tileFocusNodes.add(FocusNode());
+    }
+    return _tileFocusNodes[index];
+  }
+
+  @override
+  void dispose() {
+    for (final node in _tileFocusNodes) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  String? get currentRouteName => widget.currentRouteName;
+  bool get enabled => widget.enabled;
+  ValueChanged<String> get onDestinationSelected =>
+      widget.onDestinationSelected;
 
   // Same order as the dashboard drawer.
   List<SidebarDestination> get _destinations => [
@@ -397,6 +429,15 @@ class DesktopSidebar extends StatelessWidget {
     required Color selectedBg,
   }) {
     final selected = sidebarRouteMatches(currentRouteName, destination.route);
+    final focusNode = _focusNodeFor(index);
+    void activate() {
+      // Focus the tile as part of activation so the Alt+number
+      // shortcuts (which need focus inside the sidebar) work after
+      // a click, not only after tabbing in.
+      focusNode.requestFocus();
+      onDestinationSelected(destination.route);
+    }
+
     // One clear semantics node per destination (button, selected
     // state, current-page and shortcut in the label); the tile's
     // own semantics are excluded so it is not announced twice.
@@ -408,9 +449,10 @@ class DesktopSidebar extends StatelessWidget {
       enabled: enabled,
       label: sidebarSemanticsLabel(destination.label,
           selected: selected, index: index),
-      onTap: enabled ? () => onDestinationSelected(destination.route) : null,
+      onTap: enabled ? activate : null,
       child: ExcludeSemantics(
         child: ListTile(
+          focusNode: focusNode,
           leading: Icon(destination.icon, color: iconColor),
           title: Text(
             destination.label,
@@ -423,7 +465,7 @@ class DesktopSidebar extends StatelessWidget {
           selectedTileColor: selectedBg,
           focusColor: selectedBg,
           enabled: enabled,
-          onTap: () => onDestinationSelected(destination.route),
+          onTap: activate,
         ),
       ),
     );
