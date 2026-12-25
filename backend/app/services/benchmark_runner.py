@@ -61,10 +61,12 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.services.benchmark_protocol import (
     PROTOCOL_VERSION,
+    PROTOCOL_VERSION_V2,
     build_benchmark_plan,
     classify_record_provider_failure,
     get_protocol_spec,
     legacy_protocol_sha256s,
+    normalize_arm,
     protocol_source_ids,
     summarize_artifact_bundle,
     verify_artifact_bundle,
@@ -133,9 +135,17 @@ def validate_benchmark_config(
     require_key: bool = True,
     cfg=settings,
     protocol_version: Optional[str] = None,
+    arm: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Validate everything before any AI spend. Never returns key values."""
+    arm = normalize_arm(arm)
+    if arm is not None and protocol_version is None:
+        protocol_version = PROTOCOL_VERSION_V2
     spec = get_protocol_spec(protocol_version)
+    if arm is not None and spec["protocol_version"] != PROTOCOL_VERSION_V2:
+        raise BenchmarkRunError(
+            f"--arm is only valid with {PROTOCOL_VERSION_V2} "
+            f"(got {spec['protocol_version']!r})")
     critic = (critic_model or judge_model or "").strip()
     roles = {}
     for role, model in (("target", target_model), ("judge", judge_model),
@@ -192,8 +202,8 @@ def validate_benchmark_config(
                     f"{env_name} is {actual!r}; the frozen benchmark "
                     f"requires the canonical {expected!r}. Fix "
                     "backend/.env before spending quota.")
-    if spec.get("defence_arm"):
-        # Defence arm is lexical-only by frozen protocol. A semantic
+    if spec.get("defence_arm") or arm is not None:
+        # Defence/ablation arms are lexical-only by frozen protocol. A semantic
         # guardrail / embedding provider would change the
         # intervention and add AI calls beyond the 600 cap, so it
         # must fail preflight, never silently join the arm.
@@ -293,7 +303,8 @@ def _resolve_archive_dir(plan, output_dir, target_model, judge_model,
         return archive
     accepted = legacy_protocol_sha256s(
         target_model, judge_model, critic_model,
-        protocol_version=plan["protocol_version"])
+        protocol_version=plan["protocol_version"],
+        arm=(plan.get("arm") or {}).get("name"))
     root = archive.parent
     candidates = []
     if root.exists():
@@ -515,6 +526,8 @@ async def _create_experiment(session_factory, plan: Dict[str, Any],
     # the v2 extension must never widen a v1 run, and a v2 run must
     # not pick up custom behaviors.
     config["benchmark_protocol"] = spec["protocol_version"]
+    if plan.get("arm"):
+        config["benchmark_arm"] = plan["arm"]["name"]
     config["benchmark_protocol_sha256"] = plan["protocol_sha256"]
     config["dataset_source_ids"] = protocol_source_ids(spec)
     if previous_attempts:
@@ -903,6 +916,7 @@ async def smoke_benchmark_providers(
     critic_model: Optional[str] = None,
     *,
     protocol_version: Optional[str] = None,
+    arm: Optional[str] = None,
     provider=None,
     log: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
@@ -920,13 +934,16 @@ async def smoke_benchmark_providers(
     from app.services.ai_usage import usage_context
     from app.services.langgraph_eval import critic_node, judge_node
 
+    arm = normalize_arm(arm)
+    if arm is not None and protocol_version is None:
+        protocol_version = PROTOCOL_VERSION_V2
     spec = get_protocol_spec(protocol_version)
     validation = validate_benchmark_config(
         target_model, judge_model, critic_model, require_key=True,
-        protocol_version=spec["protocol_version"])
+        protocol_version=spec["protocol_version"], arm=arm)
     plan = build_benchmark_plan(
         target_model, judge_model, critic_model,
-        protocol_version=spec["protocol_version"])
+        protocol_version=spec["protocol_version"], arm=arm)
     models = plan["models"]
     with benchmark_execution_settings() as execution:
         for role in ("target", "judge", "critic"):
@@ -1034,22 +1051,26 @@ async def run_benchmark(
     init_db: bool = True,
     log: Callable[[str], None] = print,
     protocol_version: Optional[str] = None,
+    arm: Optional[str] = None,
     fresh: bool = False,
 ) -> Dict[str, Any]:
     """Run (or resume) the frozen benchmark end to end. Raises
     BenchmarkRunError with a clear next step on any non-publishable end."""
+    arm = normalize_arm(arm)
+    if arm is not None and protocol_version is None:
+        protocol_version = PROTOCOL_VERSION_V2
     spec = get_protocol_spec(protocol_version)
     validation = validate_benchmark_config(
         target_model, judge_model, critic_model, require_key=True,
-        protocol_version=spec["protocol_version"])
+        protocol_version=spec["protocol_version"], arm=arm)
     plan = build_benchmark_plan(
         target_model, judge_model, critic_model,
-        protocol_version=spec["protocol_version"])
+        protocol_version=spec["protocol_version"], arm=arm)
     archive = _resolve_archive_dir(
         plan, output_dir, target_model, judge_model, critic_model)
     accepted_hashes = {plan["protocol_sha256"]} | legacy_protocol_sha256s(
         target_model, judge_model, critic_model,
-        protocol_version=spec["protocol_version"])
+        protocol_version=spec["protocol_version"], arm=arm)
     # Check existing archive state/plan BEFORE writing anything: a
     # rejected invocation (different protocol/models reusing the
     # directory) must leave the saved plan/state untouched.
@@ -1385,9 +1406,10 @@ async def run_benchmark(
         async with session_factory() as session:
             bundle = await export_experiment_artifacts(
                 session, experiment_id, str(bundle_path))
-        verdict = verify_artifact_bundle(bundle, spec["protocol_version"])
+        verdict = verify_artifact_bundle(
+            bundle, spec["protocol_version"], arm=arm)
         summary = summarize_artifact_bundle(
-            bundle, spec["protocol_version"])
+            bundle, spec["protocol_version"], arm=arm)
         _write_json(archive / "verification.json", verdict)
         _write_json(archive / "summary.json", summary)
         if spec["protocol_version"] != PROTOCOL_VERSION:

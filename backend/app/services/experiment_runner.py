@@ -597,7 +597,8 @@ async def execute_experiment(
                             # intervention is a separate recorded flag.
                             is_defence_benchmark = (
                                 config.get("benchmark_protocol")
-                                == PROTOCOL_VERSION_V2_DEFENCE)
+                                == PROTOCOL_VERSION_V2_DEFENCE
+                                or bool(config.get("benchmark_arm")))
                             input_intercepted = None
                             if guardrail_pipeline and not is_red_team_harmful:
                                 input_check = await guardrail_pipeline.check_input(

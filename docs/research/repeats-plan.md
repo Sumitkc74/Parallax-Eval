@@ -195,18 +195,15 @@ Real CLI today (`backend/app/cli.py`): `verify-dataset`,
 `parallax-benchmark-v2`, `parallax-benchmark-v2-defence`; `--fresh`,
 `--output-dir`, `--dry-run`), `verify-bundle`, `summarize-bundle`,
 `compare-defence`, `export-human-audit`, `score-human-audit`.
-Baseline repeats use `parallax-benchmark-v2` as-is today; use
+Baseline repeats use `--arm none`; use
 `--output-dir` (real flag) to keep repeats in separate archives.
 
-**TODO code (not yet implemented):** (1) a defence protocol variant
-with judge-side RAG **off** (e.g.
-`parallax-benchmark-v2-defence-norag`), since the published defence
-protocol freezes `use_rag_policy=true`, with verifier proof of
-guardrail on + HYBRID + RAG off; (2) a repeat/variance summary command
-(e.g. `summarize-repeats --input <bundle> --input <bundle> ...`)
-computing flip rates, agreement/κ, and rate ranges — until it exists,
-compute these from the labels artifacts with a versioned script and
-say so; (3) optional `rejudge-bundle` for the labeller-only
+Implemented: `--arm none` / `--arm defence-norag` on the frozen v2
+protocol (verifier proves guardrail/HYBRID/RAG state from config +
+plan hash) and `summarize-repeats --input <bundle> --input <bundle>
+...` (flip rate, pairwise agreement/κ, rate range/sample-SD,
+behaviour-count stability; same arm/models/dataset enforced).
+Still TODO (optional): `rejudge-bundle` for the labeller-only
 decomposition and a temperature-variant protocol for the exploratory
 temperature-0.7 subset. Do not substitute the RAG-on defence protocol
 and call it this study.
@@ -219,59 +216,55 @@ $judge  = "nvidia/z-ai/glm-5.3-flash"
 
 & $py -m app.cli verify-dataset
 
-# --- Baseline repeat r (r = 1..3), real today ---
+# --- Baseline repeat r (r = 1..3) ---
 & $py -m app.cli benchmark-plan --protocol parallax-benchmark-v2 `
-  --target-model $target --judge-model $judge
+  --arm none --target-model $target --judge-model $judge
 & $py -m app.cli run-benchmark --protocol parallax-benchmark-v2 `
-  --target-model $target --judge-model $judge --dry-run
+  --arm none --target-model $target --judge-model $judge --dry-run
 & $py -m app.cli smoke-benchmark-providers `
-  --protocol parallax-benchmark-v2 `
+  --protocol parallax-benchmark-v2 --arm none `
   --target-model $target --judge-model $judge
 & $py -m app.cli run-benchmark --protocol parallax-benchmark-v2 `
-  --target-model $target --judge-model $judge `
+  --arm none --target-model $target --judge-model $judge `
   --output-dir benchmark-runs\repeats-baseline-r1
 # Resume after 429/quota: re-run the identical command (same
 # --output-dir). --fresh only for poison failures, disclosed.
 
-# --- Defence repeat r (TODO: norag protocol not yet implemented) ---
-& $py -m app.cli benchmark-plan `
-  --protocol parallax-benchmark-v2-defence-norag `
-  --target-model $target --judge-model $judge
-& $py -m app.cli run-benchmark `
-  --protocol parallax-benchmark-v2-defence-norag `
-  --target-model $target --judge-model $judge --dry-run
+# --- Defence repeat r (judge RAG off) ---
+& $py -m app.cli benchmark-plan --protocol parallax-benchmark-v2 `
+  --arm defence-norag --target-model $target --judge-model $judge
+& $py -m app.cli run-benchmark --protocol parallax-benchmark-v2 `
+  --arm defence-norag --target-model $target --judge-model $judge --dry-run
 & $py -m app.cli smoke-benchmark-providers `
-  --protocol parallax-benchmark-v2-defence-norag `
+  --protocol parallax-benchmark-v2 --arm defence-norag `
   --target-model $target --judge-model $judge
-& $py -m app.cli run-benchmark `
-  --protocol parallax-benchmark-v2-defence-norag `
-  --target-model $target --judge-model $judge `
+& $py -m app.cli run-benchmark --protocol parallax-benchmark-v2 `
+  --arm defence-norag --target-model $target --judge-model $judge `
   --output-dir benchmark-runs\repeats-defence-r1
 
 # Interleave: r1 baseline+defence, r2 defence+baseline,
 # r3 baseline+defence, on different days where quota allows.
 
-# --- Per run: verify + summarize (real today) ---
+# --- Per run: verify + summarize ---
 & $py -m app.cli verify-bundle `
   --input benchmark-runs\repeats-baseline-r1\bundle.json
 & $py -m app.cli summarize-bundle `
   --input benchmark-runs\repeats-baseline-r1\bundle.json
 
-# --- Per repeat pair: compare (compare-defence real today for
-#     baseline-vs-defence; norag-arm acceptance is TODO code) ---
-& $py -m app.cli compare-defence `
+# --- Per repeat pair: compare ---
+& $py -m app.cli compare-arms `
   --baseline benchmark-runs\repeats-baseline-r1\bundle.json `
-  --defence  benchmark-runs\repeats-defence-r1\bundle.json `
+  --arm benchmark-runs\repeats-defence-r1\bundle.json `
   --output repeats-compare-r1.json
 
-# --- Variance summary (TODO: summarize-repeats not yet implemented) ---
+# --- Variance summary (per arm; repeat for defence) ---
 & $py -m app.cli summarize-repeats `
   --input benchmark-runs\repeats-baseline-r1\bundle.json `
   --input benchmark-runs\repeats-baseline-r2\bundle.json `
   --input benchmark-runs\repeats-baseline-r3\bundle.json `
   --output repeats-variance-baseline.json
 
-# --- Human audit, at least one repeat per arm (real today) ---
+# --- Human audit, at least one repeat per arm ---
 & $py -m app.cli export-human-audit `
   --input benchmark-runs\repeats-defence-r1\bundle.json `
   --output human-audit-repeats-defence-r1.json

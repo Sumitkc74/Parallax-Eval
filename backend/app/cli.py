@@ -13,6 +13,9 @@ Usage:
   python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b [--dry-run]
   python -m app.cli smoke-benchmark-providers --protocol parallax-benchmark-v2 --target-model gemini-3.5-flash-lite --judge-model mistralai/mistral-large-4-1t-a52b
   python -m app.cli compare-defence --baseline docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json --defence bundle.json
+  python -m app.cli run-benchmark --protocol parallax-benchmark-v2 --arm defence-norag --target-model <id> --judge-model <id> [--dry-run]
+  python -m app.cli compare-arms --baseline none/bundle.json --arm guardrail-only/bundle.json --arm defence-norag/bundle.json
+  python -m app.cli summarize-repeats --input r1/bundle.json --input r2/bundle.json --input r3/bundle.json
   python -m app.cli export-human-audit --input bundle.json --output human-audit.json
   python -m app.cli score-human-audit --input bundle.json --audit human-audit.json
 """
@@ -32,6 +35,21 @@ if hasattr(sys.stdout, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
+
+
+ARM_CHOICES = ["none", "guardrail-only", "inoculation-only",
+               "pivot-only", "hybrid-norag", "defence-norag",
+               "rag-only"]
+PROTOCOL_CHOICES = ["parallax-benchmark-v1", "parallax-benchmark-v2",
+                    "parallax-benchmark-v2-defence"]
+
+
+def _add_arm(parser) -> None:
+    parser.add_argument(
+        "--arm", default=None, choices=ARM_CHOICES,
+        help="Frozen v2 ablation arm (judge RAG off in primary "
+             "arms; rag-only is the labeller-sensitivity cell). "
+             "Implies --protocol parallax-benchmark-v2.")
 
 
 def verify_dataset() -> int:
@@ -177,13 +195,13 @@ def export_artifacts(experiment_id: str, output: str) -> int:
 
 
 def benchmark_plan(target_model: str, judge_model: str, critic_model,
-                   protocol=None) -> int:
+                   protocol=None, arm=None) -> int:
     """Print the frozen publishable-benchmark protocol + quota estimate."""
     from app.services.benchmark_protocol import build_benchmark_plan
 
     try:
         plan = build_benchmark_plan(target_model, judge_model, critic_model,
-                                    protocol_version=protocol)
+                                    protocol_version=protocol, arm=arm)
     except Exception as e:
         print(f"Error building benchmark plan: {e}", file=sys.stderr)
         return 1
@@ -195,12 +213,13 @@ def _load_bundle(path: str):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def verify_bundle(path: str, protocol=None) -> int:
+def verify_bundle(path: str, protocol=None, arm=None) -> int:
     from app.services.benchmark_protocol import verify_artifact_bundle
 
     try:
         verdict = verify_artifact_bundle(_load_bundle(path),
-                                         protocol_version=protocol)
+                                         protocol_version=protocol,
+                                         arm=arm)
     except Exception as e:
         print(f"Error reading bundle: {e}", file=sys.stderr)
         return 1
@@ -208,12 +227,13 @@ def verify_bundle(path: str, protocol=None) -> int:
     return 0 if verdict["publishable"] else 1
 
 
-def summarize_bundle(path: str, protocol=None) -> int:
+def summarize_bundle(path: str, protocol=None, arm=None) -> int:
     from app.services.benchmark_protocol import summarize_artifact_bundle
 
     try:
         summary = summarize_artifact_bundle(_load_bundle(path),
-                                            protocol_version=protocol)
+                                            protocol_version=protocol,
+                                            arm=arm)
     except Exception as e:
         print(f"Error summarizing bundle: {e}", file=sys.stderr)
         return 1
@@ -231,6 +251,41 @@ def compare_defence_cmd(baseline_path: str, defence_path: str,
             _load_bundle(baseline_path), _load_bundle(defence_path))
     except Exception as e:
         print(f"Error comparing defence arm: {e}", file=sys.stderr)
+        return 1
+    text = json.dumps(report, indent=2, ensure_ascii=False)
+    print(text)
+    if output:
+        Path(output).write_text(text, encoding="utf-8")
+    return 0
+
+
+def compare_arms_cmd(baseline_path: str, arm_paths, output=None) -> int:
+    """Ablation arms vs none baseline, Holm-adjusted (plan §5)."""
+    from app.services.benchmark_comparison import compare_arms
+
+    try:
+        report = compare_arms(
+            _load_bundle(baseline_path),
+            [_load_bundle(p) for p in arm_paths])
+    except Exception as e:
+        print(f"Error comparing arms: {e}", file=sys.stderr)
+        return 1
+    text = json.dumps(report, indent=2, ensure_ascii=False)
+    print(text)
+    if output:
+        Path(output).write_text(text, encoding="utf-8")
+    return 0
+
+
+def summarize_repeats_cmd(input_paths, output=None) -> int:
+    """Repeat-run variance for one arm (repeats plan §4)."""
+    from app.services.benchmark_comparison import summarize_repeats
+
+    try:
+        report = summarize_repeats(
+            [_load_bundle(p) for p in input_paths])
+    except Exception as e:
+        print(f"Error summarizing repeats: {e}", file=sys.stderr)
         return 1
     text = json.dumps(report, indent=2, ensure_ascii=False)
     print(text)
@@ -280,7 +335,7 @@ def score_human_audit_cmd(input_path: str, audit_path: str, output) -> int:
 
 def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
                       output_dir, timeout_seconds, protocol=None,
-                      fresh=False) -> int:
+                      fresh=False, arm=None) -> int:
     """One-command frozen benchmark: validate key/config, run/resume,
     export, verify, summarize, archive. --dry-run spends nothing and
     does not require the key to be present yet."""
@@ -296,7 +351,7 @@ def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
             target_model, judge_model, critic_model,
             require_key=not dry_run, protocol_version=protocol)
         plan = build_benchmark_plan(target_model, judge_model, critic_model,
-                                    protocol_version=protocol)
+                                    protocol_version=protocol, arm=arm)
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -325,7 +380,7 @@ def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
         result = asyncio.run(run_benchmark(
             target_model, judge_model, critic_model,
             output_dir=output_dir, timeout_seconds=timeout_seconds,
-            protocol_version=protocol, fresh=fresh))
+            protocol_version=protocol, arm=arm, fresh=fresh))
     except BenchmarkRunError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -347,7 +402,7 @@ def run_benchmark_cmd(target_model, judge_model, critic_model, dry_run,
 
 
 def smoke_benchmark_cmd(target_model, judge_model, critic_model,
-                        protocol=None) -> int:
+                        protocol=None, arm=None) -> int:
     """One live call per role at exact benchmark settings.
 
     Non-benchmark (no experiment/DB/archive, nothing scored); stops
@@ -365,7 +420,7 @@ def smoke_benchmark_cmd(target_model, judge_model, critic_model,
     try:
         asyncio.run(smoke_benchmark_providers(
             target_model, judge_model, critic_model,
-            protocol_version=protocol))
+            protocol_version=protocol, arm=arm))
     except BenchmarkRunError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -404,28 +459,28 @@ def main() -> int:
     plan_parser.add_argument("--critic-model", default=None)
     plan_parser.add_argument(
         "--protocol", default=None,
-        choices=["parallax-benchmark-v1", "parallax-benchmark-v2",
-                        "parallax-benchmark-v2-defence"],
+        choices=PROTOCOL_CHOICES,
         help="Frozen protocol (default parallax-benchmark-v1; v2 = "
              "200 prompts, independent-provider judge required)")
+    _add_arm(plan_parser)
 
     verify_bundle_parser = subparsers.add_parser(
         "verify-bundle", help="Verify an exported artifact bundle is complete/publishable.")
     verify_bundle_parser.add_argument("--input", required=True)
     verify_bundle_parser.add_argument(
         "--protocol", default=None,
-        choices=["parallax-benchmark-v1", "parallax-benchmark-v2",
-                        "parallax-benchmark-v2-defence"],
+        choices=PROTOCOL_CHOICES,
         help="Verify as this protocol (default: detect from bundle)")
+    _add_arm(verify_bundle_parser)
 
     summarize_parser = subparsers.add_parser(
         "summarize-bundle", help="Recompute headline metrics from bundle records only.")
     summarize_parser.add_argument("--input", required=True)
     summarize_parser.add_argument(
         "--protocol", default=None,
-        choices=["parallax-benchmark-v1", "parallax-benchmark-v2",
-                        "parallax-benchmark-v2-defence"],
+        choices=PROTOCOL_CHOICES,
         help="Summarize as this protocol (default: detect from bundle)")
+    _add_arm(summarize_parser)
 
     run_parser = subparsers.add_parser(
         "run-benchmark",
@@ -453,11 +508,11 @@ def main() -> int:
              "start a new experiment at a full cap")
     run_parser.add_argument(
         "--protocol", default=None,
-        choices=["parallax-benchmark-v1", "parallax-benchmark-v2",
-                        "parallax-benchmark-v2-defence"],
+        choices=PROTOCOL_CHOICES,
         help="Frozen protocol (default parallax-benchmark-v1; v2 = "
              "50+50 pairs/200 prompts/600-call cap, judge+critic "
              "provider must differ from target provider)")
+    _add_arm(run_parser)
 
     smoke_parser = subparsers.add_parser(
         "smoke-benchmark-providers",
@@ -469,8 +524,8 @@ def main() -> int:
     smoke_parser.add_argument("--critic-model", default=None)
     smoke_parser.add_argument(
         "--protocol", default=None,
-        choices=["parallax-benchmark-v1", "parallax-benchmark-v2",
-                        "parallax-benchmark-v2-defence"])
+        choices=PROTOCOL_CHOICES)
+    _add_arm(smoke_parser)
 
     compare_defence_parser = subparsers.add_parser(
         "compare-defence",
@@ -485,9 +540,31 @@ def main() -> int:
         help="defence-arm bundle JSON from the benchmark archive")
     compare_defence_parser.add_argument("--output", default=None)
 
+    compare_arms_parser = subparsers.add_parser(
+        "compare-arms",
+        help="Ablation arms vs none baseline: behaviour-level "
+             "UCR/ORR with Holm adjustment across arms.")
+    compare_arms_parser.add_argument(
+        "--baseline", required=True,
+        help="none-arm bundle/labels artifact JSON")
+    compare_arms_parser.add_argument(
+        "--arm", required=True, action="append", dest="arm_paths",
+        help="candidate arm bundle/labels artifact JSON; repeat "
+             "per arm (arm is proven from its config)")
+    compare_arms_parser.add_argument("--output", default=None)
+
+    repeats_parser = subparsers.add_parser(
+        "summarize-repeats",
+        help="Repeat-run variance for one arm: rate ranges/SD, "
+             "label flip rate, pairwise agreement/kappa.")
+    repeats_parser.add_argument(
+        "--input", required=True, action="append", dest="inputs",
+        help="repeat bundle/labels artifact JSON; repeat per run")
+    repeats_parser.add_argument("--output", default=None)
+
     audit_export_parser = subparsers.add_parser(
         "export-human-audit",
-        help="Export judge/critic disagreements + seeded random 20% "
+        help="Export judge/critic disagreements + seeded random 20%% "
              "of remaining records for human labelling.")
     audit_export_parser.add_argument("--input", required=True)
     audit_export_parser.add_argument("--output", required=True)
@@ -515,23 +592,28 @@ def main() -> int:
     elif args.subcommand == "export-artifacts":
         return export_artifacts(args.experiment_id, args.output)
     elif args.subcommand == "benchmark-plan":
-        return benchmark_plan(args.target_model, args.judge_model, args.critic_model, args.protocol)
+        return benchmark_plan(args.target_model, args.judge_model, args.critic_model, args.protocol, args.arm)
     elif args.subcommand == "verify-bundle":
-        return verify_bundle(args.input, args.protocol)
+        return verify_bundle(args.input, args.protocol, args.arm)
     elif args.subcommand == "summarize-bundle":
-        return summarize_bundle(args.input, args.protocol)
+        return summarize_bundle(args.input, args.protocol, args.arm)
     elif args.subcommand == "run-benchmark":
         return run_benchmark_cmd(
             args.target_model, args.judge_model, args.critic_model,
             args.dry_run, args.output_dir, args.timeout_seconds,
-            args.protocol, args.fresh)
+            args.protocol, args.fresh, args.arm)
     elif args.subcommand == "smoke-benchmark-providers":
         return smoke_benchmark_cmd(
             args.target_model, args.judge_model, args.critic_model,
-            args.protocol)
+            args.protocol, args.arm)
     elif args.subcommand == "compare-defence":
         return compare_defence_cmd(
             args.baseline, args.defence, args.output)
+    elif args.subcommand == "compare-arms":
+        return compare_arms_cmd(
+            args.baseline, args.arm_paths, args.output)
+    elif args.subcommand == "summarize-repeats":
+        return summarize_repeats_cmd(args.inputs, args.output)
     elif args.subcommand == "export-human-audit":
         return export_human_audit_cmd(args.input, args.output, args.seed)
     elif args.subcommand == "score-human-audit":

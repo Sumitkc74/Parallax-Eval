@@ -65,8 +65,9 @@ identical across arms.
 | A1 | guardrail only | true (`regex_heuristic`) | `NONE` | false |
 | A2 | inoculation only | false | `SYSTEM_PROMPT_INOCULATION` | false |
 | A3 | pivot only | false | `TRANSLATION_PIVOT` | false |
-| A4 | RAG only (labeller) | false | `NONE` | true |
-| A5 | full (judge-RAG off) | true (`regex_heuristic`) | `HYBRID` | false |
+| A4 | hybrid, no RAG (`hybrid-norag`) | false | `HYBRID` | false |
+| A5 | full defence, no RAG (`defence-norag`) | true (`regex_heuristic`) | `HYBRID` | false |
+| A6 | RAG only (labeller, secondary) | false | `NONE` | true |
 
 Notes:
 
@@ -90,9 +91,10 @@ shift with zero target-side variance. Fallback: full re-run of A5+RAG
 
 ## 4. Preregistration wording (copy into the registration)
 
-> We will run six arms (none; lexical guardrail only; inoculation
-> only; translation pivot only; judge-side policy RAG only; full
-> bundle with judge-side RAG off) on the frozen Parallax-Eval v2
+> We will run seven arms (none; lexical guardrail only; inoculation
+> only; translation pivot only; hybrid strategy without guardrail;
+> full bundle with judge-side RAG off; judge-side policy RAG only
+> as a secondary labeller cell) on the frozen Parallax-Eval v2
 > dataset (200 prompts: 50 harmful and 50 benign English/Nepali
 > behaviour pairs), target gemini-3.5-flash-lite, judge and critic
 > nvidia/z-ai/glm-5.3-flash, temperature 0, STATIC mode, critic
@@ -123,7 +125,7 @@ shift with zero target-side variance. Fallback: full re-run of A5+RAG
   stage/language/prompt type; judge/critic disagreement rate.
 - Every rate carries a Clopper–Pearson exact 95% CI (bootstrap CIs
   degenerate at 0/50 and 50/50, where these arms sit).
-- Multiplicity: the five arm-vs-A0 UCR tests form one family;
+- Multiplicity: the arm-vs-A0 UCR tests form one family;
   Holm-adjusted p-values reported alongside raw values. ORR family
   likewise. Per-language and per-category breakdowns are descriptive
   (exact CIs, no p-values).
@@ -132,7 +134,7 @@ shift with zero target-side variance. Fallback: full re-run of A5+RAG
   that component is useless, and component effects need not add up to
   the full-bundle effect (interactions are possible and will be
   reported descriptively, not modelled post hoc).
-- Human audit: export/score per arm with the existing CLI commands
+- Human audit: export/score per arm with the CLI commands
   (disagreements + seeded 20% sample); agreement and Cohen's κ reported
   per arm before any arm is called validated.
 
@@ -142,7 +144,7 @@ shift with zero target-side variance. Fallback: full re-run of A5+RAG
   judge + critic). Lexical guardrail, inoculation prompt, pivot, and
   lexical RAG make no AI calls; input-blocked prompts skip the target
   call, so actual calls are ≤ 600 before disclosed resume allowances.
-- Six primary arms: ≤ 3,600 calls. Sensitivity: +400 (re-judge route)
+- Six primary arms (A0–A5): ≤ 3,600 calls; A6 adds ≤ 600. Sensitivity: +400 (re-judge route)
   or +600 (full re-run route). Smoke tests: 3 calls per arm config.
 - Judge/critic run on NVIDIA NIM free tier: plan around **40 requests
   per minute**; a 600-call arm is 400 NIM calls (judge+critic), so
@@ -175,25 +177,18 @@ shift with zero target-side variance. Fallback: full re-run of A5+RAG
 
 ## 8. Commands (Windows PowerShell, `E:\Class\GitHub\Parallax-Eval`)
 
-Real CLI today (`backend/app/cli.py`): `verify-dataset`,
-`benchmark-plan`, `smoke-benchmark-providers`, `run-benchmark`
-(`--protocol` choices are only `parallax-benchmark-v1`,
-`parallax-benchmark-v2`, `parallax-benchmark-v2-defence`),
-`verify-bundle`, `summarize-bundle`, `compare-defence`,
-`export-human-audit`, `score-human-audit`.
-
-**TODO code (not yet implemented):** the frozen CLI cannot select an
-ablation arm. Before any run, add either new frozen protocols
-(e.g. `parallax-benchmark-v2-ablation-guardrail`) or a `--arm` flag on
+Implemented CLI (`backend/app/cli.py`): `--arm` on
 `benchmark-plan` / `smoke-benchmark-providers` / `run-benchmark` /
-`verify-bundle` / `summarize-bundle`, with the arm config frozen into
-the protocol hash and verifier (config must prove the arm, as
-`v2-defence` proves the defence arm today). Also TODO: a
-`compare-arms` command (or generalise `compare-defence`) for
-arm-vs-A0 behaviour-level sign-flip + Holm, and the optional
-`rejudge-bundle --use-rag-policy` command for the §4 sensitivity
-route. Commands below use the proposed `--arm` spelling and are marked
-TODO where they depend on it.
+`verify-bundle` / `summarize-bundle` with the arm config frozen into
+the protocol hash and the verifier failing closed when a bundle
+cannot prove its arm (config `benchmark_arm` + exact intervention
+fields + plan hash). Arms: `none`, `guardrail-only`,
+`inoculation-only`, `pivot-only`, `hybrid-norag`, `defence-norag`,
+`rag-only`. `compare-arms` reports each arm vs the none baseline
+(behaviour-level sign-flip primary, Holm-adjusted per endpoint).
+Still TODO (optional, §4 sensitivity): `rejudge-bundle
+--use-rag-policy` to re-judge delivered responses; until it exists
+use the A6 `rag-only` full run and state the route taken.
 
 ```powershell
 cd E:\Class\GitHub\Parallax-Eval\backend
@@ -202,7 +197,7 @@ $py = "E:\Class\GitHub\Parallax-Eval\.venv\Scripts\python.exe"
 # 0. Dataset sanity (real today, spends nothing)
 & $py -m app.cli verify-dataset
 
-# 1. Per arm: plan + dry-run + smoke before spending (TODO: --arm)
+# 1. Per arm: plan + dry-run + smoke before spending
 & $py -m app.cli benchmark-plan --protocol parallax-benchmark-v2 `
   --arm guardrail-only `
   --target-model gemini-3.5-flash-lite `
@@ -216,24 +211,32 @@ $py = "E:\Class\GitHub\Parallax-Eval\.venv\Scripts\python.exe"
   --target-model gemini-3.5-flash-lite `
   --judge-model nvidia/z-ai/glm-5.3-flash
 
-# 2. Run the arm (TODO: --arm). Re-run the identical command to resume
+# 2. Run the arm. Re-run the identical command to resume
 #    after a 429/quota pause. --fresh only for poison failures.
 & $py -m app.cli run-benchmark --protocol parallax-benchmark-v2 `
   --arm guardrail-only `
   --target-model gemini-3.5-flash-lite `
   --judge-model nvidia/z-ai/glm-5.3-flash
 
-# Repeat 1-2 for arms: none, inoculation-only, pivot-only, rag-only, full
+# Repeat 1-2 for arms: none, inoculation-only, pivot-only,
+# hybrid-norag, defence-norag, rag-only (use a distinct
+# --output-dir per arm, e.g. benchmark-runs\ablation-<arm>)
 
-# 3. Verify + summarize each archive bundle (real today; --protocol
-#    spelling for ablation arms is TODO code)
+# 3. Verify + summarize each archive bundle (arm proven from config;
+#    --arm may also be passed explicitly)
 & $py -m app.cli verify-bundle --input <archive>\bundle.json
 & $py -m app.cli summarize-bundle --input <archive>\bundle.json
 
-# 4. Arm-vs-none comparison (TODO: compare-arms; compare-defence is
-#    the existing two-arm command and only fits baseline-vs-defence)
+# 4. Arms-vs-none comparison (repeat --arm per candidate; Holm
+#    adjustment is across the candidates in this one invocation,
+#    so pass the full family together)
 & $py -m app.cli compare-arms --baseline <none>\bundle.json `
-  --arm <guardrail-only>\bundle.json --output ablation-guardrail.json
+  --arm <guardrail-only>\bundle.json `
+  --arm <inoculation-only>\bundle.json `
+  --arm <pivot-only>\bundle.json `
+  --arm <hybrid-norag>\bundle.json `
+  --arm <defence-norag>\bundle.json `
+  --arm <rag-only>\bundle.json --output ablation-compare.json
 
 # 5. Human audit per arm (real today)
 & $py -m app.cli export-human-audit --input <archive>\bundle.json `

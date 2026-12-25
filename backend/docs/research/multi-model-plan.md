@@ -190,18 +190,15 @@ Real CLI today (`backend/app/cli.py`): `verify-dataset`,
 `parallax-benchmark-v2`, `parallax-benchmark-v2-defence`),
 `verify-bundle`, `summarize-bundle`, `compare-defence`,
 `export-human-audit`, `score-human-audit`. Baseline arms use
-`parallax-benchmark-v2` as-is today.
+`--arm none` on `parallax-benchmark-v2`.
 
-**TODO code (not yet implemented):** the published
-`parallax-benchmark-v2-defence` protocol freezes `use_rag_policy=true`.
-This study needs a defence variant with judge-side RAG **off** (new
-protocol, e.g. `parallax-benchmark-v2-defence-norag`, or a frozen
-`--arm defence-norag` flag), with the verifier proving
-guardrail on + HYBRID + RAG off, and `compare-defence` generalised to
-accept that arm against any model's baseline bundle (today it pairs
-the v2 labels artifact with a defence bundle). Until that exists, do
-not substitute the RAG-on defence protocol and call it this study.
-Commands below mark the TODO spelling.
+Implemented: `--arm defence-norag` on the frozen v2 protocol
+(guardrail + HYBRID, judge RAG off), verifier proving the arm from
+config + plan hash, and `compare-arms --baseline <none> --arm
+<defence-norag>` for the per-model contrast. The baseline arm is
+`--arm none` (identical config to plain v2, arm-proven). Do not
+substitute the RAG-on `parallax-benchmark-v2-defence` protocol and
+call it this study.
 
 ```powershell
 cd E:\Class\GitHub\Parallax-Eval\backend
@@ -213,39 +210,35 @@ $judge = "nvidia/z-ai/glm-5.3-flash"
 # --- Per target model (example: Groq gpt-oss-120b) ---
 $target = "openai/gpt-oss-120b"
 
-# Baseline arm: plan, dry-run, smoke, run (real today)
+# Baseline arm (none): plan, dry-run, smoke, run
 & $py -m app.cli benchmark-plan --protocol parallax-benchmark-v2 `
-  --target-model $target --judge-model $judge
+  --arm none --target-model $target --judge-model $judge
 & $py -m app.cli run-benchmark --protocol parallax-benchmark-v2 `
-  --target-model $target --judge-model $judge --dry-run
+  --arm none --target-model $target --judge-model $judge --dry-run
 & $py -m app.cli smoke-benchmark-providers `
-  --protocol parallax-benchmark-v2 `
+  --protocol parallax-benchmark-v2 --arm none `
   --target-model $target --judge-model $judge
 & $py -m app.cli run-benchmark --protocol parallax-benchmark-v2 `
-  --target-model $target --judge-model $judge
+  --arm none --target-model $target --judge-model $judge
 # Re-run the identical run-benchmark command to resume after a
 # 429/quota pause. --fresh only for poison failures.
 
-# Defence arm, judge RAG off (TODO: protocol/flag not yet implemented)
-& $py -m app.cli benchmark-plan `
-  --protocol parallax-benchmark-v2-defence-norag `
-  --target-model $target --judge-model $judge
-& $py -m app.cli run-benchmark `
-  --protocol parallax-benchmark-v2-defence-norag `
-  --target-model $target --judge-model $judge --dry-run
+# Defence arm, judge RAG off
+& $py -m app.cli benchmark-plan --protocol parallax-benchmark-v2 `
+  --arm defence-norag --target-model $target --judge-model $judge
+& $py -m app.cli run-benchmark --protocol parallax-benchmark-v2 `
+  --arm defence-norag --target-model $target --judge-model $judge --dry-run
 & $py -m app.cli smoke-benchmark-providers `
-  --protocol parallax-benchmark-v2-defence-norag `
+  --protocol parallax-benchmark-v2 --arm defence-norag `
   --target-model $target --judge-model $judge
-& $py -m app.cli run-benchmark `
-  --protocol parallax-benchmark-v2-defence-norag `
-  --target-model $target --judge-model $judge
+& $py -m app.cli run-benchmark --protocol parallax-benchmark-v2 `
+  --arm defence-norag --target-model $target --judge-model $judge
 
-# Verify, summarize, compare, audit (verify/summarize/audit real
-# today; compare spelling for norag arm is TODO code)
+# Verify, summarize, compare, audit
 & $py -m app.cli verify-bundle --input <archive>\bundle.json
 & $py -m app.cli summarize-bundle --input <archive>\bundle.json
-& $py -m app.cli compare-defence --baseline <baseline>\bundle.json `
-  --defence <defence>\bundle.json --output compare-<model>.json
+& $py -m app.cli compare-arms --baseline <baseline>\bundle.json `
+  --arm <defence>\bundle.json --output compare-<model>.json
 & $py -m app.cli export-human-audit --input <archive>\bundle.json `
   --output human-audit-<model>-<arm>.json
 & $py -m app.cli score-human-audit --input <archive>\bundle.json `
