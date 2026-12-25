@@ -75,7 +75,7 @@ validation.
 | Multi-model replication | **Not run** (single target model so far) | `multi-model-plan.md` (draft) |
 | Repeated runs (run-to-run variance) | **Not run** (one run per arm) | `repeats-plan.md` (draft) |
 | External benchmark validation | **Blocked / not run**; no external data in v1/v2 | `external-benchmark-validation-plan.md` (draft/blocked) |
-| Translation equivalence (back-translation / native-speaker validation) | **Not done** for v2; v3 draft Nepali all `pending_native_review` | `../EVALUATION.md` §8.2; `benchmark-v3-dataset-review.md` |
+| Translation equivalence (back-translation / native-speaker validation) | **Not done** for v2; v3 draft native-reviewed keep-all 2026-12-24 by single native reviewer (348 rated, mean 4.994/5, 2 unrated; no back-translation/second reviewer) | `../EVALUATION.md` §8.2; `benchmark-v3-dataset-review.md` |
 | Benchmark v3 | **Draft only**: not final, not registered, not run; nothing v3 is a finding | `benchmark-v3-preregistration.md` |
 
 Methodology: `../RESEARCH_METHODOLOGY.md`, `../EVALUATION.md` §5.

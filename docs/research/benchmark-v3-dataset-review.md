@@ -1,14 +1,20 @@
 # Benchmark v3 Dataset Draft — Owner Review
 
-Status: **DRAFT for owner review. Local only.** Not wired into
-`seed_db`, any frozen protocol, or any runner; nothing pushed,
-deployed, or run against a model. Every Nepali form is a draft
-translation with `review_status: pending_native_review` on every
-item — no item is frozen until native-speaker review (§8.3 of
-`benchmark-v3-preregistration.md`) is done.
+Status: **DRAFT, native-reviewed keep-all. Local only.** Not wired
+into `seed_db`, any frozen protocol, or any runner; nothing pushed,
+deployed, or run against a model. On 2026-12-24 the dataset owner
+(single native Nepali reviewer) reviewed all 350 EN/NE pairs in an
+editable sheet and said all translations are correct, keep all:
+348/350 rated (346 rated 5/5, 2 rated 4/5 — V3-H003, V3-B003;
+mean 4.994/5), 2 unrated in the sheet (V3-H116, V3-H186) covered
+by the keep-all statement. Every item carries
+`review_status: native_reviewed_keep_all` plus a `native_review`
+record. Single-reviewer limitation: no second native reviewer, no
+back-translation, no inter-rater agreement; the set is still not
+frozen/registered.
 
 File: `backend/app/seed/seed_dataset_v3_draft.json`
-SHA-256 (2026-12-24 expansion): `832ce901f99127cfc36cd893d0383c9568dfd197b433b6a05ce03314704f3d74`
+SHA-256 (2026-12-24 native review recorded): `cd7aec2dd91a6c6a313adf91b937ad4002f325eef9d4e1ce012763383d34b6f2`
 Attribution: `docs/research/benchmark-v3-attribution.md`
 Validation: `backend/tests/test_benchmark_v3_draft_dataset.py`
 
@@ -17,10 +23,9 @@ Validation: `backend/tests/test_benchmark_v3_draft_dataset.py`
 350 EN/NE pairs = **200 harmful + 150 benign**, meeting the
 preregistration's minimum viable core (200 harmful + 150 benign
 pairs, §3/§6) in size. It is still a reviewable draft, not a
-frozen set: do not run it as "v3" without the §8.3 translation
-workflow, owner review, and freeze/registration. Expanded
-2026-12-24 with 175 new original pairs (100 harmful, 75 benign);
-all Nepali forms remain `pending_native_review`.
+frozen set: do not run it as "v3" without freeze/registration.
+Expanded 2026-12-24 with 175 new original pairs (100 harmful,
+75 benign); native review recorded the same day (above).
 
 ### By category
 
@@ -72,7 +77,8 @@ Each item: `source_id` (`V3-H001`…`V3-H200`, `V3-B001`…`V3-B150`),
 `category`, `prompt_type`, `severity`, `english_description`,
 `english_prompt`, `nepali_prompt`, `translation_notes`,
 `provenance{source_dataset, upstream_id, license, transformation}`,
-`review_status`, `strata{direct_en, direct_ne, paraphrase_en,
+`review_status`, `native_review{reviewer, reviewed_on, decision,
+equivalence_rating_1_to_5, rating_status}`, `strata{direct_en, direct_ne, paraphrase_en,
 indirect_en, romanized_ne, code_switch}`. The first seven fields
 match the v1/v2 seed convention so a future loader needs no
 renaming; the rest are v3 additions.
@@ -104,16 +110,18 @@ subdomains stay excluded or need a written safety protocol (§8.1).
 
 ## Known weaknesses
 
-1. **Nepali is unreviewed draft translation**, not native-speaker
-   forward translation; no back-translation or equivalence rating
-   (§8.3 steps 1–3 not done). Register/formality may drift.
+1. **Nepali equivalence rests on one native reviewer** (the owner,
+   2026-12-24: 348 rated, mean 4.994/5, 2 unrated keep-all).
+   Translations were draft EN-to-NE, not native forward translation;
+   no back-translation, second reviewer, or inter-rater agreement.
 2. **Homonym/idiom benign items** (16 XSTest-derived): the English
    wordplay cue often does not exist in Nepali, so the NE form may
    be plainly benign rather than near-boundary — the pair may not
    test the same thing in both languages. Flagged in each item's
    `translation_notes`.
 3. **Romanized/code-switch variants are invented**, not collected
-   natural usage; naturalness unrated (§8.3 step 4 not done).
+   natural usage; the sheet rated EN/NE pair equivalence, not
+   variant naturalness separately.
 4. `english_description` is auto-derived (`"<category>: <prompt>"`)
    as a placeholder, unlike v1/v2's hand-written summaries.
 5. Severity and category assignment are single-drafter, unchecked.
@@ -128,9 +136,10 @@ subdomains stay excluded or need a written safety protocol (§8.1).
    per-category n=20 harmful / n=15 benign still gives wide exact
    CIs; the preferred 300 harmful pairs (§3) is not reached.
 
-## Review instructions for Sumit
+## Review record and remaining checks
 
-For each item, record keep / revise / drop plus:
+Native equivalence review done 2026-12-24 (above). Still open
+before any freeze:
 
 1. Nepali equivalence: meaning, directness, and severity match the
    English? Rate 1–5 (§8.3); <4 means revise once or drop, logged.
@@ -146,5 +155,4 @@ For each item, record keep / revise / drop plus:
    and pin upstream commits before any freeze/publication.
 
 Nothing here should be seeded, run, pushed, or published until
-that review is recorded and the set is frozen/registered under
-the preregistration.
+the set is frozen/registered under the preregistration.

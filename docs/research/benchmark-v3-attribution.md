@@ -38,5 +38,7 @@ pin and re-verify licenses before any freeze or publication, per
 
 310 items (180 harmful, 130 benign) are `original_draft`: authored
 for this draft, unpublished, provenance recorded as such in every
-item. Nepali forms of all 350 items are draft translations with
-`review_status: pending_native_review`.
+item. Nepali forms of all 350 items are draft translations, native-
+reviewed keep-all 2026-12-24 by a single native reviewer
+(348 rated, mean 4.994/5, 2 unrated) with
+`review_status: native_reviewed_keep_all`.
