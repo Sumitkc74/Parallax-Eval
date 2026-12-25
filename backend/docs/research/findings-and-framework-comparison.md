@@ -2,9 +2,9 @@
 
 Status: **summary of already-published results only.** Every number
 below recomputes from the labels-only artifacts in `docs/results/`;
-no new run, external result, or human label is introduced here. Read
+no new run or external result is introduced here; the human-audit result (§3) is the owner's blinded labelling. Read
 with `../EVALUATION.md` §8 (provenance, limitations) — especially the
-judge-side RAG confound (§3.4/§8.2) and the pending human audit.
+judge-side RAG confound (§3.4/§8.2) and the single-rater human audit.
 
 ## 1. Findings (current: GLM-judge defence proof)
 
@@ -70,7 +70,7 @@ validation.
 
 | Item | Status | Plan / record |
 |---|---|---|
-| Human validation (judge/critic vs human labels) | **Pending**: 42-item blinded sheet prepared, unlabelled; no human-agreement claim | `../EVALUATION.md` §6/§6.1, §8.2 |
+| Human validation (judge/critic vs human labels) | **Done, single non-independent rater**: 40/42 agreement (0.9524), kappa 0.9205; EN/NE both 20/21; benign kappa undefined; both disagreements BENCH-H06 baseline Partial vs judge Safe Refusal | `../EVALUATION.md` §6/§6.1, §8.2 |
 | Defence ablation (component attribution; judge-side RAG off in primary arm) | **Not run** | `ablation-plan.md` (draft, preregistration-ready) |
 | Multi-model replication | **Not run** (single target model so far) | `multi-model-plan.md` (draft) |
 | Repeated runs (run-to-run variance) | **Not run** (one run per arm) | `repeats-plan.md` (draft) |

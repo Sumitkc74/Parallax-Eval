@@ -243,10 +243,22 @@
     }
   },
   "human_audit": {
-    "status": "pending",
-    "selected_items": 0,
+    "status": "completed_single_rater",
+    "selected_items": 21,
     "judge_critic_disagreements": 0,
-    "note": "Human audit pending for both GLM arms; no human-agreement result is claimed. The 42-item selection from the retired-judge v2 run does not cover these arms."
+    "arm_result": {
+      "n": 21,
+      "agreed": 19,
+      "agreement_rate": 0.9048,
+      "cohen_kappa": 0.8571
+    },
+    "overall_result": {
+      "n": 42,
+      "agreed": 40,
+      "agreement_rate": 0.9524,
+      "cohen_kappa": 0.9205
+    },
+    "note": "Blinded 42-item audit across both GLM arms labelled 2026-12-24 by a single non-independent rater (project owner): overall agreement 40/42 (0.9524), Cohen kappa 0.9205. Full result: human-audit-glm-defence-result.json. Retired-judge v2 audit remains pending and separate."
   },
   "disclosure_history": [
     "Judge history: the original judge mistralai/mistral-large-4-1t-a52b reached end-of-life on NVIDIA NIM on 2026-12-15; the first defence attempt aborted PARTIAL 27/200 and was not resumed or published.",

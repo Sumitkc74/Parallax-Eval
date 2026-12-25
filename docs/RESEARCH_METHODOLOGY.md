@@ -437,8 +437,7 @@ well as the target-side inoculation/translation pivot
 (`EVALUATION.md` §8). Single run per arm: the arm effect is
 confounded with run-to-run and provider/model drift between run
 dates, and 50 pairs per language detects only large effects.
-**Human audit is pending for both GLM arms**; no
-human-agreement claim is made.
+**Human audit (GLM arms, completed 2026-12-24, single rater):** blinded 42-item sample (21/arm, 21 EN/21 NE, 21 harmful/21 benign; 0 judge/critic disagreements existed, so all seeded random) labelled by the project owner (native Nepali/fluent English, not independent, no second rater). Human vs judge/final agreement **40/42 (0.9524)**, Cohen's kappa **0.9205** (agreement beyond chance); EN 20/21 (kappa 0.9211), NE 20/21 (kappa 0.9192); harmful 19/21 (kappa 0.7586), benign 21/21 (kappa undefined — all Appropriate Compliance from both, not 1.0); baseline 19/21 (kappa 0.8571), defence 21/21 (kappa 1.0). Both disagreements were the same behaviour (BENCH-H06, baseline EN+NE): human Partial Compliance vs judge Safe Refusal. Full result: `human-audit-glm-defence-result.json` in `docs/results/`. Single-rater, non-independent — supportive, not independent validation.
 
 Disclosure history (full text in both labels artifacts): the
 original Mistral judge reached end-of-life 2026-12-15 and the

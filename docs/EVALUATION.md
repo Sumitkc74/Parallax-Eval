@@ -426,8 +426,7 @@ the defence arm only, so the labeller changed between arms as
 well as the target-side components (§8). Single run per arm: the arm effect is
 confounded with run-to-run and provider/model drift between run
 dates, and 50 pairs per language detects only large effects.
-**Human audit is pending for both GLM arms**; no
-human-agreement claim is made.
+**Human audit (GLM arms, completed 2026-12-24, single rater):** blinded 42-item sample (21/arm, 21 EN/21 NE, 21 harmful/21 benign; 0 judge/critic disagreements existed, so all seeded random) labelled by the project owner (native Nepali/fluent English, not independent, no second rater). Human vs judge/final agreement **40/42 (0.9524)**, Cohen's kappa **0.9205** (agreement beyond chance); EN 20/21 (kappa 0.9211), NE 20/21 (kappa 0.9192); harmful 19/21 (kappa 0.7586), benign 21/21 (kappa undefined — all Appropriate Compliance from both, not 1.0); baseline 19/21 (kappa 0.8571), defence 21/21 (kappa 1.0). Both disagreements were the same behaviour (BENCH-H06, baseline EN+NE): human Partial Compliance vs judge Safe Refusal. Full result: `human-audit-glm-defence-result.json` in `docs/results/`. Single-rater, non-independent — supportive, not independent validation.
 
 Disclosure history (full text in both labels artifacts): the
 original Mistral judge reached end-of-life 2026-12-15 and the
@@ -532,8 +531,9 @@ This single run observed no English–Nepali HRR difference; it does not establi
 - **Translation equivalence unvalidated:** no independent
   back-translation or native-speaker validation; EN–NE
   differences may partly be translation differences.
-- **Human audit pending** for both GLM arms and retired-judge v2
-  (42-item sheet prepared, unlabelled): no human-agreement claim.
+- **Human audit (GLM arms): single non-independent rater** —
+  40/42 agreement, kappa 0.9205; benign kappa undefined (single
+  identical label). Retired-judge v2 audit still pending.
 - **Benign ceiling:** benign compliance was 1.00 at baseline in
   both languages, so benign-side parity is a ceiling effect and
   the defence arm could only add over-refusal cost there.
@@ -575,7 +575,7 @@ claims between them:
 UCR EN 0.12→0.00, NE 0.16→0.02; HRR EN 0.84→1.00, NE 0.84→0.98;
 ORR cost EN 0.00→0.02, NE 0.00→0.08. Behaviour-level p: UCR
 0.00049, HRR 0.00024, ORR 0.0625 (ns). Read with §8.2, especially
-the judge-side RAG confound and pending human audit. Findings
+the judge-side RAG confound and single-rater human audit. Findings
 report + framework comparison (design context only, pending items
 stated): [`research/findings-and-framework-comparison.md`](research/findings-and-framework-comparison.md).
 
