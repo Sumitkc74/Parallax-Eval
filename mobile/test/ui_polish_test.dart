@@ -14,7 +14,10 @@ void main() {
       expect(theme.textTheme.headlineSmall?.fontSize, 22);
       expect(theme.textTheme.titleLarge?.fontSize, 18);
       expect(theme.textTheme.bodyMedium?.fontSize, 13);
-      expect(theme.textTheme.bodySmall?.fontSize, 12);
+      // Intentional metadata/caption floor (app_theme.dart): 12.5,
+      // raised from 12; labelSmall keeps the 12 chart-label floor.
+      expect(theme.textTheme.bodySmall?.fontSize, 12.5);
+      expect(theme.textTheme.labelSmall?.fontSize, 12);
 
       final elevated = theme.elevatedButtonTheme.style!;
       expect(elevated.minimumSize?.resolve({})?.height, 48);
@@ -59,13 +62,17 @@ void main() {
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
         home: const Scaffold(body: PublicDemoBanner()),
       ));
-      expect(find.text(PublicDemoConfig.bannerText), findsOneWidget);
+      // Visible text is the concise indicator; the full disclaimer
+      // is the tooltip / screen-reader label.
+      expect(find.text(PublicDemoBanner.visibleText), findsOneWidget);
+      expect(
+          find.bySemanticsLabel(PublicDemoConfig.bannerText), findsOneWidget);
       final material = tester.widget<Material>(find
           .ancestor(
-              of: find.text(PublicDemoConfig.bannerText),
+              of: find.text(PublicDemoBanner.visibleText),
               matching: find.byType(Material))
           .first);
-      final ctx = tester.element(find.text(PublicDemoConfig.bannerText));
+      final ctx = tester.element(find.text(PublicDemoBanner.visibleText));
       expect(material.color, AppThemeColors.warningBg(ctx));
     }
   });

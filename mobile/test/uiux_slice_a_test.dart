@@ -91,11 +91,7 @@ void main() {
     testWidgets('full sidebar groups destinations in drawer order',
         (tester) async {
       await _pumpShell(tester, width: 1280, onSelected: (_) {});
-      for (final group in [
-        'RESEARCH',
-        'EXPERIMENTATION',
-        'GOVERNANCE'
-      ]) {
+      for (final group in ['RESEARCH', 'EXPERIMENTATION', 'GOVERNANCE']) {
         expect(find.text(group), findsOneWidget, reason: group);
       }
       // Alt+number order is unchanged by grouping.
@@ -259,7 +255,7 @@ void main() {
         theme: AppTheme.lightTheme,
         home: const Scaffold(body: PublicDemoBanner()),
       ));
-      expect(find.text(PublicDemoConfig.bannerText), findsOneWidget);
+      expect(find.text(PublicDemoBanner.visibleText), findsOneWidget);
       expect(
           find.bySemanticsLabel(PublicDemoConfig.bannerText), findsOneWidget);
       semantics.dispose();

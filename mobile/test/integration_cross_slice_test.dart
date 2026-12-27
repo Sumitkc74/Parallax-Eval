@@ -11,12 +11,12 @@ import 'package:mobile/widgets/label_distribution.dart';
 void main() {
   tearDown(() => PublicDemoConfig.debugOverride = null);
 
-  test('grouped nav destinations cover the four groups in order', () {
+  test('grouped nav destinations cover the three groups in order', () {
     final groups = <String>[];
     for (final d in sidebarDestinations()) {
       if (groups.isEmpty || groups.last != d.group) groups.add(d.group);
     }
-    expect(groups, ['Overview', 'Research', 'Evaluation', 'Governance']);
+    expect(groups, ['Research', 'Experimentation', 'Governance']);
     // The dashboard drawer mirrors the sidebar via the shared list.
     final dashboard =
         File('lib/screens/dashboard_screen.dart').readAsStringSync();

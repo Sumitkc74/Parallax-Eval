@@ -247,7 +247,7 @@ void main() {
     testWidgets('mobile width: no sidebar, drawer navigation unchanged',
         (tester) async {
       PublicDemoConfig.debugOverride = false;
-      _setViewport(tester, const Size(800, 900));
+      _setViewport(tester, const Size(390, 900));
       await tester.pumpWidget(const ParallaxEvalApp());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));

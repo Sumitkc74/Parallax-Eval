@@ -18,7 +18,8 @@ class ThemeController extends ChangeNotifier {
     if (context != null) {
       return Theme.of(context).brightness == Brightness.dark;
     }
-    return WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
+    return WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+        Brightness.dark;
   }
 
   /// Explicitly set the theme mode (system, light, or dark).
@@ -41,4 +42,3 @@ class ThemeController extends ChangeNotifier {
     notifyListeners();
   }
 }
-

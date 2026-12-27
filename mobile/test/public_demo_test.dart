@@ -398,8 +398,7 @@ void main() {
             body: Column(
               children: [
                 DemoKindBadge(
-                  experiment: exp(
-                      config: const {'demo_kind': 'real_mini_run'}),
+                  experiment: exp(config: const {'demo_kind': 'real_mini_run'}),
                   showUnknownAsMock: true,
                 ),
                 DemoKindBadge(
@@ -431,10 +430,10 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: PublicDemoBanner())),
       );
-      expect(find.text(PublicDemoConfig.bannerText), findsOneWidget);
+      expect(find.text(PublicDemoBanner.visibleText), findsOneWidget);
       expect(find.textContaining('Mixed real and mock'), findsOneWidget);
-      expect(find.textContaining('[REAL]'), findsOneWidget);
-      expect(find.textContaining('not a benchmark'), findsOneWidget);
+      expect(
+          find.bySemanticsLabel(PublicDemoConfig.bannerText), findsOneWidget);
 
       PublicDemoConfig.debugOverride = false;
       await tester.pumpWidget(
@@ -447,7 +446,7 @@ void main() {
       bigViewport(tester);
       await tester.pumpWidget(const ParallaxEvalApp());
       await tester.pump();
-      expect(find.text(PublicDemoConfig.bannerText), findsOneWidget);
+      expect(find.text(PublicDemoBanner.visibleText), findsOneWidget);
       expect(find.text('Configure Endpoint'), findsNothing);
       expect(find.text('Add Custom Prompt Pair'), findsNothing);
     });

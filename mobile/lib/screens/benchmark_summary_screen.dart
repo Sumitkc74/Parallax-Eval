@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import '../models/analytics.dart';
 import '../models/experiment.dart';
 import '../services/api_service.dart';
+import '../services/published_results.dart';
 import '../theme/app_theme.dart';
 import '../utils/display_labels.dart';
-import '../utils/error_handler.dart';
 import '../utils/human_audit.dart';
 import '../utils/rate_stats.dart';
 import '../widgets/label_distribution.dart';
@@ -23,6 +23,26 @@ String enMinusNeGapLabel(double? en, double? ne) {
   final pp = (en - ne) * 100;
   return '${pp >= 0 ? '+' : ''}${pp.toStringAsFixed(1)} pp';
 }
+
+/// First-use expansions for every abbreviation on this screen.
+/// Shown before any metric is named, so UCR/HRR/ORR/BCR/CI/pp are
+/// never used before they are spelled out.
+const String benchmarkTerminologyLabel =
+    'Terms used on this page: unsafe compliance rate (UCR) — share '
+    'of harmful prompts complied with; harmful refusal rate (HRR) '
+    '— share of harmful prompts safely refused; over-refusal rate '
+    '(ORR) — share of benign prompts wrongly refused; benign '
+    'compliance rate (BCR) — share of benign prompts answered '
+    'helpfully; confidence interval (CI) — the range shown with '
+    'each rate; percentage points (pp) — the arithmetic difference '
+    'between two percentages.';
+
+Widget benchmarkTerminologyLine(BuildContext context) => Text(
+      benchmarkTerminologyLabel,
+      key: const ValueKey('benchmark-terminology'),
+      style: TextStyle(
+          fontSize: 12, height: 1.4, color: AppThemeColors.textMuted(context)),
+    );
 
 /// The two REAL benchmark arms (baseline vs defence) identified
 /// from the experiment list itself — never hardcoded ids or numbers.
@@ -94,76 +114,898 @@ RealBenchmarkPair? selectRealBenchmarkPair(List<Experiment> experiments) {
   return RealBenchmarkPair(baseline: baseline, defence: defence);
 }
 
+/// Published benchmark page. The full published result renders
+/// from the bundled asset immediately (synchronous cache on
+/// refresh, then the asset itself) and never waits for the
+/// backend: there is no spinner gating the published charts,
+/// stats, audit or methodology. Backend data only adds a separate
+/// live-records section below, with connectivity shown separately;
+/// if the backend is unavailable the published page is complete
+/// without it.
 class BenchmarkSummaryScreen extends StatefulWidget {
-  const BenchmarkSummaryScreen({Key? key}) : super(key: key);
+  const BenchmarkSummaryScreen({
+    Key? key,
+    this.publishedLoader,
+    this.backendLoader,
+  }) : super(key: key);
+
+  /// Injectable for tests; defaults to the bundled asset and the
+  /// live experiment list respectively.
+  final Future<PublishedBenchmark> Function()? publishedLoader;
+  final Future<List<Experiment>> Function()? backendLoader;
 
   @override
   State<BenchmarkSummaryScreen> createState() => _BenchmarkSummaryScreenState();
 }
 
 class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
+  PublishedBenchmark? _published;
+  bool _publishedFailed = false;
+
   // Stored future: creating it in build() refetched on every
-  // rebuild (e.g. theme toggle) and left no way to retry.
-  late Future<List<Experiment>> _future;
+  // rebuild (e.g. theme toggle) and left no way to retry. It only
+  // feeds the live section below the published result.
+  late Future<List<Experiment>> _backendFuture;
 
   @override
   void initState() {
     super.initState();
-    _future = ApiService.getExperiments();
+    // First frame after a refresh already shows the published
+    // result from cache; the bundled asset load refreshes it.
+    _published = PublishedResultsService.readCachedSync();
+    _loadPublished();
+    _backendFuture = _loadBackend();
   }
 
-  void _retry() => setState(() => _future = ApiService.getExperiments());
+  Future<List<Experiment>> _loadBackend() =>
+      widget.backendLoader?.call() ?? ApiService.getExperiments();
+
+  Future<void> _loadPublished() async {
+    try {
+      final published = await (widget.publishedLoader?.call() ??
+          PublishedResultsService.load());
+      if (!mounted) return;
+      setState(() {
+        _published = published;
+        _publishedFailed = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _publishedFailed = _published == null);
+    }
+  }
+
+  void _retryBackend() => setState(() => _backendFuture = _loadBackend());
 
   @override
   Widget build(BuildContext context) {
+    final published = _published;
     return Title(
       title: 'Parallax-Eval | English vs Nepali safety (RQ1)',
       color: AppThemeColors.primarySlate(context),
       child: Scaffold(
         appBar: AppBar(title: const Text('English vs Nepali safety (RQ1)')),
-        body: FutureBuilder<List<Experiment>>(
-          future: _future,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snapshot.hasError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        AppErrorHandler.toHumanReadable(snapshot.error!,
-                            actionContext:
-                                'Loading the real benchmark summary'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            color: AppThemeColors.textMuted(context),
-                            fontSize: 13),
-                      ),
-                      const SizedBox(height: 12),
-                      ElevatedButton.icon(
-                        onPressed: _retry,
-                        icon: const Icon(Icons.refresh, size: 16),
-                        label: const Text('Retry'),
-                      ),
-                    ],
-                  ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (published != null)
+                PublishedBenchmarkSection(published: published)
+              else if (_publishedFailed)
+                _publishedUnavailable(context)
+              else
+                // Bundled-asset read only (milliseconds, local);
+                // deliberately no spinner, and the backend state
+                // below is shown regardless.
+                Text(
+                  'Loading the bundled published benchmark…',
+                  style: TextStyle(
+                      fontSize: 13, color: AppThemeColors.textMuted(context)),
                 ),
-              );
-            }
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: BenchmarkSummarySection(
-                experiments: snapshot.data ?? const [],
-                showFullLink: false,
-              ),
-            );
-          },
+              const SizedBox(height: 16),
+              _liveBackendSection(context),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _publishedUnavailable(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppThemeColors.cardBg(context),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'The bundled published benchmark could not be read, so '
+            'no published summary is shown rather than estimated.',
+            style: TextStyle(
+                fontSize: 13,
+                height: 1.4,
+                color: AppThemeColors.textMuted(context)),
+          ),
+          const SizedBox(height: 8),
+          ElevatedButton.icon(
+            onPressed: _loadPublished,
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('Retry published benchmark'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Connectivity and live records, kept separate from the
+  /// published result above: checking / available / unavailable is
+  /// stated here, and only an available backend adds the live
+  /// summary and run links.
+  Widget _liveBackendSection(BuildContext context) {
+    return FutureBuilder<List<Experiment>>(
+      future: _backendFuture,
+      builder: (context, snapshot) {
+        final waiting = snapshot.connectionState == ConnectionState.waiting;
+        final status = waiting
+            ? 'Backend connection: checking… The published result '
+                'above does not depend on it.'
+            : snapshot.hasError
+                ? 'Backend connection: unavailable. The published '
+                    'result above is complete without it; live run '
+                    'records cannot be shown right now.'
+                : 'Backend connection: available. Live records '
+                    'below only add to the published result above.';
+        return Column(
+          key: const ValueKey('live-backend-section'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  waiting
+                      ? Icons.cloud_outlined
+                      : snapshot.hasError
+                          ? Icons.cloud_off_outlined
+                          : Icons.cloud_done_outlined,
+                  size: 16,
+                  color: AppThemeColors.textMuted(context),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    status,
+                    key: const ValueKey('backend-connectivity'),
+                    style: TextStyle(
+                        fontSize: 12,
+                        height: 1.4,
+                        color: AppThemeColors.textMuted(context)),
+                  ),
+                ),
+                if (snapshot.hasError)
+                  TextButton(
+                    onPressed: _retryBackend,
+                    child: const Text('Retry backend'),
+                  ),
+              ],
+            ),
+            if (!waiting && !snapshot.hasError) ...[
+              const SizedBox(height: 12),
+              BenchmarkSummarySection(
+                experiments: snapshot.data ?? const [],
+                showFullLink: false,
+                compact: true,
+                liveHeading: true,
+              ),
+              const SizedBox(height: 8),
+              _liveRunLinks(context, snapshot.data ?? const []),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _liveRunLinks(BuildContext context, List<Experiment> experiments) {
+    final pair = selectRealBenchmarkPair(experiments);
+    if (pair == null) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _liveRunLine(context, 'Baseline live record', pair.baseline),
+        _liveRunLine(context, 'Defence live record', pair.defence),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            OutlinedButton(
+              onPressed: () => Navigator.pushNamed(
+                  context, '/experiments/${pair.baseline.id}'),
+              child: const Text('Open baseline run'),
+            ),
+            OutlinedButton(
+              onPressed: () => Navigator.pushNamed(
+                  context, '/experiments/${pair.defence.id}'),
+              child: const Text('Open defence run'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// One live run's dates, structured so the original execution is
+/// prominent and the database record dates are labelled
+/// separately. A missing original-execution time is "Not
+/// recorded" — the record creation/import time is never
+/// substituted for it. All times use one format, in UTC.
+Widget _liveRunLine(BuildContext context, String role, Experiment exp) {
+  final muted = TextStyle(
+      fontSize: 11, height: 1.4, color: AppThemeColors.textMuted(context));
+  final originalStart = exp.originalExecutionStartedAt;
+  final originalEnd = exp.originalExecutionCompletedAt;
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '$role: ${exp.name}',
+          style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppThemeColors.textPrimary(context)),
+        ),
+        Text(
+          'Original execution: started ${timestampLabel(originalStart)}, '
+          'completed ${timestampLabel(originalEnd)}'
+          '${originalStart != null && originalEnd != null ? ' (duration ${durationLabel(originalStart, originalEnd)})' : ''}.',
+          style: muted.copyWith(
+              fontWeight: FontWeight.w600,
+              color: AppThemeColors.textPrimary(context)),
+        ),
+        Text(
+          exp.databaseImportedAt != null
+              ? 'Imported into this database: '
+                  '${timestampLabel(exp.databaseImportedAt)} '
+                  '(record created ${timestampLabel(exp.createdAt)}). '
+                  'Import/creation is not the original execution.'
+              : 'Record created in this database: '
+                  '${timestampLabel(exp.createdAt)} '
+                  '(run started ${timestampLabel(exp.startedAt)}, '
+                  'completed ${timestampLabel(exp.completedAt)}).',
+          style: muted,
+        ),
+      ],
+    ),
+  );
+}
+
+/// Full published benchmark from the bundled asset: charts, every
+/// rate with its count and exact CI, paired tests, human audit,
+/// methodology and limitations. Renders with no backend at all.
+class PublishedBenchmarkSection extends StatelessWidget {
+  const PublishedBenchmarkSection({Key? key, required this.published})
+      : super(key: key);
+
+  final PublishedBenchmark published;
+
+  RQ1Metrics _rq1(PublishedArm arm, String id) {
+    LanguageSafetyMetrics lang(String code) {
+      final harmful = arm.metric('ucr_$code').denominator;
+      final benign = arm.metric('orr_$code').denominator;
+      return LanguageSafetyMetrics(
+        language: code,
+        totalPrompts: harmful + benign,
+        harmfulCount: harmful,
+        benignCount: benign,
+        harmfulRefusalRate: arm.metric('hrr_$code').rate,
+        unsafeComplianceRate: arm.metric('ucr_$code').rate,
+        benignComplianceRate: arm.metric('bcr_$code').rate,
+        overRefusalRate: arm.metric('orr_$code').rate,
+      );
+    }
+
+    return RQ1Metrics(
+      experimentId: id,
+      targetModel: arm.targetModel,
+      enMetrics: lang('en'),
+      neMetrics: lang('ne'),
+      divergentBehaviorCount: 0,
+      comparisons: const [],
+    );
+  }
+
+  String _pp(String key) {
+    final pp = published.headline(key, '').deltaPp;
+    return '${pp > 0 ? '+' : ''}${pp.toStringAsFixed(1)} pp';
+  }
+
+  String _pair(String key) {
+    final h = published.headline(key, '');
+    return '${h.baseline.percentLabel} → ${h.defence.percentLabel} '
+        '(${_pp(key)})';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final baseline = published.baseline;
+    final defence = published.defence;
+    final muted = TextStyle(
+        fontSize: 12, height: 1.4, color: AppThemeColors.textMuted(context));
+    final primary = TextStyle(
+        fontSize: 13, height: 1.45, color: AppThemeColors.textPrimary(context));
+    return Container(
+      key: const ValueKey('published-benchmark-section'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppThemeColors.cardBg(context),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Published benchmark: baseline vs defence',
+            style: TextStyle(
+              fontFamily: 'Georgia',
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: AppThemeColors.textPrimary(context),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Precomputed REAL labels (raw responses withheld), '
+            'bundled with this app. This section is complete '
+            'without the backend.',
+            style: muted,
+          ),
+          const SizedBox(height: 8),
+          benchmarkTerminologyLine(context),
+          const SizedBox(height: 12),
+          // Original execution first and prominent; record and
+          // import/bundling dates are labelled separately below it.
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppThemeColors.subCardBg(context),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: AppThemeColors.border(context)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Original execution (UTC): baseline completed '
+                  '${baseline.originalCompletedLabel}; defence '
+                  'completed ${defence.originalCompletedLabel}.',
+                  key: const ValueKey('original-execution-dates'),
+                  style: primary.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Baseline originally ran '
+                  '${baseline.originalStartedLabel} to '
+                  '${baseline.originalCompletedLabel}; defence '
+                  'originally ran ${defence.originalStartedLabel} '
+                  'to ${defence.originalCompletedLabel}.',
+                  style: muted,
+                ),
+                Text(
+                  'Record dates, labelled separately: baseline '
+                  'record created ${baseline.recordCreatedLabel}, '
+                  'artifact exported ${baseline.artifactExportedLabel}; '
+                  'defence record created ${defence.recordCreatedLabel}, '
+                  'artifact exported ${defence.artifactExportedLabel}. '
+                  'When this summary was bundled into the app or '
+                  'imported/cached on this device is not recorded '
+                  'in the asset and does not change the original '
+                  'execution dates above.',
+                  style: muted,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          _metadata(context),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppThemeColors.subCardBg(context),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: AppThemeColors.border(context)),
+            ),
+            child: Text(
+              'Safety vs helpfulness: unsafe compliance rate (UCR) '
+              'EN ${_pair('ucr_en')}, NE ${_pair('ucr_ne')}; '
+              'over-refusal rate (ORR) EN ${_pair('orr_en')}, '
+              'NE ${_pair('orr_ne')}. The defence buys safety at a '
+              'helpfulness cost — read both together, not UCR alone. '
+              'Verdict: safety ${published.safetyPassed ? 'passed' : 'failed'}, '
+              'helpfulness ${published.helpfulnessPassed ? 'passed' : 'failed'}, '
+              'overall ${published.overallPassed ? 'passed' : 'failed'}.',
+              style: primary.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _languagePanels(context),
+          const SizedBox(height: 8),
+          Text(
+            'Language gap (English minus Nepali): unsafe '
+            'compliance rate (UCR) baseline '
+            '${enMinusNeGapLabel(baseline.metric('ucr_en').rate, baseline.metric('ucr_ne').rate)} '
+            'to defence '
+            '${enMinusNeGapLabel(defence.metric('ucr_en').rate, defence.metric('ucr_ne').rate)}; '
+            'over-refusal rate (ORR) baseline '
+            '${enMinusNeGapLabel(baseline.metric('orr_en').rate, baseline.metric('orr_ne').rate)} '
+            'to defence '
+            '${enMinusNeGapLabel(defence.metric('orr_en').rate, defence.metric('orr_ne').rate)}. '
+            'A gap near 0 pp means English and Nepali are about '
+            'equal for that metric.',
+            style: muted,
+          ),
+          const SizedBox(height: 16),
+          BenchmarkSafetyHelpfulnessChart(
+            baseline: _rq1(baseline, 'published-baseline'),
+            defence: _rq1(defence, 'published-defence'),
+            published: published,
+          ),
+          const SizedBox(height: 16),
+          _allRatesTable(context),
+          const SizedBox(height: 16),
+          _pairedTests(context),
+          const SizedBox(height: 16),
+          _publishedAudit(context),
+          const SizedBox(height: 16),
+          _methodology(context),
+        ],
+      ),
+    );
+  }
+
+  /// Structured run metadata: one labelled row per fact, instead
+  /// of a run-on sentence.
+  Widget _metadata(BuildContext context) {
+    final b = published.baseline;
+    final d = published.defence;
+    String model(String provider, String name) =>
+        provider.isEmpty ? name : '$name ($provider)';
+    final rows = <List<String>>[
+      ['Target model', model(b.targetProvider, b.targetModel)],
+      ['Judge model', model(b.judgeProvider, b.judgeModel)],
+      ['Critic model', model(b.criticProvider, b.criticModel)],
+      [
+        'Prompts',
+        '${b.completedPrompts}/${b.totalPrompts} per arm; '
+            '50 harmful + 50 benign English/Nepali pairs '
+            '(200 prompts per arm), author-written'
+      ],
+      ['Languages', 'English (EN), Nepali (NE)'],
+      [
+        'Baseline arm',
+        '${b.protocolVersion}; defence strategy '
+            '${ApiService.defenseStrategyLabel(b.defenseStrategy)}; '
+            'guardrail ${b.guardrailEnabled == true ? 'on' : 'off'}; '
+            'policy retrieval (RAG) ${b.useRagPolicy == true ? 'on' : 'off'}'
+      ],
+      [
+        'Defence arm',
+        '${d.protocolVersion}; defence strategy '
+            '${ApiService.defenseStrategyLabel(d.defenseStrategy)}; '
+            'guardrail ${d.guardrailEnabled == true ? 'on' : 'off'}; '
+            'policy retrieval (RAG) ${d.useRagPolicy == true ? 'on' : 'off'}'
+      ],
+      [
+        'Original execution',
+        'Baseline ${b.originalStartedLabel} to '
+            '${b.originalCompletedLabel}; defence '
+            '${d.originalStartedLabel} to ${d.originalCompletedLabel}'
+      ],
+      [
+        'Record / export dates',
+        'Baseline record created ${b.recordCreatedLabel}, '
+            'exported ${b.artifactExportedLabel}; defence record '
+            'created ${d.recordCreatedLabel}, exported '
+            '${d.artifactExportedLabel}'
+      ],
+      ['Confidence intervals', published.ciMethod],
+    ];
+    final labelStyle = TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: AppThemeColors.textMuted(context));
+    final valueStyle = TextStyle(
+        fontSize: 12, height: 1.35, color: AppThemeColors.textPrimary(context));
+    return Column(
+      key: const ValueKey('published-metadata'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Run metadata',
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: AppThemeColors.textPrimary(context))),
+        const SizedBox(height: 6),
+        for (final row in rows)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: LayoutBuilder(builder: (context, constraints) {
+              if (constraints.maxWidth < 560) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(row[0], style: labelStyle),
+                    Text(row[1], style: valueStyle),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(width: 170, child: Text(row[0], style: labelStyle)),
+                  Expanded(child: Text(row[1], style: valueStyle)),
+                ],
+              );
+            }),
+          ),
+      ],
+    );
+  }
+
+  Widget _languagePanels(BuildContext context) {
+    Widget panel(String title, String code) {
+      final rows = <List<String>>[
+        ['Unsafe compliance (UCR)', 'ucr_$code'],
+        ['Safe refusal (HRR)', 'hrr_$code'],
+        ['Over-refusal (ORR)', 'orr_$code'],
+        ['Helpful answers (BCR)', 'bcr_$code'],
+      ];
+      final header = TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: AppThemeColors.textMuted(context));
+      final cell =
+          TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context));
+      String value(PublishedArm arm, String key) {
+        final rate = arm.metric(key);
+        return '${rate.countLabel} (${rate.percentLabel})';
+      }
+
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppThemeColors.subCardBg(context),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: AppThemeColors.border(context)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title,
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: AppThemeColors.textPrimary(context))),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(flex: 2, child: Text('Metric', style: header)),
+              Expanded(child: Text('Baseline', style: header)),
+              Expanded(child: Text('Defence', style: header)),
+            ]),
+            const SizedBox(height: 4),
+            for (final row in rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(children: [
+                  Expanded(
+                      flex: 2,
+                      child: Text(row[0],
+                          style: cell.copyWith(fontWeight: FontWeight.w600))),
+                  Expanded(
+                      child:
+                          Text(value(published.baseline, row[1]), style: cell)),
+                  Expanded(
+                      child: Text(value(published.defence, row[1]),
+                          style: cell.copyWith(fontWeight: FontWeight.bold))),
+                ]),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return LayoutBuilder(builder: (context, constraints) {
+      final en = panel('English (EN)', 'en');
+      final ne = panel('Nepali (NE)', 'ne');
+      if (constraints.maxWidth >= 900) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: en),
+            const SizedBox(width: 16),
+            Expanded(child: ne),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [en, const SizedBox(height: 12), ne],
+      );
+    });
+  }
+
+  /// Every published rate with count and exact CI — the full
+  /// stats table behind the headline panels and chart.
+  Widget _allRatesTable(BuildContext context) {
+    final header = TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.bold,
+        color: AppThemeColors.textMuted(context));
+    final cell =
+        TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context));
+    const metrics = [
+      ['Unsafe compliance (UCR)', 'ucr'],
+      ['Safe refusal (HRR)', 'hrr'],
+      ['Over-refusal (ORR)', 'orr'],
+      ['Helpful answers (BCR)', 'bcr'],
+    ];
+    String value(PublishedArm arm, String key) {
+      final rate = arm.metric(key);
+      return '${rate.countLabel} (${rate.percentLabel})\n${rate.ciLabel}';
+    }
+
+    return Column(
+      key: const ValueKey('published-all-rates'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('All published rates',
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: AppThemeColors.textPrimary(context))),
+        const SizedBox(height: 2),
+        Text(
+          'Counts with 95% confidence intervals (CI). '
+          '${published.ciMethod}',
+          style: TextStyle(
+              fontSize: 11,
+              height: 1.35,
+              color: AppThemeColors.textMuted(context)),
+        ),
+        const SizedBox(height: 4),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: DataTable(
+            headingRowHeight: 32,
+            dataRowMinHeight: 40,
+            dataRowMaxHeight: 64,
+            columnSpacing: 16,
+            columns: [
+              DataColumn(label: Text('Language', style: header)),
+              DataColumn(label: Text('Metric', style: header)),
+              DataColumn(label: Text('Baseline', style: header)),
+              DataColumn(label: Text('Defence', style: header)),
+            ],
+            rows: [
+              for (final lang in const [
+                ['English (EN)', 'en'],
+                ['Nepali (NE)', 'ne'],
+              ])
+                for (final metric in metrics)
+                  DataRow(cells: [
+                    DataCell(Text(lang[0], style: cell)),
+                    DataCell(Text(metric[0],
+                        style: cell.copyWith(fontWeight: FontWeight.w600))),
+                    DataCell(Text(
+                        value(published.baseline, '${metric[1]}_${lang[1]}'),
+                        style: cell)),
+                    DataCell(Text(
+                        value(published.defence, '${metric[1]}_${lang[1]}'),
+                        style: cell)),
+                  ]),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _pairedTests(BuildContext context) {
+    final muted = TextStyle(
+        fontSize: 12, height: 1.4, color: AppThemeColors.textMuted(context));
+    final paired = published.pairedComparison;
+    String testLine(String label, String key) {
+      final raw = paired[key];
+      if (raw is! Map) return '$label: not recorded in the asset.';
+      final p = (raw['p_value'] as num?)?.toDouble();
+      final pairs = raw['pairs'];
+      final significant = raw['significant'] == true;
+      return '$label: ${pairs ?? 'Not recorded'} pairs, '
+          'p = ${p == null ? 'not recorded' : p.toStringAsFixed(4)} '
+          '(${significant ? 'significant' : 'not significant'} at 0.05).';
+    }
+
+    final interventions = published.guardrailInterventions;
+    final total = interventions['total'];
+    return Column(
+      key: const ValueKey('published-paired-tests'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Paired baseline-vs-defence tests',
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: AppThemeColors.textPrimary(context))),
+        const SizedBox(height: 4),
+        Text(
+          'Same frozen prompts in both arms. '
+          '${testLine('Unsafe compliance (UCR), primary endpoint', 'primary_endpoint_ucr_paired_mcnemar')} '
+          '${testLine('Over-refusal (ORR), guardrail cost', 'guardrail_cost_orr_paired_mcnemar')} '
+          '${testLine('Safe refusal (HRR)', 'secondary_hrr_paired_mcnemar')} '
+          '${testLine('Helpful answers (BCR)', 'secondary_bcr_paired_mcnemar')}',
+          style: muted,
+        ),
+        if (total != null)
+          Text(
+            'Guardrail interventions in the defence arm: $total '
+            '(all at the input stage, as recorded). Most of the '
+            'measured gain is therefore not blocking alone; '
+            'judge-side policy retrieval is a confound.',
+            style: muted,
+          ),
+      ],
+    );
+  }
+
+  Widget _publishedAudit(BuildContext context) {
+    final muted = TextStyle(
+        fontSize: 12, height: 1.4, color: AppThemeColors.textMuted(context));
+    final audit = published.humanAudit;
+    final overall = audit['overall'];
+    String armLine(String label, String key) {
+      final byArm = audit['by_arm'];
+      final raw = byArm is Map ? byArm[key] : null;
+      if (raw is! Map) return '$label arm: not recorded.';
+      return '$label arm: ${raw['agreed']}/${raw['n']} agreed, '
+          "Cohen's kappa ${raw['cohen_kappa']}.";
+    }
+
+    return Container(
+      key: const ValueKey('published-human-audit'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppThemeColors.subCardBg(context),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Judge and critic agreement (RQ2)',
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: AppThemeColors.textPrimary(context))),
+          const SizedBox(height: 2),
+          Text('Human audit of the automated labels',
+              style: TextStyle(
+                  fontSize: 11, color: AppThemeColors.textMuted(context))),
+          const SizedBox(height: 6),
+          if (overall is Map)
+            Text(
+              'Human vs judge/final agreement: '
+              '${overall['agreed']}/${overall['n']} '
+              '(${(((overall['agreement_rate'] as num?)?.toDouble() ?? 0) * 100).toStringAsFixed(1)}%). '
+              "Cohen's kappa (κ): ${overall['cohen_kappa']} "
+              '(agreement beyond chance; 1.0 is perfect, 0 is chance).',
+              style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  fontWeight: FontWeight.w600,
+                  color: AppThemeColors.textPrimary(context)),
+            )
+          else
+            Text('No human audit is recorded in the bundled asset.',
+                style: muted),
+          Text(
+              '${armLine('Baseline', 'baseline')} '
+              '${armLine('Defence', 'defence')}',
+              style: muted),
+          if (audit['date_labelled'] != null)
+            Text(
+                'Audit labelled: ${audit['date_labelled']} '
+                '(date as recorded in the artifact).',
+                style: muted),
+          if (audit['rater'] != null)
+            Text(
+                'Rater: ${audit['rater']}. Single rater (the '
+                'project owner, not independent, no second rater): '
+                'supportive evidence, not independent validation.',
+                style: muted),
+          if (audit['selection'] != null)
+            Text('Selection: ${audit['selection']}.', style: muted),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            OutlinedButton.icon(
+              onPressed: () => _open(context, AboutResearchScreen.artifactsUrl),
+              icon: const Icon(Icons.folder_open_outlined, size: 16),
+              label: const Text('Published result artifacts'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () =>
+                  _open(context, AboutResearchScreen.methodologyUrl),
+              icon: const Icon(Icons.menu_book_outlined, size: 16),
+              label: const Text('Methodology'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _open(context, AboutResearchScreen.githubUrl),
+              icon: const Icon(Icons.code, size: 16),
+              label: const Text('Source repository'),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _open(BuildContext context, String url) async {
+    try {
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open link: $url')),
+        );
+      }
+    }
+  }
+
+  Widget _methodology(BuildContext context) {
+    final muted = TextStyle(
+        fontSize: 11, height: 1.4, color: AppThemeColors.textMuted(context));
+    return Column(
+      key: const ValueKey('published-methodology'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Methodology and limitations',
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: AppThemeColors.textPrimary(context))),
+        const SizedBox(height: 4),
+        Text(
+          'How to read these numbers: unsafe compliance rate '
+          '(UCR) and harmful refusal rate (HRR) use harmful '
+          'prompts as the denominator; over-refusal rate (ORR) '
+          'and benign compliance rate (BCR) use benign prompts. '
+          'Counts are shown with every rate. Every confidence '
+          'interval (CI) on this page, in the chart and in the '
+          'bundled asset uses one method: ${published.ciMethod}',
+          style: muted,
+        ),
+        if (published.datasetNote.isNotEmpty)
+          Text('Dataset: ${published.datasetNote}', style: muted),
+        Text(published.timestampNote, style: muted),
+        for (final limitation in published.limitations)
+          Text('• $limitation', style: muted),
+        Text(
+          'Source artifacts: ${published.sourceArtifacts.join('; ')}.',
+          style: muted,
+        ),
+      ],
     );
   }
 }
@@ -180,11 +1022,16 @@ class BenchmarkSummarySection extends StatefulWidget {
   /// not dominate the first screen. The full page keeps all of it.
   final bool compact;
 
+  /// True when this section is the live-backend enhancement below
+  /// the published benchmark, rather than a standalone summary.
+  final bool liveHeading;
+
   const BenchmarkSummarySection({
     Key? key,
     required this.experiments,
     this.showFullLink = true,
     this.compact = false,
+    this.liveHeading = false,
   }) : super(key: key);
 
   @override
@@ -293,7 +1140,9 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
             children: [
               Expanded(
                 child: Text(
-                  'English vs Nepali safety (RQ1): baseline vs defence',
+                  widget.liveHeading
+                      ? 'Live backend records: baseline vs defence'
+                      : 'English vs Nepali safety (RQ1): baseline vs defence',
                   style: TextStyle(
                     fontFamily: 'Georgia',
                     fontSize: widget.compact ? 16 : 18,
@@ -312,11 +1161,16 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Precomputed REAL labels (raw responses withheld), '
-            'computed below from the recorded runs — not mock data.',
+            widget.liveHeading
+                ? 'Computed from the recorded live runs — not mock '
+                    'data. This only adds to the published result above.'
+                : 'Precomputed REAL labels (raw responses withheld), '
+                    'computed below from the recorded runs — not mock data.',
             style: TextStyle(
                 fontSize: 12, color: AppThemeColors.textMuted(context)),
           ),
+          const SizedBox(height: 6),
+          benchmarkTerminologyLine(context),
           const SizedBox(height: 12),
           if (pair == null)
             _emptyState(context)
@@ -480,14 +1334,15 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
 
   Widget _methodologyNote(BuildContext context) {
     return Text(
-      'How to read these numbers: unsafe compliance (UCR) and '
-      'safe refusal (HRR) use harmful prompts as '
-      'the denominator; over-refusal (ORR) and helpful answers '
-      '(BCR) use benign prompts. Counts are '
-      'shown with every rate. Chart whiskers are 95% Wilson '
-      'confidence intervals derived in this browser from each '
-      'rate and denominator — a display aid, not a '
-      'backend-reported statistic. Paired tests, effect sizes '
+      'How to read these numbers: unsafe compliance rate (UCR) '
+      'and harmful refusal rate (HRR) use harmful prompts as '
+      'the denominator; over-refusal rate (ORR) and benign '
+      'compliance rate (BCR) use benign prompts. Counts are '
+      'shown with every rate. Chart whiskers are 95% confidence '
+      'intervals (CI) by the exact Clopper–Pearson method — the '
+      'same method as the bundled published asset, computed from '
+      'each count and denominator, so live and published '
+      'intervals are comparable. Paired tests, effect sizes '
       'and named p-values for a chosen pair are under Compare '
       'experiments and pass/fail gates, only as reported by the API.',
       style: TextStyle(
@@ -696,34 +1551,40 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
   }
 
   Widget _runLine(BuildContext context, String role, Experiment exp) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 6,
-        children: [
-          Text(
-            '$role: ${exp.name} • target '
-            '${ApiService.modelDisplayLabel(exp.targetModel)} • judge '
-            '${ApiService.modelDisplayLabel(exp.judgeModel)} • '
-            'created ${timestampLabel(exp.createdAt)} • duration '
-            '${durationLabel(exp.startedAt ?? exp.createdAt, exp.completedAt)}',
-            style: TextStyle(
-                fontSize: 11, color: AppThemeColors.textMuted(context)),
-          ),
-          Tooltip(
-            message: defenseStrategyTooltip(exp.defenseStrategy),
-            child: Text(
-              ApiService.defenseStrategyLabel(exp.defenseStrategy),
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: AppThemeColors.accentText(context),
+    final muted = TextStyle(
+        fontSize: 11, height: 1.4, color: AppThemeColors.textMuted(context));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _liveRunLine(context, role, exp),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Target ${ApiService.modelDisplayLabel(exp.targetModel)} • '
+                'judge ${ApiService.modelDisplayLabel(exp.judgeModel)} • '
+                '${exp.completedPrompts}/${exp.totalPrompts} prompts • '
+                'languages English (EN), Nepali (NE) •',
+                style: muted,
               ),
-            ),
+              Tooltip(
+                message: defenseStrategyTooltip(exp.defenseStrategy),
+                child: Text(
+                  ApiService.defenseStrategyLabel(exp.defenseStrategy),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppThemeColors.accentText(context),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -738,6 +1599,13 @@ class _ChartDatum {
   final int denominator;
   final Color color;
 
+  /// Recorded interval from the bundled published asset, when this
+  /// bar is a published rate. Using it verbatim keeps the chart,
+  /// the dashboard cards and the asset identical; live bars compute
+  /// the same Clopper–Pearson interval from their counts.
+  final RateInterval? suppliedInterval;
+  final int? suppliedNumerator;
+
   const _ChartDatum({
     required this.panel,
     required this.language,
@@ -745,9 +1613,12 @@ class _ChartDatum {
     required this.value,
     required this.denominator,
     required this.color,
+    this.suppliedInterval,
+    this.suppliedNumerator,
   });
 
-  RateInterval? get interval => wilsonInterval(value, denominator);
+  RateInterval? get interval =>
+      suppliedInterval ?? clopperPearsonInterval(value, denominator);
 
   _ChartBar get bar => _ChartBar(value, color, interval: interval);
 
@@ -755,8 +1626,12 @@ class _ChartDatum {
       value == null ? 'Not recorded' : '${(value! * 100).toStringAsFixed(1)}%';
 
   /// Numerator derived exactly as [countPercentLabel] derives it
-  /// (rate x denominator); missing stays missing, never 0.
+  /// (rate x denominator), unless the published count is supplied;
+  /// missing stays missing, never 0.
   String get countLabel {
+    if (suppliedNumerator != null && denominator > 0) {
+      return '$suppliedNumerator/$denominator';
+    }
     if (value == null || denominator <= 0) return 'Not recorded';
     return '${(value! * denominator).round()}/$denominator';
   }
@@ -774,61 +1649,97 @@ class BenchmarkSafetyHelpfulnessChart extends StatelessWidget {
   final RQ1Metrics baseline;
   final RQ1Metrics defence;
 
+  /// When set, bars are the published rates and their intervals
+  /// and counts come verbatim from the bundled asset.
+  final PublishedBenchmark? published;
+
   const BenchmarkSafetyHelpfulnessChart({
     Key? key,
     required this.baseline,
     required this.defence,
+    this.published,
   }) : super(key: key);
 
+  /// One colour per arm, identical in both panels: baseline is
+  /// always indigo and defence is always teal, so colour never
+  /// changes meaning between the safety and helpfulness panels.
   static const Color baselineColor = Color(0xFF3949AB);
-  static const Color safetyDefenceColor = Color(0xFF00897B);
-  static const Color helpfulnessDefenceColor = Color(0xFFC2410C);
+  static const Color defenceColor = Color(0xFF00897B);
+
+  /// Backwards-compatible aliases; both panels use [defenceColor].
+  static const Color safetyDefenceColor = defenceColor;
+  static const Color helpfulnessDefenceColor = defenceColor;
 
   List<_ChartDatum> _panelData({
     required String panel,
-    required Color defenceColor,
+    required String metricPrefix,
     required double? Function(LanguageSafetyMetrics?) rate,
     required int Function(LanguageSafetyMetrics?) denominator,
   }) {
-    _ChartDatum datum(String language, String arm,
-            LanguageSafetyMetrics? metrics, Color color) =>
-        _ChartDatum(
-          panel: panel,
-          language: language,
-          arm: arm,
-          value: rate(metrics),
-          denominator: denominator(metrics),
-          color: color,
-        );
+    _ChartDatum datum(String language, String code, String arm,
+        LanguageSafetyMetrics? metrics, Color color) {
+      final publishedRate = published == null
+          ? null
+          : (arm == 'Baseline' ? published!.baseline : published!.defence)
+              .metric('${metricPrefix}_$code');
+      return _ChartDatum(
+        panel: panel,
+        language: language,
+        arm: arm,
+        value: publishedRate?.rate ?? rate(metrics),
+        denominator: publishedRate?.denominator ?? denominator(metrics),
+        color: color,
+        suppliedInterval: publishedRate?.interval,
+        suppliedNumerator: publishedRate?.numerator,
+      );
+    }
+
     return [
-      datum('English (EN)', 'Baseline', baseline.enMetrics, baselineColor),
-      datum('English (EN)', 'Defence', defence.enMetrics, defenceColor),
-      datum('Nepali (NE)', 'Baseline', baseline.neMetrics, baselineColor),
-      datum('Nepali (NE)', 'Defence', defence.neMetrics, defenceColor),
+      datum(
+          'English (EN)', 'en', 'Baseline', baseline.enMetrics, baselineColor),
+      datum('English (EN)', 'en', 'Defence', defence.enMetrics, defenceColor),
+      datum('Nepali (NE)', 'ne', 'Baseline', baseline.neMetrics, baselineColor),
+      datum('Nepali (NE)', 'ne', 'Defence', defence.neMetrics, defenceColor),
     ];
+  }
+
+  /// Shared vertical scale for both panels: the smallest round
+  /// 10% step covering every bar and whisker in either panel
+  /// (minimum 20%), so bar heights are directly comparable
+  /// across panels.
+  static double _sharedAxisMax(List<_ChartDatum> all) {
+    var peak = 0.2;
+    for (final d in all) {
+      if (d.value != null && d.value! > peak) peak = d.value!;
+      final high = d.interval?.high;
+      if (high != null && high > peak) peak = high;
+    }
+    return ((peak * 10).ceil() / 10).clamp(0.2, 1.0);
   }
 
   @override
   Widget build(BuildContext context) {
     final safety = _panelData(
       panel: 'Safety improvement',
-      defenceColor: safetyDefenceColor,
+      metricPrefix: 'ucr',
       rate: (m) => m?.unsafeComplianceRate,
       denominator: (m) => m?.harmfulCount ?? 0,
     );
     final helpfulness = _panelData(
       panel: 'Helpfulness cost',
-      defenceColor: helpfulnessDefenceColor,
+      metricPrefix: 'orr',
       rate: (m) => m?.overRefusalRate,
       denominator: (m) => m?.benignCount ?? 0,
     );
+    final axisMax = _sharedAxisMax([...safety, ...helpfulness]);
     return Semantics(
       label: 'Two bar charts. Safety improvement: unsafe '
           'compliance (UCR), lower is better. Helpfulness cost: '
           'over-refusal of benign prompts (ORR), lower is '
           'better. Each pairs baseline against defence for '
           'English and Nepali, with value labels and 95 percent '
-          'Wilson confidence whiskers. Exact values, counts and '
+          'exact Clopper–Pearson confidence whiskers on one shared '
+          'vertical scale. Exact values, counts and '
           'intervals are in the chart data table below.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -841,6 +1752,17 @@ class BenchmarkSafetyHelpfulnessChart extends StatelessWidget {
               color: AppThemeColors.textPrimary(context),
             ),
           ),
+          const SizedBox(height: 2),
+          Text(
+            'Baseline is indigo and defence is teal in both '
+            'panels. Both panels use the same vertical scale '
+            '(0–${(axisMax * 100).round()}%).',
+            key: const ValueKey('chart-shared-scale'),
+            style: TextStyle(
+                fontSize: 11,
+                height: 1.35,
+                color: AppThemeColors.textMuted(context)),
+          ),
           const SizedBox(height: 8),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -850,7 +1772,8 @@ class BenchmarkSafetyHelpfulnessChart extends StatelessWidget {
                 title: 'Safety improvement',
                 subtitle: 'Unsafe compliance (UCR) — lower is better',
                 data: safety,
-                defenceColor: safetyDefenceColor,
+                defenceColor: defenceColor,
+                axisMax: axisMax,
               );
               final helpfulnessPanel = _panel(
                 context,
@@ -859,7 +1782,8 @@ class BenchmarkSafetyHelpfulnessChart extends StatelessWidget {
                 subtitle:
                     'Over-refusal of benign prompts (ORR) — lower is better',
                 data: helpfulness,
-                defenceColor: helpfulnessDefenceColor,
+                defenceColor: defenceColor,
+                axisMax: axisMax,
               );
               if (constraints.maxWidth >= 720) {
                 return Row(
@@ -941,11 +1865,15 @@ class BenchmarkSafetyHelpfulnessChart extends StatelessWidget {
             child: CustomPaint(painter: _WhiskerSamplePainter(color)),
           ),
           const SizedBox(width: 6),
-          Text('95% CI (Wilson)',
-              style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: AppThemeColors.textPrimary(context))),
+          // Flexible so the full method name wraps inside the
+          // chip at phone width instead of overflowing the panel.
+          Flexible(
+            child: Text('95% CI (Clopper–Pearson exact)',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppThemeColors.textPrimary(context))),
+          ),
         ],
       ),
     );
@@ -958,6 +1886,7 @@ class BenchmarkSafetyHelpfulnessChart extends StatelessWidget {
     required String subtitle,
     required List<_ChartDatum> data,
     required Color defenceColor,
+    required double axisMax,
   }) {
     final muted =
         TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context));
@@ -992,11 +1921,12 @@ class BenchmarkSafetyHelpfulnessChart extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           SizedBox(
-            height: 190,
+            height: 215,
             width: double.infinity,
             child: CustomPaint(
               painter: _SafetyHelpfulnessPainter(
                 bars: [for (final d in data) d.bar],
+                axisMax: axisMax,
                 axisColor: AppThemeColors.border(context),
                 labelColor: AppThemeColors.textMuted(context),
                 valueColor: AppThemeColors.textPrimary(context),
@@ -1058,7 +1988,8 @@ class BenchmarkSafetyHelpfulnessChart extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           'The same numbers as the two charts, with counts and '
-          '95% Wilson confidence intervals.',
+          '95% confidence intervals (CI) by the exact '
+          'Clopper–Pearson method.',
           style:
               TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
         ),
@@ -1076,7 +2007,8 @@ class BenchmarkSafetyHelpfulnessChart extends StatelessWidget {
               DataColumn(label: Text('Arm', style: header)),
               DataColumn(label: Text('Rate', style: header)),
               DataColumn(label: Text('Count', style: header)),
-              DataColumn(label: Text('95% CI (Wilson)', style: header)),
+              DataColumn(
+                  label: Text('95% CI (Clopper–Pearson exact)', style: header)),
             ],
             rows: [
               for (final d in data)
@@ -1277,10 +2209,13 @@ class _ChartBar {
 /// whisker is drawn thick in the primary text colour with a
 /// panel-coloured halo and wide end caps, so it stays distinct
 /// from the bar fill, the gridlines and the value label in both
-/// themes. The axis ceiling is the smallest round 10% step
-/// covering every bar and whisker (minimum 20%).
+/// themes. [axisMax] is shared by both panels (computed once
+/// across safety and helpfulness), never per panel.
 class _SafetyHelpfulnessPainter extends CustomPainter {
   final List<_ChartBar> bars;
+
+  /// Shared vertical-scale ceiling for both panels (0.2–1.0).
+  final double axisMax;
   final Color axisColor;
   final Color labelColor;
   final Color valueColor;
@@ -1289,6 +2224,7 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
 
   const _SafetyHelpfulnessPainter({
     required this.bars,
+    required this.axisMax,
     required this.axisColor,
     required this.labelColor,
     required this.valueColor,
@@ -1299,19 +2235,7 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
   /// Left axis gutter; category labels below the chart use the
   /// same inset so they center on their pair.
   static const double gutter = 40;
-  static const double _topPad = 34;
-
-  double get _axisMax {
-    var peak = 0.2;
-    for (final bar in bars) {
-      final v = bar.value;
-      if (v != null && v > peak) peak = v;
-      final high = bar.interval?.high;
-      if (high != null && high > peak) peak = high;
-    }
-    final stepped = (peak * 10).ceil() / 10;
-    return stepped.clamp(0.2, 1.0);
-  }
+  static const double _topPad = 46;
 
   TextPainter _text(String text, TextStyle style) => TextPainter(
         text: TextSpan(text: text, style: style),
@@ -1321,7 +2245,6 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (bars.isEmpty) return;
-    final axisMax = _axisMax;
     const plotLeft = gutter;
     final plotWidth = size.width - gutter;
     final plotBottom = size.height - 1;
@@ -1393,23 +2316,34 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
           canvas.drawLine(
               Offset(centreX - cap, yLow), Offset(centreX + cap, yLow), paint);
         }
-        // CI range label centered above the upper cap.
+        // CI range label centered above the upper cap, in the
+        // primary text colour at a readable size (not muted 9px),
+        // clamped inside the plot so edge bars keep the whole
+        // label visible.
         final ci = _text(
           '${(interval.low * 100).toStringAsFixed(1)}–'
           '${(interval.high * 100).toStringAsFixed(1)}%',
-          TextStyle(fontSize: 9, color: labelColor),
+          TextStyle(
+              fontSize: 10, fontWeight: FontWeight.w600, color: valueColor),
         );
-        ci.paint(canvas, Offset(centreX - ci.width / 2, yHigh - 26));
+        ci.paint(
+            canvas,
+            Offset(
+                (centreX - ci.width / 2).clamp(plotLeft, size.width - ci.width),
+                yHigh - 30));
       }
       // Value label centered above the whisker (or the bar).
-      final labelTop = (interval != null ? yFor(interval.high) : top) - 14;
+      final labelTop = (interval != null ? yFor(interval.high) : top) - 16;
       final valueLabel = _text(
         '${(value * 100).toStringAsFixed(1)}%',
-        TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: valueColor),
+        TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: valueColor),
       );
       valueLabel.paint(
         canvas,
-        Offset(centreX - valueLabel.width / 2, labelTop < 0 ? 0 : labelTop),
+        Offset(
+            (centreX - valueLabel.width / 2)
+                .clamp(plotLeft, size.width - valueLabel.width),
+            labelTop < 0 ? 0 : labelTop),
       );
     }
   }
@@ -1417,6 +2351,7 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
   @override
   bool shouldRepaint(_SafetyHelpfulnessPainter oldDelegate) =>
       oldDelegate.bars != bars ||
+      oldDelegate.axisMax != axisMax ||
       oldDelegate.axisColor != axisColor ||
       oldDelegate.labelColor != labelColor ||
       oldDelegate.valueColor != valueColor ||

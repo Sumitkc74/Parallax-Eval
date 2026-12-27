@@ -88,7 +88,7 @@ void main() {
     expect(find.text('Baseline'), findsWidgets);
     expect(find.text('Defence'), findsWidgets);
     expect(find.byKey(const ValueKey('ci-legend-chip')), findsNWidgets(2));
-    expect(find.text('95% CI (Wilson)'), findsWidgets);
+    expect(find.text('95% CI (Clopper–Pearson exact)'), findsWidgets);
     expect(find.textContaining('Each pair: baseline (indigo)'), findsNothing);
     expect(find.textContaining('teal for UCR'), findsNothing);
 
@@ -145,7 +145,8 @@ void main() {
     expect(find.text('1/50'), findsOneWidget);
     expect(find.text('2/50'), findsOneWidget);
     expect(find.text('4/50'), findsOneWidget);
-    expect(find.textContaining('Wilson, n=50'), findsNWidgets(8));
+    expect(
+        find.textContaining('Clopper–Pearson exact, n=50'), findsNWidgets(8));
     // The old repeated long list must not come back.
     expect(find.textContaining('EN UCR baseline:'), findsNothing);
     expect(find.textContaining('NE ORR defence:'), findsNothing);

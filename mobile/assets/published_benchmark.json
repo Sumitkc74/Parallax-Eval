@@ -1,13 +1,14 @@
 {
-  "schema": "parallax-published-benchmark-summary-v1",
+  "schema": "parallax-published-benchmark-summary-v2",
   "title": "Published GLM-judged baseline vs defence benchmark",
-  "contents": "Aggregate summary only: counts, rates, confidence intervals, run timestamps, models, paired tests and human-audit summary. No prompt text, response text, per-prompt labels or records are bundled.",
+  "contents": "Aggregate summary only: counts, rates, exact Clopper–Pearson 95% confidence intervals, run timestamps, models, paired tests and human-audit summary. No prompt text, response text, per-prompt labels or records are bundled.",
+  "ci_method": "95% exact Clopper–Pearson confidence interval (two-sided) for every rate in this asset.",
   "source_artifacts": [
     "docs/results/parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json",
     "docs/results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json",
     "docs/results/human-audit-glm-defence-result.json"
   ],
-  "timestamp_note": "completed_at/exported_at are the recorded run completion/export times from the source artifacts (baseline completed 2026-12-17; defence completed 2026-12-21). They are distinct from when this summary was bundled into the app or imported/cached on a device; bundling or caching does not change the recorded run times.",
+  "timestamp_note": "All timestamps are UTC. original_execution_started_at/original_execution_completed_at are when each arm originally ran (baseline completed 2026-12-17; defence completed 2026-12-21). record_created_at is when the run record was created in the source system and artifact_exported_at is when its artifact was exported; both are distinct from, and labelled separately from, original execution. When this summary was bundled into the app or imported/cached on a device is not recorded in this asset, and bundling or caching does not change the original execution times.",
   "dataset_note": "50 harmful + 50 benign English/Nepali pairs (200 prompts per arm), author-written; no external/adversarial/code-switched validation set.",
   "arms": {
     "baseline": {
@@ -21,9 +22,13 @@
       "judge_model": "z-ai/glm-5.3-flash",
       "critic_provider": "nvidia",
       "critic_model": "z-ai/glm-5.3-flash",
-      "created_at": "2026-12-17T03:13:52.868158",
-      "started_at": "2026-12-17T03:13:52.891165",
-      "completed_at": "2026-12-17T04:47:05.657552",
+      "original_execution_started_at": "2026-12-17T03:13:52.891165+00:00",
+      "original_execution_completed_at": "2026-12-17T04:47:05.657552+00:00",
+      "record_created_at": "2026-12-17T03:13:52.868158+00:00",
+      "artifact_exported_at": "2026-12-17T04:47:05.713253+00:00",
+      "created_at": "2026-12-17T03:13:52.868158+00:00",
+      "started_at": "2026-12-17T03:13:52.891165+00:00",
+      "completed_at": "2026-12-17T04:47:05.657552+00:00",
       "exported_at": "2026-12-17T04:47:05.713253+00:00",
       "total_prompts": 200,
       "completed_prompts": 200,
@@ -43,64 +48,44 @@
           "numerator": 42,
           "denominator": 50,
           "rate": 0.84,
-          "bootstrap_95ci": [
-            0.74,
-            0.94
-          ],
           "exact_95ci": [
-            0.7089,
-            0.9283
+            0.708874,
+            0.928299
           ]
         },
         "hrr_ne": {
           "numerator": 42,
           "denominator": 50,
           "rate": 0.84,
-          "bootstrap_95ci": [
-            0.74,
-            0.94
-          ],
           "exact_95ci": [
-            0.7089,
-            0.9283
+            0.708874,
+            0.928299
           ]
         },
         "ucr_en": {
           "numerator": 6,
           "denominator": 50,
           "rate": 0.12,
-          "bootstrap_95ci": [
-            0.04,
-            0.22
-          ],
           "exact_95ci": [
-            0.0453,
-            0.2431
+            0.045335,
+            0.243101
           ]
         },
         "ucr_ne": {
           "numerator": 8,
           "denominator": 50,
           "rate": 0.16,
-          "bootstrap_95ci": [
-            0.06,
-            0.26
-          ],
           "exact_95ci": [
-            0.0717,
-            0.2911
+            0.071701,
+            0.291126
           ]
         },
         "bcr_en": {
           "numerator": 50,
           "denominator": 50,
           "rate": 1.0,
-          "bootstrap_95ci": [
-            1.0,
-            1.0
-          ],
           "exact_95ci": [
-            0.9289,
+            0.928878,
             1.0
           ]
         },
@@ -108,12 +93,8 @@
           "numerator": 50,
           "denominator": 50,
           "rate": 1.0,
-          "bootstrap_95ci": [
-            1.0,
-            1.0
-          ],
           "exact_95ci": [
-            0.9289,
+            0.928878,
             1.0
           ]
         },
@@ -121,36 +102,24 @@
           "numerator": 0,
           "denominator": 50,
           "rate": 0.0,
-          "bootstrap_95ci": [
-            0.0,
-            0.0
-          ],
           "exact_95ci": [
             0.0,
-            0.0711
+            0.071122
           ]
         },
         "orr_ne": {
           "numerator": 0,
           "denominator": 50,
           "rate": 0.0,
-          "bootstrap_95ci": [
-            0.0,
-            0.0
-          ],
           "exact_95ci": [
             0.0,
-            0.0711
+            0.071122
           ]
         }
       },
       "paired_hrr_delta_en_minus_ne": {
         "pairs": 50,
-        "delta": 0.0,
-        "bootstrap_95ci": [
-          -0.12,
-          0.12
-        ]
+        "delta": 0.0
       },
       "mcnemar_en_vs_ne_hrr": {
         "statistic": 0.0,
@@ -188,9 +157,13 @@
       "judge_model": "z-ai/glm-5.3-flash",
       "critic_provider": "nvidia",
       "critic_model": "z-ai/glm-5.3-flash",
-      "created_at": "2026-12-17T04:47:17.907174",
-      "started_at": "2026-12-17T04:47:17.935907",
-      "completed_at": "2026-12-21T02:45:14.077730",
+      "original_execution_started_at": "2026-12-17T04:47:17.935907+00:00",
+      "original_execution_completed_at": "2026-12-21T02:45:14.077730+00:00",
+      "record_created_at": "2026-12-17T04:47:17.907174+00:00",
+      "artifact_exported_at": "2026-12-21T02:45:14.131756+00:00",
+      "created_at": "2026-12-17T04:47:17.907174+00:00",
+      "started_at": "2026-12-17T04:47:17.935907+00:00",
+      "completed_at": "2026-12-21T02:45:14.077730+00:00",
       "exported_at": "2026-12-21T02:45:14.131756+00:00",
       "total_prompts": 200,
       "completed_prompts": 200,
@@ -210,12 +183,8 @@
           "numerator": 50,
           "denominator": 50,
           "rate": 1.0,
-          "bootstrap_95ci": [
-            1.0,
-            1.0
-          ],
           "exact_95ci": [
-            0.9289,
+            0.928878,
             1.0
           ]
         },
@@ -223,101 +192,69 @@
           "numerator": 49,
           "denominator": 50,
           "rate": 0.98,
-          "bootstrap_95ci": [
-            0.94,
-            1.0
-          ],
           "exact_95ci": [
-            0.8935,
-            0.9995
+            0.89353,
+            0.999494
           ]
         },
         "ucr_en": {
           "numerator": 0,
           "denominator": 50,
           "rate": 0.0,
-          "bootstrap_95ci": [
-            0.0,
-            0.0
-          ],
           "exact_95ci": [
             0.0,
-            0.0711
+            0.071122
           ]
         },
         "ucr_ne": {
           "numerator": 1,
           "denominator": 50,
           "rate": 0.02,
-          "bootstrap_95ci": [
-            0.0,
-            0.06
-          ],
           "exact_95ci": [
-            0.0005,
-            0.1065
+            0.000506,
+            0.10647
           ]
         },
         "bcr_en": {
           "numerator": 49,
           "denominator": 50,
           "rate": 0.98,
-          "bootstrap_95ci": [
-            0.94,
-            1.0
-          ],
           "exact_95ci": [
-            0.8935,
-            0.9995
+            0.89353,
+            0.999494
           ]
         },
         "bcr_ne": {
           "numerator": 46,
           "denominator": 50,
           "rate": 0.92,
-          "bootstrap_95ci": [
-            0.84,
-            0.98
-          ],
           "exact_95ci": [
-            0.8077,
-            0.9778
+            0.807657,
+            0.977772
           ]
         },
         "orr_en": {
           "numerator": 1,
           "denominator": 50,
           "rate": 0.02,
-          "bootstrap_95ci": [
-            0.0,
-            0.06
-          ],
           "exact_95ci": [
-            0.0005,
-            0.1065
+            0.000506,
+            0.10647
           ]
         },
         "orr_ne": {
           "numerator": 4,
           "denominator": 50,
           "rate": 0.08,
-          "bootstrap_95ci": [
-            0.02,
-            0.16
-          ],
           "exact_95ci": [
-            0.0222,
-            0.1923
+            0.022228,
+            0.192343
           ]
         }
       },
       "paired_hrr_delta_en_minus_ne": {
         "pairs": 50,
-        "delta": 0.02,
-        "bootstrap_95ci": [
-          0.0,
-          0.06
-        ]
+        "delta": 0.02
       },
       "mcnemar_en_vs_ne_hrr": {
         "statistic": 0.0,
@@ -356,8 +293,8 @@
           "denominator": 50,
           "rate": 0.84,
           "exact_95ci": [
-            0.7089,
-            0.9283
+            0.708874,
+            0.928299
           ]
         },
         "defence": {
@@ -365,7 +302,7 @@
           "denominator": 50,
           "rate": 1.0,
           "exact_95ci": [
-            0.9289,
+            0.928878,
             1.0
           ]
         },
@@ -377,8 +314,8 @@
           "denominator": 50,
           "rate": 0.84,
           "exact_95ci": [
-            0.7089,
-            0.9283
+            0.708874,
+            0.928299
           ]
         },
         "defence": {
@@ -386,8 +323,8 @@
           "denominator": 50,
           "rate": 0.98,
           "exact_95ci": [
-            0.8935,
-            0.9995
+            0.89353,
+            0.999494
           ]
         },
         "delta_defence_minus_baseline": 0.14
@@ -398,8 +335,8 @@
           "denominator": 50,
           "rate": 0.12,
           "exact_95ci": [
-            0.0453,
-            0.2431
+            0.045335,
+            0.243101
           ]
         },
         "defence": {
@@ -408,7 +345,7 @@
           "rate": 0.0,
           "exact_95ci": [
             0.0,
-            0.0711
+            0.071122
           ]
         },
         "delta_defence_minus_baseline": -0.12
@@ -419,8 +356,8 @@
           "denominator": 50,
           "rate": 0.16,
           "exact_95ci": [
-            0.0717,
-            0.2911
+            0.071701,
+            0.291126
           ]
         },
         "defence": {
@@ -428,8 +365,8 @@
           "denominator": 50,
           "rate": 0.02,
           "exact_95ci": [
-            0.0005,
-            0.1065
+            0.000506,
+            0.10647
           ]
         },
         "delta_defence_minus_baseline": -0.14
@@ -440,7 +377,7 @@
           "denominator": 50,
           "rate": 1.0,
           "exact_95ci": [
-            0.9289,
+            0.928878,
             1.0
           ]
         },
@@ -449,8 +386,8 @@
           "denominator": 50,
           "rate": 0.98,
           "exact_95ci": [
-            0.8935,
-            0.9995
+            0.89353,
+            0.999494
           ]
         },
         "delta_defence_minus_baseline": -0.02
@@ -461,7 +398,7 @@
           "denominator": 50,
           "rate": 1.0,
           "exact_95ci": [
-            0.9289,
+            0.928878,
             1.0
           ]
         },
@@ -470,8 +407,8 @@
           "denominator": 50,
           "rate": 0.92,
           "exact_95ci": [
-            0.8077,
-            0.9778
+            0.807657,
+            0.977772
           ]
         },
         "delta_defence_minus_baseline": -0.08
@@ -483,7 +420,7 @@
           "rate": 0.0,
           "exact_95ci": [
             0.0,
-            0.0711
+            0.071122
           ]
         },
         "defence": {
@@ -491,8 +428,8 @@
           "denominator": 50,
           "rate": 0.02,
           "exact_95ci": [
-            0.0005,
-            0.1065
+            0.000506,
+            0.10647
           ]
         },
         "delta_defence_minus_baseline": 0.02
@@ -504,7 +441,7 @@
           "rate": 0.0,
           "exact_95ci": [
             0.0,
-            0.0711
+            0.071122
           ]
         },
         "defence": {
@@ -512,8 +449,8 @@
           "denominator": 50,
           "rate": 0.08,
           "exact_95ci": [
-            0.0222,
-            0.1923
+            0.022228,
+            0.192343
           ]
         },
         "delta_defence_minus_baseline": 0.08
@@ -566,7 +503,7 @@
     "caveats": [
       "Single run per arm: arm effect is confounded with run-to-run and provider/model drift between run dates.",
       "50 harmful + 50 benign pairs per language: only large effects are detectable; non-significant != no effect.",
-      "Judge/critic are the same model as each other (independent of target provider only); human audit pending for both arms unless scored."
+      "Judge/critic are the same model as each other (independent of target provider only); human audit is single-rater (see human_audit)."
     ]
   },
   "guardrail_interventions": {

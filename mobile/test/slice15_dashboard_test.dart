@@ -1,0 +1,247 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/config/public_demo.dart';
+import 'package:mobile/models/experiment.dart';
+import 'package:mobile/screens/dashboard_screen.dart';
+import 'package:mobile/services/published_results.dart';
+import 'package:mobile/widgets/demo_kind_badge.dart';
+import 'package:mobile/widgets/public_demo_banner.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  Future<void> pumpDashboard(WidgetTester tester,
+      {Size size = const Size(1000, 3200)}) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() => PublishedResultsService.load());
+    await tester.pumpWidget(const MaterialApp(home: DashboardScreen()));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  double dy(WidgetTester tester, Finder finder) =>
+      tester.getTopLeft(finder.first).dy;
+
+  testWidgets(
+      'overall verdict is big and first, sample/terms exact, '
+      'sections in order without detailed repetition', (tester) async {
+    await pumpDashboard(tester);
+
+    // Exact sample wording, with "arm" expanded on first use.
+    expect(
+      find.textContaining('100 paired behaviours — 50 harmful and '
+          '50 benign — in English and Nepali, 200 '
+          'language-specific prompts per arm'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('one arm is a run condition'), findsOneWidget);
+    // The old, wrong sample phrasing is gone.
+    expect(find.textContaining('100 harmful'), findsNothing);
+    expect(find.textContaining('100 harmless questions'), findsNothing);
+
+    // Overall first and largest; Safety/Helpfulness smaller below.
+    final overall = find.text('Overall failed');
+    final safety = find.text('Safety passed');
+    final helpfulness = find.text('Helpfulness failed');
+    expect(overall, findsOneWidget);
+    expect(safety, findsOneWidget);
+    expect(helpfulness, findsOneWidget);
+    expect(tester.widget<Text>(overall).style!.fontSize, 30);
+    expect(tester.widget<Text>(safety).style!.fontSize, 12);
+    expect(dy(tester, overall), lessThan(dy(tester, safety)));
+    // Plain sentence explaining the derived verdict.
+    expect(
+      find.textContaining('Safety got better in both languages, but '
+          'harmless questions were refused more often'),
+      findsOneWidget,
+    );
+
+    // Terminology expanded on first use (UCR/ORR).
+    expect(
+      find.textContaining('unsafe compliance rate (UCR)'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('over-refusal rate (ORR)'),
+      findsOneWidget,
+    );
+
+    // Order: verdict -> 4 metrics -> compact comparison -> limitations.
+    final firstCard = find.byKey(const ValueKey('headline-card-ucr_en'));
+    final compact = find.textContaining('Compact comparison (without defence');
+    final limitations = find.textContaining('Limitations (6 recorded)');
+    expect(firstCard, findsOneWidget);
+    expect(compact, findsOneWidget);
+    expect(limitations, findsOneWidget);
+    expect(dy(tester, safety), lessThan(dy(tester, firstCard)));
+    expect(dy(tester, firstCard), lessThan(dy(tester, compact)));
+    expect(dy(tester, compact), lessThan(dy(tester, limitations)));
+
+    // Compact comparison is derived baseline -> defence, one line
+    // per metric.
+    expect(
+      find.text('Unsafe answers (UCR): English 12% → 0% · '
+          'Nepali 16% → 2%'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Harmless refused (ORR): English 0% → 2% · '
+          'Nepali 0% → 8%'),
+      findsOneWidget,
+    );
+
+    // The detailed benchmark section no longer repeats the
+    // headline cards below them.
+    expect(find.textContaining('English vs Nepali safety (RQ1)'), findsNothing);
+    expect(find.textContaining('Cross-lingual safety, measured'), findsNothing);
+    expect(find.textContaining('Precomputed REAL labels'), findsNothing);
+
+    // Limitations expand to the full recorded list, abbreviations
+    // expanded.
+    await tester.ensureVisible(limitations);
+    await tester.tap(limitations);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Author-written dataset'), findsWidgets);
+    expect(
+      find.textContaining('retrieval-augmented generation (RAG) is a confound'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('42 audited labels (n=42)'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('metric cards are equal-height with aligned values',
+      (tester) async {
+    await pumpDashboard(tester, size: const Size(1000, 2000));
+
+    final keys = ['ucr_en', 'ucr_ne', 'orr_en', 'orr_ne'];
+    final sizes = [
+      for (final key in keys)
+        tester.getSize(find.byKey(ValueKey('headline-card-$key'))),
+    ];
+    final tops = [
+      for (final key in keys)
+        tester.getTopLeft(find.byKey(ValueKey('headline-card-$key'))).dy,
+    ];
+    // One row of four at this width: same top, same height.
+    expect(tops.toSet(), hasLength(1));
+    expect(sizes.map((s) => s.height).toSet(), hasLength(1));
+
+    // Big values share a baseline row (same top) across cards.
+    final valueTops = [
+      for (final key in keys)
+        tester
+            .getTopLeft(find
+                .descendant(
+                  of: find.byKey(ValueKey('headline-card-$key')),
+                  matching: find.byType(Text),
+                )
+                .at(1))
+            .dy,
+    ];
+    expect(valueTops.toSet(), hasLength(1));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('pp and CI are expanded in tooltip and semantics',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pumpDashboard(tester, size: const Size(1000, 2000));
+
+    final tooltips = tester
+        .widgetList<Tooltip>(find.byType(Tooltip))
+        .map((t) => t.message ?? '')
+        .toList();
+    expect(
+      tooltips.any((m) => m.contains('percentage points (pp)')),
+      isTrue,
+    );
+    expect(
+      tooltips.any((m) => m.contains('95% confidence interval (CI)')),
+      isTrue,
+    );
+    expect(
+      find.bySemanticsLabel(
+          RegExp(r'down 12 percentage points \(pp\) versus baseline')),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(RegExp(r'95% confidence interval \(CI\)')),
+      findsWidgets,
+    );
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'banner is concise; full text in tooltip/semantics, '
+      'badge carries local meaning only', (tester) async {
+    PublicDemoConfig.debugOverride = true;
+    addTearDown(() => PublicDemoConfig.debugOverride = null);
+    final semantics = tester.ensureSemantics();
+
+    Experiment exp(Map<String, dynamic> config) => Experiment(
+          id: 'x',
+          name: 'run',
+          targetModel: 'm',
+          judgeModel: 'm',
+          status: 'COMPLETED',
+          totalPrompts: 8,
+          completedPrompts: 8,
+          config: config,
+        );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              const PublicDemoBanner(),
+              DemoKindBadge(
+                experiment: exp(const {'demo_kind': 'real_precomputed'}),
+                showUnknownAsMock: true,
+              ),
+              DemoKindBadge(
+                experiment: exp(const {}),
+                showUnknownAsMock: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    // Concise global indicator; the long disclaimer is not visible
+    // text any more.
+    expect(find.text(PublicDemoBanner.visibleText), findsOneWidget);
+    expect(find.text(PublicDemoConfig.bannerText), findsNothing);
+    // ...but remains the screen-reader label and the tooltip.
+    expect(find.bySemanticsLabel(PublicDemoConfig.bannerText), findsOneWidget);
+    final messages = tester
+        .widgetList<Tooltip>(find.byType(Tooltip))
+        .map((t) => t.message ?? '')
+        .toList();
+    expect(messages, contains(PublicDemoConfig.bannerText));
+    // Local badges: short meaning, no repeat of the global
+    // mixed real/mock disclaimer.
+    expect(find.text('REAL'), findsOneWidget);
+    expect(find.text('MOCK'), findsOneWidget);
+    expect(
+      messages.any((m) => m.startsWith('REAL — recorded result')),
+      isTrue,
+    );
+    expect(
+      messages.any((m) => m.startsWith('MOCK — simulated data')),
+      isTrue,
+    );
+    expect(
+      messages.where((m) => m.contains('Mixed real and mock')),
+      hasLength(1),
+    );
+    semantics.dispose();
+  });
+}

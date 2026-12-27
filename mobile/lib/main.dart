@@ -283,6 +283,12 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: ThemeController.instance.themeMode,
+          // Apply light/dark instantly: AppThemeColors tokens switch
+          // with ThemeController immediately, so the default 200ms
+          // AnimatedTheme lerp would leave new-brightness text on a
+          // still-old-brightness background (low-contrast flash).
+          themeAnimationDuration: Duration.zero,
+          themeAnimationCurve: Curves.linear,
         );
       },
     );

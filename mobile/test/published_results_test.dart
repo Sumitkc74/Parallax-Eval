@@ -31,7 +31,7 @@ void main() {
       expect(headlines[0].baseline.countLabel, '6/50');
       expect(headlines[1].defence.countLabel, '1/50');
       expect(headlines[3].defence.countLabel, '4/50');
-      expect(headlines[0].defence.exact95Ci, [0.0, 0.0711]);
+      expect(headlines[0].defence.exact95Ci, [0.0, 0.071122]);
     });
 
     test('timestamps are the recorded run completions', () async {
@@ -39,7 +39,7 @@ void main() {
       expect(published.baseline.completedAt, startsWith('2026-12-17'));
       expect(published.defence.completedAt, startsWith('2026-12-21'));
       // Bundling/caching is distinct from the recorded run times.
-      expect(published.timestampNote, contains('distinct'));
+      expect(published.timestampNote, contains('does not change'));
       expect(published.sourceArtifacts, hasLength(3));
     });
 

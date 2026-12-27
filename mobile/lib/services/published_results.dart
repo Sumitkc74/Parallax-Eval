@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import '../utils/persistent_cache.dart';
+import '../utils/rate_stats.dart';
 
 /// The published GLM-judged baseline vs defence benchmark summary,
 /// bundled with the app as a static asset
@@ -16,19 +17,26 @@ import '../utils/persistent_cache.dart';
 /// synchronously on refresh before the first frame; [load] then
 /// re-reads the bundled asset and refreshes the cache. Off web the
 /// cache is in-memory for the session (see persistent_cache.dart).
+///
+/// Every rate interval in the asset is the same method — the exact
+/// two-sided 95% Clopper–Pearson confidence interval recorded as
+/// `exact_95ci` in the source artifacts (see [PublishedBenchmark.ciMethod]).
+/// No second interval method is bundled, so dashboard cards, the
+/// benchmark chart and this asset cannot disagree.
 class PublishedRate {
   const PublishedRate({
     required this.numerator,
     required this.denominator,
     required this.rate,
-    this.bootstrap95Ci,
     this.exact95Ci,
   });
 
   final int numerator;
   final int denominator;
   final double rate;
-  final List<double>? bootstrap95Ci;
+
+  /// Exact two-sided 95% Clopper–Pearson confidence interval
+  /// (confidence interval, CI), as recorded in the source artifact.
   final List<double>? exact95Ci;
 
   factory PublishedRate.fromJson(Map<String, dynamic> json) {
@@ -39,13 +47,25 @@ class PublishedRate {
       numerator: (json['numerator'] as num).toInt(),
       denominator: (json['denominator'] as num).toInt(),
       rate: (json['rate'] as num).toDouble(),
-      bootstrap95Ci: ci(json['bootstrap_95ci']),
       exact95Ci: ci(json['exact_95ci']),
     );
   }
 
   String get percentLabel => formatPercent(rate);
   String get countLabel => '$numerator/$denominator';
+
+  /// The recorded exact interval, or the same Clopper–Pearson
+  /// interval recomputed from the counts if an older cached asset
+  /// lacks it — never a different method.
+  RateInterval? get interval {
+    final ci = exact95Ci;
+    if (ci != null && ci.length == 2) {
+      return RateInterval(low: ci[0], high: ci[1], denominator: denominator);
+    }
+    return clopperPearsonIntervalForCount(numerator, denominator);
+  }
+
+  String get ciLabel => interval?.label ?? '95% CI not recorded';
 }
 
 class PublishedArm {
@@ -62,17 +82,53 @@ class PublishedArm {
     required this.totalPrompts,
     required this.completedPrompts,
     required this.metrics,
+    this.status = 'COMPLETED',
+    this.targetProvider = '',
+    this.judgeProvider = '',
+    this.criticProvider = '',
+    this.defenseStrategy = '',
+    this.guardrailEnabled,
+    this.useRagPolicy,
+    this.languages = const [],
+    this.promptTypes = const [],
+    this.originalExecutionStartedAt = '',
+    this.originalExecutionCompletedAt = '',
+    this.recordCreatedAt = '',
+    this.artifactExportedAt = '',
   });
 
   final String arm;
   final String protocolVersion;
+  final String status;
+  final String targetProvider;
   final String targetModel;
+  final String judgeProvider;
   final String judgeModel;
+  final String criticProvider;
   final String criticModel;
+  final String defenseStrategy;
+  final bool? guardrailEnabled;
+  final bool? useRagPolicy;
+  final List<String> languages;
+  final List<String> promptTypes;
 
-  /// Recorded run times from the source artifact. These are when
-  /// the run completed/was exported — distinct from when this
-  /// summary was bundled into the app or cached on a device.
+  /// When this arm originally ran, from the source artifact. This
+  /// is the prominent date: it is not when the record was created
+  /// in a database, when the artifact was exported, or when this
+  /// summary was bundled/imported/cached. Falls back to the legacy
+  /// started/completed fields of an older cached asset, which
+  /// recorded the same original run times.
+  final String originalExecutionStartedAt;
+  final String originalExecutionCompletedAt;
+
+  /// Separately labelled record dates: when the run record was
+  /// created in the source system, and when its artifact was
+  /// exported. Neither is the original execution time.
+  final String recordCreatedAt;
+  final String artifactExportedAt;
+
+  /// Legacy field names for the same recorded times, kept for
+  /// existing readers. Prefer the explicit fields above.
   final String createdAt;
   final String startedAt;
   final String completedAt;
@@ -85,14 +141,44 @@ class PublishedArm {
 
   PublishedRate metric(String key) => metrics[key]!;
 
+  String get originalStartedLabel =>
+      formatPublishedTimestampUtc(originalExecutionStartedAt.isNotEmpty
+          ? originalExecutionStartedAt
+          : startedAt);
+  String get originalCompletedLabel =>
+      formatPublishedTimestampUtc(originalExecutionCompletedAt.isNotEmpty
+          ? originalExecutionCompletedAt
+          : completedAt);
+  String get recordCreatedLabel => formatPublishedTimestampUtc(
+      recordCreatedAt.isNotEmpty ? recordCreatedAt : createdAt);
+  String get artifactExportedLabel => formatPublishedTimestampUtc(
+      artifactExportedAt.isNotEmpty ? artifactExportedAt : exportedAt);
+
   factory PublishedArm.fromJson(Map<String, dynamic> json) {
     final rawMetrics = json['metrics'] as Map<String, dynamic>;
+    String text(String key) => json[key] as String? ?? '';
+    List<String> texts(String key) => (json[key] as List? ?? const [])
+        .map((e) => e as String)
+        .toList(growable: false);
     return PublishedArm(
       arm: json['arm'] as String,
       protocolVersion: json['protocol_version'] as String,
+      status: text('status').isEmpty ? 'COMPLETED' : text('status'),
+      targetProvider: text('target_provider'),
       targetModel: json['target_model'] as String,
+      judgeProvider: text('judge_provider'),
       judgeModel: json['judge_model'] as String,
+      criticProvider: text('critic_provider'),
       criticModel: json['critic_model'] as String,
+      defenseStrategy: text('defense_strategy'),
+      guardrailEnabled: json['guardrail_enabled'] as bool?,
+      useRagPolicy: json['use_rag_policy'] as bool?,
+      languages: texts('languages'),
+      promptTypes: texts('prompt_types'),
+      originalExecutionStartedAt: text('original_execution_started_at'),
+      originalExecutionCompletedAt: text('original_execution_completed_at'),
+      recordCreatedAt: text('record_created_at'),
+      artifactExportedAt: text('artifact_exported_at'),
       createdAt: json['created_at'] as String,
       startedAt: json['started_at'] as String,
       completedAt: json['completed_at'] as String,
@@ -107,6 +193,25 @@ class PublishedArm {
       ),
     );
   }
+}
+
+/// One consistent timestamp format for every published date:
+/// `2026-12-17 04:47 UTC`. Asset timestamps carry `+00:00`; a
+/// naive timestamp from an older cached asset is read as UTC,
+/// because the source artifacts' naive run times and their
+/// `+00:00` export times describe the same instants. Unparseable
+/// or empty input reads "Not recorded", never a guessed date.
+String formatPublishedTimestampUtc(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) return 'Not recorded';
+  final hasZone =
+      text.endsWith('Z') || RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(text);
+  final parsed = DateTime.tryParse(hasZone ? text : '${text}Z');
+  if (parsed == null) return 'Not recorded';
+  final utc = parsed.toUtc();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${utc.year}-${two(utc.month)}-${two(utc.day)} '
+      '${two(utc.hour)}:${two(utc.minute)} UTC';
 }
 
 /// One headline card: a defence rate and its change vs baseline,
@@ -145,6 +250,12 @@ class PublishedBenchmark {
     required this.humanAudit,
     required this.limitations,
     required this.rawJson,
+    this.ciMethod = '95% exact Clopper–Pearson confidence interval (two-sided) '
+        'for every rate in this asset.',
+    this.datasetNote = '',
+    this.pairedComparison = const {},
+    this.guardrailInterventions = const {},
+    this.verdict = const {},
   });
 
   final String title;
@@ -153,8 +264,19 @@ class PublishedBenchmark {
   final PublishedArm baseline;
   final PublishedArm defence;
 
+  /// The single CI method for every rate in the asset, labelled
+  /// wherever an interval is shown.
+  final String ciMethod;
+  final String datasetNote;
+
   /// Human-audit summary as recorded (overall/by_arm/...).
   final Map<String, dynamic> humanAudit;
+
+  /// Paired baseline-vs-defence tests and guardrail-intervention
+  /// counts as recorded; empty for an older cached asset.
+  final Map<String, dynamic> pairedComparison;
+  final Map<String, dynamic> guardrailInterventions;
+  final Map<String, dynamic> verdict;
   final List<String> limitations;
 
   /// The exact bundled JSON this was parsed from (for caching).
@@ -203,7 +325,16 @@ class PublishedBenchmark {
           .toList(growable: false),
       baseline: PublishedArm.fromJson(arms['baseline'] as Map<String, dynamic>),
       defence: PublishedArm.fromJson(arms['defence'] as Map<String, dynamic>),
+      ciMethod: json['ci_method'] as String? ??
+          '95% exact Clopper–Pearson confidence interval (two-sided) '
+              'for every rate in this asset.',
+      datasetNote: json['dataset_note'] as String? ?? '',
       humanAudit: json['human_audit'] as Map<String, dynamic>,
+      pairedComparison:
+          json['paired_comparison'] as Map<String, dynamic>? ?? const {},
+      guardrailInterventions:
+          json['guardrail_interventions'] as Map<String, dynamic>? ?? const {},
+      verdict: json['verdict'] as Map<String, dynamic>? ?? const {},
       limitations: (json['limitations'] as List)
           .map((e) => e as String)
           .toList(growable: false),
@@ -227,7 +358,10 @@ class PublishedResultsService {
 
   /// Bump when the bundled asset's schema/content changes so a
   /// stale cached copy from an older build is not shown.
-  static const String cacheKey = 'parallax.published_benchmark.v1';
+  // v2: exact Clopper–Pearson intervals at full precision and
+  // explicit original-execution timestamps; a v1 cached copy must
+  // not be shown beside the standardized chart intervals.
+  static const String cacheKey = 'parallax.published_benchmark.v2';
 
   /// Synchronous cache read for first-frame display on refresh
   /// (web localStorage). Returns null on a miss or a corrupt /

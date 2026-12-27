@@ -35,11 +35,12 @@ class DemoKindBadge extends StatelessWidget {
     // Stronger than colour alone: distinct icon (verified check
     // vs flask), heavier border, and a tooltip/semantics label
     // spelling out what the badge means.
+    // Local meaning only: the global demo banner carries the
+    // mixed real/mock disclaimer, so the badge does not repeat it.
     return Tooltip(
       message: isReal
-          ? 'REAL: recorded benchmark data (labels/metrics; raw '
-              'responses may be withheld)'
-          : 'MOCK: simulated offline data — not a benchmark result',
+          ? 'REAL — recorded result (raw responses may be withheld)'
+          : 'MOCK — simulated data, not a recorded result',
       child: Semantics(
         label: isReal ? 'Real data' : 'Mock data',
         // One announcement only: without this the visible

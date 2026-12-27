@@ -4,6 +4,6 @@ import 'package:mobile/main.dart';
 void main() {
   testWidgets('ParallaxEvalApp smoke test', (WidgetTester tester) async {
     await tester.pumpWidget(const ParallaxEvalApp());
-    expect(find.text('Parallax-Eval'), findsOneWidget);
+    expect(find.text('Cross-Lingual AI Safety Benchmark'), findsOneWidget);
   });
 }

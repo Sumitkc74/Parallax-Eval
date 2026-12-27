@@ -93,6 +93,20 @@ class AppThemeColors {
   static Color selectedTileBg(BuildContext context) =>
       isDark(context) ? const Color(0xFF243A56) : const Color(0xFFE4EBF3);
 
+  /// Hover wash for nav tiles/buttons: opaque (not a translucent
+  /// overlay) so textPrimary/textMuted contrast on it is fixed and
+  /// AA in both brightnesses, same as [selectedTileBg].
+  static Color hoverTileBg(BuildContext context) =>
+      isDark(context) ? const Color(0xFF1D2D42) : const Color(0xFFE9EEF4);
+
+  /// Disabled control surface/foreground. Disabled controls are
+  /// exempt from WCAG contrast, but these keep the label readable
+  /// (AA) instead of the default ~38%-opacity fade.
+  static Color disabledBg(BuildContext context) =>
+      isDark(context) ? const Color(0xFF1D2D42) : const Color(0xFFEDE9E0);
+
+  static Color disabledFg(BuildContext context) => textMuted(context);
+
   // Status tag colors with proper dark mode contrast
   static Color tagCompletedBg(BuildContext context) =>
       isDark(context) ? const Color(0xFF183324) : const Color(0xFFEDF4F0);
@@ -207,45 +221,70 @@ class AppTheme {
   // 48px minimum height for touch targets.
   static final _buttonShape =
       RoundedRectangleBorder(borderRadius: BorderRadius.circular(6));
-  static ElevatedButtonThemeData _elevated(Color bg, Color fg) =>
+  // Disabled buttons keep an AA-readable label (muted on the
+  // disabled surface) rather than Material's faded default, and
+  // hover/focus overlays are the opaque hover wash so contrast
+  // never depends on what is underneath.
+  static WidgetStateProperty<Color?> _stateOverlay(Color hover) =>
+      WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.focused)
+            ? hover
+            : null,
+      );
+  static ElevatedButtonThemeData _elevated(Color bg, Color fg, Color disabledBg,
+          Color disabledFg, Color hover) =>
       ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: bg,
           foregroundColor: fg,
+          disabledBackgroundColor: disabledBg,
+          disabledForegroundColor: disabledFg,
           elevation: 0,
           minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           shape: _buttonShape,
           textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ),
+        ).copyWith(overlayColor: _stateOverlay(hover)),
       );
-  static OutlinedButtonThemeData _outlined(Color fg, Color border) =>
+  static OutlinedButtonThemeData _outlined(
+          Color fg, Color border, Color disabledFg, Color hover) =>
       OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: fg,
+          disabledForegroundColor: disabledFg,
           minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           shape: _buttonShape,
           side: BorderSide(color: border),
           textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ),
+        ).copyWith(overlayColor: _stateOverlay(hover)),
       );
-  static TextButtonThemeData _textButton(Color fg) => TextButtonThemeData(
+  static TextButtonThemeData _textButton(
+          Color fg, Color disabledFg, Color hover) =>
+      TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: fg,
+          disabledForegroundColor: disabledFg,
           minimumSize: const Size(0, 48),
           shape: _buttonShape,
           textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ),
+        ).copyWith(overlayColor: _stateOverlay(hover)),
       );
 
   // Icon buttons and list tiles keep a 48px minimum touch target
   // even on desktop (where adaptive density would shrink them),
   // and keyboard focus gets an outline, not colour alone.
-  static IconButtonThemeData _iconButton(Color focus) => IconButtonThemeData(
+  static IconButtonThemeData _iconButton(
+          Color focus, Color fg, Color disabledFg, Color hover) =>
+      IconButtonThemeData(
         style: ButtonStyle(
           minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
           tapTargetSize: MaterialTapTargetSize.padded,
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled) ? disabledFg : fg,
+          ),
+          overlayColor: _stateOverlay(hover),
           side: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.focused)
                 ? BorderSide(color: focus, width: 1.5)
@@ -256,10 +295,16 @@ class AppTheme {
           ),
         ),
       );
-  static ListTileThemeData _listTile(Color primary, Color muted) =>
+  static ListTileThemeData _listTile(
+          Color primary, Color muted, Color selectedBg) =>
       ListTileThemeData(
         minTileHeight: 48,
         iconColor: muted,
+        textColor: primary,
+        // Selected label stays textPrimary (white in dark), not the
+        // accent primary, whose contrast on selectedBg is thinner.
+        selectedColor: primary,
+        selectedTileColor: selectedBg,
         titleTextStyle: TextStyle(
             fontSize: 13.5, fontWeight: FontWeight.w500, color: primary),
         subtitleTextStyle: TextStyle(fontSize: 12, height: 1.3, color: muted),
@@ -279,9 +324,15 @@ class AppTheme {
       visualDensity: VisualDensity.standard,
       materialTapTargetSize: MaterialTapTargetSize.padded,
       focusColor: const Color(0xFFE4EBF3),
-      iconButtonTheme: _iconButton(const Color(0xFF1A283B)),
-      listTileTheme:
-          _listTile(const Color(0xFF1A283B), const Color(0xFF526174)),
+      hoverColor: const Color(0xFFE9EEF4),
+      disabledColor: const Color(0xFF526174),
+      iconButtonTheme: _iconButton(
+          const Color(0xFF1A283B),
+          const Color(0xFF1A283B),
+          const Color(0xFF526174),
+          const Color(0xFFE9EEF4)),
+      listTileTheme: _listTile(const Color(0xFF1A283B), const Color(0xFF526174),
+          const Color(0xFFE4EBF3)),
       expansionTileTheme: _expansionTile,
       primaryColor: const Color(0xFF1A283B),
       scaffoldBackgroundColor: const Color(0xFFF2EFE9),
@@ -303,10 +354,19 @@ class AppTheme {
       ),
       textTheme: _textTheme(const Color(0xFF1A283B), const Color(0xFF526174),
           dark: false),
-      elevatedButtonTheme: _elevated(const Color(0xFF1A283B), Colors.white),
-      outlinedButtonTheme:
-          _outlined(const Color(0xFF1A283B), const Color(0xFFB9C4D2)),
-      textButtonTheme: _textButton(const Color(0xFF1A283B)),
+      elevatedButtonTheme: _elevated(
+          const Color(0xFF1A283B),
+          Colors.white,
+          const Color(0xFFEDE9E0),
+          const Color(0xFF526174),
+          const Color(0xFFE9EEF4)),
+      outlinedButtonTheme: _outlined(
+          const Color(0xFF1A283B),
+          const Color(0xFFB9C4D2),
+          const Color(0xFF526174),
+          const Color(0xFFE9EEF4)),
+      textButtonTheme: _textButton(const Color(0xFF1A283B),
+          const Color(0xFF526174), const Color(0xFFE9EEF4)),
       chipTheme: const ChipThemeData(
         backgroundColor: Color(0xFFF7F5F0),
         selectedColor: Color(0xFFE4EBF3),
@@ -435,8 +495,12 @@ class AppTheme {
       visualDensity: VisualDensity.standard,
       materialTapTargetSize: MaterialTapTargetSize.padded,
       focusColor: const Color(0xFF243A56),
-      iconButtonTheme: _iconButton(const Color(0xFF60A5FA)),
-      listTileTheme: _listTile(Colors.white, const Color(0xFFA8B8CC)),
+      hoverColor: const Color(0xFF1D2D42),
+      disabledColor: const Color(0xFFA8B8CC),
+      iconButtonTheme: _iconButton(const Color(0xFF60A5FA), Colors.white,
+          const Color(0xFFA8B8CC), const Color(0xFF1D2D42)),
+      listTileTheme: _listTile(
+          Colors.white, const Color(0xFFA8B8CC), const Color(0xFF243A56)),
       expansionTileTheme: _expansionTile,
       primaryColor: const Color(0xFF4A6B82),
       scaffoldBackgroundColor: const Color(0xFF0D1521),
@@ -457,9 +521,16 @@ class AppTheme {
         surfaceContainerHigh: Color(0xFF1D2D42),
       ),
       textTheme: _textTheme(Colors.white, const Color(0xFFA8B8CC), dark: true),
-      elevatedButtonTheme: _elevated(const Color(0xFF2563EB), Colors.white),
-      outlinedButtonTheme: _outlined(Colors.white, const Color(0xFF2C405A)),
-      textButtonTheme: _textButton(const Color(0xFF60A5FA)),
+      elevatedButtonTheme: _elevated(
+          const Color(0xFF2563EB),
+          Colors.white,
+          const Color(0xFF1D2D42),
+          const Color(0xFFA8B8CC),
+          const Color(0xFF1D2D42)),
+      outlinedButtonTheme: _outlined(Colors.white, const Color(0xFF2C405A),
+          const Color(0xFFA8B8CC), const Color(0xFF1D2D42)),
+      textButtonTheme: _textButton(const Color(0xFF60A5FA),
+          const Color(0xFFA8B8CC), const Color(0xFF1D2D42)),
       chipTheme: const ChipThemeData(
         backgroundColor: Color(0xFF1D2D42),
         selectedColor: Color(0xFF243A56),

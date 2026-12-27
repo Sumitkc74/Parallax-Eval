@@ -471,6 +471,7 @@ class _ThemeToggleButton extends StatelessWidget {
                 softWrap: true, style: const TextStyle(fontSize: 12.5)),
             style: TextButton.styleFrom(
               foregroundColor: AppThemeColors.textPrimary(context),
+              disabledForegroundColor: AppThemeColors.disabledFg(context),
               padding: const EdgeInsets.symmetric(horizontal: 8),
             ),
             onPressed: toggle,
@@ -507,6 +508,7 @@ class _HelpButton extends StatelessWidget {
             softWrap: true, style: TextStyle(fontSize: 12.5)),
         style: TextButton.styleFrom(
           foregroundColor: AppThemeColors.textPrimary(context),
+          disabledForegroundColor: AppThemeColors.disabledFg(context),
           padding: const EdgeInsets.symmetric(horizontal: 8),
         ),
         onPressed: onPressed,
@@ -703,10 +705,15 @@ class _CollapsedSidebarRailState extends State<CollapsedSidebarRail> {
             child: IconButton(
               focusNode: focusNode,
               iconSize: 20,
+              hoverColor: AppThemeColors.hoverTileBg(context),
+              focusColor: AppThemeColors.selectedTileBg(context),
+              disabledColor: AppThemeColors.disabledFg(context),
               icon: Icon(destination.icon,
-                  color: selected
-                      ? Theme.of(context).colorScheme.primary
-                      : AppThemeColors.textMuted(context)),
+                  color: !widget.enabled
+                      ? AppThemeColors.disabledFg(context)
+                      : selected
+                          ? Theme.of(context).colorScheme.primary
+                          : AppThemeColors.textMuted(context)),
               onPressed: widget.enabled ? activate : null,
             ),
           ),
@@ -812,54 +819,76 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Container(
-                  padding: const EdgeInsets.fromLTRB(16, 18, 8, 18),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
                   decoration: BoxDecoration(
                     color: headerBg,
                     border: Border(bottom: BorderSide(color: dividerColor)),
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const ParallaxLogo(size: 38),
-                      const SizedBox(width: AppSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Parallax-Eval',
-                              softWrap: true,
-                              style: TextStyle(
-                                fontFamily: 'Georgia',
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                height: 1.15,
-                                color: Colors.white,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          const ParallaxLogo(size: 34),
+                          const SizedBox(width: AppSpacing.md),
+                          // Wordmark is always one line: it scales
+                          // down instead of wrapping at the hyphen
+                          // when the collapse button / text scale
+                          // squeeze the header.
+                          const Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                'Parallax-Eval',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  fontFamily: 'Georgia',
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  height: 1.15,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              PublicDemoConfig.enabled
-                                  ? PublicDemoConfig.shortLabel
-                                  : 'Cross-lingual AI safety benchmark',
-                              softWrap: true,
-                              maxLines: 2,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                height: 1.3,
-                                color: Color(0xFFCFD6DF),
-                              ),
+                          ),
+                          // Collapse chevron only: no hamburger here,
+                          // the expanded sidebar is the navigation.
+                          if (widget.onCollapse != null)
+                            IconButton(
+                              icon: const Icon(Icons.keyboard_double_arrow_left,
+                                  size: 20, color: Colors.white),
+                              tooltip: 'Collapse navigation',
+                              // Header is dark in both themes, so
+                              // state washes stay dark (white icon).
+                              hoverColor: const Color(0xFF243A56),
+                              focusColor: const Color(0xFF243A56),
+                              disabledColor: const Color(0xFFA8B8CC),
+                              onPressed: enabled ? widget.onCollapse : null,
                             ),
-                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      // Subtitle spans the full header width below
+                      // the wordmark instead of being squeezed into
+                      // the column beside logo + collapse button.
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Text(
+                          PublicDemoConfig.enabled
+                              ? PublicDemoConfig.shortLabel
+                              : 'Cross-lingual AI safety benchmark',
+                          softWrap: true,
+                          maxLines: 2,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            height: 1.3,
+                            color: Color(0xFFCFD6DF),
+                          ),
                         ),
                       ),
-                      if (widget.onCollapse != null)
-                        IconButton(
-                          icon: const Icon(Icons.keyboard_double_arrow_left,
-                              size: 20, color: Colors.white),
-                          tooltip: 'Collapse navigation',
-                          onPressed: enabled ? widget.onCollapse : null,
-                        ),
                     ],
                   ),
                 ),
@@ -901,7 +930,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                   child: Text(
-                    'Parallax-Eval app ${AppVersion.labelWithReleaseDate}',
+                    'App ${AppVersion.labelWithReleaseDate}',
                     softWrap: true,
                     style: TextStyle(
                       fontSize: 12,
@@ -1004,8 +1033,11 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
             leading: Icon(
               destination.icon,
               size: 20,
-              color:
-                  selected ? Theme.of(context).colorScheme.primary : iconColor,
+              color: !enabled
+                  ? AppThemeColors.disabledFg(context)
+                  : selected
+                      ? Theme.of(context).colorScheme.primary
+                      : iconColor,
             ),
             // Wrap instead of truncating (title and subtitle both
             // get two lines); tooltip carries the full label,
@@ -1021,6 +1053,9 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                   fontSize: 13.5,
                   height: 1.25,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: enabled
+                      ? AppThemeColors.textPrimary(context)
+                      : AppThemeColors.disabledFg(context),
                 ),
               ),
             ),
@@ -1033,11 +1068,14 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                     style: TextStyle(
                       fontSize: 12,
                       height: 1.3,
-                      color: AppThemeColors.textMuted(context),
+                      color: enabled
+                          ? AppThemeColors.textMuted(context)
+                          : AppThemeColors.disabledFg(context),
                     ),
                   ),
             selected: selected,
             selectedTileColor: selectedBg,
+            hoverColor: AppThemeColors.hoverTileBg(context),
             focusColor: selectedBg,
             enabled: enabled,
             onTap: activate,

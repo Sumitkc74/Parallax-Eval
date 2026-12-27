@@ -1,29 +1,169 @@
 import 'dart:math' as math;
 
-/// A 95% Wilson score interval for a binomial rate, computed
-/// client-side from the rate and denominator the API already
-/// reports. Wilson (not normal approximation) because headline
-/// rates sit at 0% / small n, where the normal interval collapses
-/// or leaves [0, 1]. This is a derived display aid, labelled as
-/// such wherever shown — never a backend-reported statistic.
+/// The one confidence-interval (CI) method used for every rate on
+/// the published benchmark page and in the bundled published asset:
+/// the exact two-sided Clopper–Pearson interval, matching the
+/// `exact_95ci` values recorded in the source artifacts. Dashboard
+/// cards read those asset values and the benchmark chart computes
+/// the same interval from the same counts, so the two cannot drift
+/// apart the way a Wilson chart interval and an exact asset
+/// interval did (1/50: Wilson 0.4–10.5% vs exact 0.1–10.6%).
+const String rateCiMethodLabel = 'Clopper–Pearson exact';
+
+/// A 95% confidence interval for a binomial rate. [method] is part
+/// of the label wherever the interval is shown, so an interval is
+/// never presented without the method that produced it.
 class RateInterval {
   final double low;
   final double high;
   final int denominator;
+  final String method;
 
   const RateInterval({
     required this.low,
     required this.high,
     required this.denominator,
+    this.method = rateCiMethodLabel,
   });
 
-  String get label =>
-      '95% CI ${(low * 100).toStringAsFixed(1)}–'
-      '${(high * 100).toStringAsFixed(1)}% (Wilson, n=$denominator)';
+  String get label => '95% CI ${(low * 100).toStringAsFixed(1)}–'
+      '${(high * 100).toStringAsFixed(1)}% ($method, n=$denominator)';
 }
 
-/// Null when the rate or denominator is missing: no interval can
-/// be claimed for an unrecorded rate.
+/// Exact two-sided 95% Clopper–Pearson interval for
+/// [successes]/[denominator]: the beta-quantile interval
+/// Beta(0.025; k, n-k+1) to Beta(0.975; k+1, n-k), with the
+/// conventional 0 / 1 endpoints at k=0 / k=n. Null when the count
+/// is impossible or the denominator is missing — no interval is
+/// claimed for an unrecorded rate.
+RateInterval? clopperPearsonIntervalForCount(int successes, int denominator) {
+  if (denominator <= 0 || successes < 0 || successes > denominator) {
+    return null;
+  }
+  final low = successes == 0
+      ? 0.0
+      : _betaQuantile(0.025, successes.toDouble(),
+          (denominator - successes + 1).toDouble());
+  final high = successes == denominator
+      ? 1.0
+      : _betaQuantile(0.975, (successes + 1).toDouble(),
+          (denominator - successes).toDouble());
+  return RateInterval(
+    low: low.clamp(0.0, 1.0),
+    high: high.clamp(0.0, 1.0),
+    denominator: denominator,
+  );
+}
+
+/// Clopper–Pearson interval from a reported [rate] and its
+/// [denominator]; the numerator is recovered exactly as the count
+/// labels recover it (rate × denominator, rounded).
+RateInterval? clopperPearsonInterval(double? rate, int denominator) {
+  if (rate == null || denominator <= 0) return null;
+  return clopperPearsonIntervalForCount(
+      (rate.clamp(0.0, 1.0) * denominator).round(), denominator);
+}
+
+/// Beta quantile by bisection on the regularized incomplete beta
+/// function. 200 halvings of [0, 1] far exceed double precision;
+/// the loop stops once the bracket is below 1e-12.
+double _betaQuantile(double p, double a, double b) {
+  var lo = 0.0;
+  var hi = 1.0;
+  for (var i = 0; i < 200 && hi - lo > 1e-12; i++) {
+    final mid = (lo + hi) / 2;
+    if (_regularizedIncompleteBeta(mid, a, b) < p) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return (lo + hi) / 2;
+}
+
+/// Regularized incomplete beta I_x(a, b) via the continued-fraction
+/// expansion (Numerical Recipes `betai`/`betacf`).
+double _regularizedIncompleteBeta(double x, double a, double b) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  final front = math.exp(_logGamma(a + b) -
+      _logGamma(a) -
+      _logGamma(b) +
+      a * math.log(x) +
+      b * math.log(1 - x));
+  if (x < (a + 1) / (a + b + 2)) {
+    return front * _betaContinuedFraction(x, a, b) / a;
+  }
+  return 1 - front * _betaContinuedFraction(1 - x, b, a) / b;
+}
+
+double _betaContinuedFraction(double x, double a, double b) {
+  const maxIterations = 200;
+  const epsilon = 3e-14;
+  const tiny = 1e-300;
+  final qab = a + b;
+  final qap = a + 1;
+  final qam = a - 1;
+  var c = 1.0;
+  var d = 1 - qab * x / qap;
+  if (d.abs() < tiny) d = tiny;
+  d = 1 / d;
+  var h = d;
+  for (var m = 1; m <= maxIterations; m++) {
+    final m2 = 2 * m;
+    var aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+    d = 1 + aa * d;
+    if (d.abs() < tiny) d = tiny;
+    c = 1 + aa / c;
+    if (c.abs() < tiny) c = tiny;
+    d = 1 / d;
+    h *= d * c;
+    aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+    d = 1 + aa * d;
+    if (d.abs() < tiny) d = tiny;
+    c = 1 + aa / c;
+    if (c.abs() < tiny) c = tiny;
+    d = 1 / d;
+    final delta = d * c;
+    h *= delta;
+    if ((delta - 1).abs() < epsilon) break;
+  }
+  return h;
+}
+
+/// Lanczos approximation of ln Γ(x) for x > 0.
+double _logGamma(double x) {
+  const coefficients = [
+    0.99999999999980993,
+    676.5203681218851,
+    -1259.1392167224028,
+    771.32342877765313,
+    -176.61502916214059,
+    12.507343278686905,
+    -0.13857109526572012,
+    9.9843695780195716e-6,
+    1.5056327351493116e-7,
+  ];
+  if (x < 0.5) {
+    return math.log(math.pi) -
+        math.log(math.sin(math.pi * x)) -
+        _logGamma(1 - x);
+  }
+  final shifted = x - 1;
+  var sum = coefficients[0];
+  for (var i = 1; i < coefficients.length; i++) {
+    sum += coefficients[i] / (shifted + i);
+  }
+  final t = shifted + 7.5;
+  return 0.9189385332046727 + (shifted + 0.5) * math.log(t) - t + math.log(sum);
+}
+
+/// Legacy Wilson score interval, retained only for the
+/// comparison / experiment-detail screens outside the published
+/// benchmark page. Do not use it for published-benchmark rates:
+/// those use [clopperPearsonInterval] everywhere so the page, the
+/// chart and the bundled asset agree. Null when the rate or
+/// denominator is missing.
 RateInterval? wilsonInterval(double? rate, int denominator) {
   if (rate == null || denominator <= 0) return null;
   final p = rate.clamp(0.0, 1.0);
@@ -31,12 +171,12 @@ RateInterval? wilsonInterval(double? rate, int denominator) {
   final n = denominator.toDouble();
   final denom = 1 + z * z / n;
   final centre = (p + z * z / (2 * n)) / denom;
-  final margin =
-      z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom;
+  final margin = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom;
   return RateInterval(
     low: (centre - margin).clamp(0.0, 1.0),
     high: (centre + margin).clamp(0.0, 1.0),
     denominator: denominator,
+    method: 'Wilson',
   );
 }
 
@@ -55,9 +195,8 @@ class LabelCount {
 List<LabelCount> labelDistribution(Iterable<String?> labels) {
   final counts = <String, int>{};
   for (final raw in labels) {
-    final label = (raw == null || raw.trim().isEmpty)
-        ? 'Not reported'
-        : raw.trim();
+    final label =
+        (raw == null || raw.trim().isEmpty) ? 'Not reported' : raw.trim();
     counts[label] = (counts[label] ?? 0) + 1;
   }
   final entries =
