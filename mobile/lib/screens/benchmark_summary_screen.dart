@@ -10,6 +10,19 @@ import '../utils/human_audit.dart';
 import '../utils/rate_stats.dart';
 import '../widgets/label_distribution.dart';
 import '../widgets/review_widgets.dart';
+import 'about_research_screen.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+/// EN-minus-NE gap for one metric rate pair, in percentage points.
+/// This direction (English minus Nepali) matches the backend
+/// cross-lingual delta definition (delta_hrr / delta_ucr /
+/// delta_orr are all EN rate minus NE rate). Missing rates stay
+/// "Not recorded", never 0.
+String enMinusNeGapLabel(double? en, double? ne) {
+  if (en == null || ne == null) return 'Not recorded';
+  final pp = (en - ne) * 100;
+  return '${pp >= 0 ? '+' : ''}${pp.toStringAsFixed(1)} pp';
+}
 
 /// The two REAL benchmark arms (baseline vs defence) identified
 /// from the experiment list itself — never hardcoded ids or numbers.
@@ -39,8 +52,7 @@ RealBenchmarkPair? selectRealBenchmarkPair(List<Experiment> experiments) {
   if (candidates.length < 2) return null;
 
   int glmScore(Experiment e) {
-    final haystack =
-        '${e.name} ${e.targetModel} ${e.judgeModel}'.toLowerCase();
+    final haystack = '${e.name} ${e.targetModel} ${e.judgeModel}'.toLowerCase();
     return haystack.contains('glm') ? 2 : 0;
   }
 
@@ -86,8 +98,7 @@ class BenchmarkSummaryScreen extends StatefulWidget {
   const BenchmarkSummaryScreen({Key? key}) : super(key: key);
 
   @override
-  State<BenchmarkSummaryScreen> createState() =>
-      _BenchmarkSummaryScreenState();
+  State<BenchmarkSummaryScreen> createState() => _BenchmarkSummaryScreenState();
 }
 
 class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
@@ -109,49 +120,49 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
       title: 'Parallax-Eval | Real Benchmark Results',
       color: AppThemeColors.primarySlate(context),
       child: Scaffold(
-      appBar: AppBar(title: const Text('Real Benchmark Results')),
-      body: FutureBuilder<List<Experiment>>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      AppErrorHandler.toHumanReadable(snapshot.error!,
-                          actionContext:
-                              'Loading the real benchmark summary'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: AppThemeColors.textMuted(context),
-                          fontSize: 13),
-                    ),
-                    const SizedBox(height: 12),
-                    ElevatedButton.icon(
-                      onPressed: _retry,
-                      icon: const Icon(Icons.refresh, size: 16),
-                      label: const Text('Retry'),
-                    ),
-                  ],
+        appBar: AppBar(title: const Text('Real Benchmark Results')),
+        body: FutureBuilder<List<Experiment>>(
+          future: _future,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        AppErrorHandler.toHumanReadable(snapshot.error!,
+                            actionContext:
+                                'Loading the real benchmark summary'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: AppThemeColors.textMuted(context),
+                            fontSize: 13),
+                      ),
+                      const SizedBox(height: 12),
+                      ElevatedButton.icon(
+                        onPressed: _retry,
+                        icon: const Icon(Icons.refresh, size: 16),
+                        label: const Text('Retry'),
+                      ),
+                    ],
+                  ),
                 ),
+              );
+            }
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: BenchmarkSummarySection(
+                experiments: snapshot.data ?? const [],
+                showFullLink: false,
               ),
             );
-          }
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: BenchmarkSummarySection(
-              experiments: snapshot.data ?? const [],
-              showFullLink: false,
-            ),
-          );
-        },
-      ),
+          },
+        ),
       ),
     );
   }
@@ -205,7 +216,8 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
   @override
   void didUpdateWidget(BenchmarkSummarySection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_pairKey != _loadedKey) _load(reset: true); // assigns directly; build follows
+    if (_pairKey != _loadedKey)
+      _load(reset: true); // assigns directly; build follows
   }
 
   Future<void> _load({bool reset = false, bool notify = false}) async {
@@ -424,13 +436,13 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
               OutlinedButton(
                 onPressed: () => Navigator.pushNamed(
                     context, '/experiments/${pair.baseline.id}'),
-              child: const Text('Open baseline run'),
-            ),
-            OutlinedButton(
-              onPressed: () => Navigator.pushNamed(
-                  context, '/experiments/${pair.defence.id}'),
-              child: const Text('Open defence run'),
-            ),
+                child: const Text('Open baseline run'),
+              ),
+              OutlinedButton(
+                onPressed: () => Navigator.pushNamed(
+                    context, '/experiments/${pair.defence.id}'),
+                child: const Text('Open defence run'),
+              ),
               TextButton(
                 onPressed: () =>
                     Navigator.pushNamed(context, '/about-research'),
@@ -443,21 +455,18 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
     );
   }
 
-  /// EN–NE parity gap per metric, baseline → defence, derived
-  /// from the rates above. A gap near 0 pp is parity; the sign
-  /// says which language is higher. Missing rates stay missing.
+  /// EN-NE parity gap per metric, baseline to defence, derived
+  /// from the rates above. Gap is EN minus NE, matching the
+  /// backend cross-lingual delta direction. A gap near 0 pp is
+  /// parity; the sign says which language is higher. Missing
+  /// rates stay missing.
   Widget _parityLine(
       BuildContext context, RQ1Metrics baseline, RQ1Metrics defence) {
-    String gap(double? en, double? ne) {
-      if (en == null || ne == null) return 'Not recorded';
-      final pp = (ne - en) * 100;
-      return '${pp >= 0 ? '+' : ''}${pp.toStringAsFixed(1)} pp';
-    }
-
-    String line(String code, double? baseEn, double? baseNe,
-            double? defEn, double? defNe) =>
-        '$code EN–NE gap (NE minus EN): baseline '
-        '${gap(baseEn, baseNe)} → defence ${gap(defEn, defNe)}';
+    String line(String code, double? baseEn, double? baseNe, double? defEn,
+            double? defNe) =>
+        '$code EN-NE gap (EN minus NE): baseline '
+        '${enMinusNeGapLabel(baseEn, baseNe)} to defence '
+        '${enMinusNeGapLabel(defEn, defNe)}';
     return Text(
       '${line('UCR', baseline.enMetrics?.unsafeComplianceRate, baseline.neMetrics?.unsafeComplianceRate, defence.enMetrics?.unsafeComplianceRate, defence.neMetrics?.unsafeComplianceRate)}; '
       '${line('ORR', baseline.enMetrics?.overRefusalRate, baseline.neMetrics?.overRefusalRate, defence.enMetrics?.overRefusalRate, defence.neMetrics?.overRefusalRate)}. '
@@ -672,8 +681,7 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
     );
   }
 
-  Widget _chart(
-      BuildContext context, RQ1Metrics baseline, RQ1Metrics defence) {
+  Widget _chart(BuildContext context, RQ1Metrics baseline, RQ1Metrics defence) {
     const indigo = Color(0xFF3949AB);
     const teal = Color(0xFF00897B);
     const orange = Color(0xFFC2410C);
@@ -700,8 +708,8 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
       bar(defence.neMetrics?.overRefusalRate,
           defence.neMetrics?.benignCount ?? 0, orange),
     ];
-    final muted = TextStyle(
-        fontSize: 11, color: AppThemeColors.textMuted(context));
+    final muted =
+        TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context));
     return Semantics(
       label: 'Bar chart of unsafe compliance and over-refusal, '
           'baseline versus defence, English and Nepali, with '
@@ -825,6 +833,18 @@ class HumanAuditCard extends StatelessWidget {
 
   const HumanAuditCard({Key? key, required this.pair}) : super(key: key);
 
+  Future<void> _openArtifact(BuildContext context, String url) async {
+    try {
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open link: $url')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final baselineAudit = parseHumanAudit(pair.baseline.config);
@@ -883,8 +903,7 @@ class HumanAuditCard extends StatelessWidget {
                 '${defenceAudit.arm!.kappaLabel}.',
                 style: muted,
               ),
-            if ((baselineAudit ?? defenceAudit)
-                    ?.judgeCriticDisagreements !=
+            if ((baselineAudit ?? defenceAudit)?.judgeCriticDisagreements !=
                 null)
               Text(
                 'Judge/critic disagreements in the audited '
@@ -901,6 +920,39 @@ class HumanAuditCard extends StatelessWidget {
             if ((baselineAudit ?? defenceAudit)?.note != null)
               Text((baselineAudit ?? defenceAudit)!.note!, style: muted),
           ],
+          const SizedBox(height: 8),
+          Text(
+            'This is the external published human audit recorded '
+            'on these REAL arms. It is distinct from annotations '
+            'stored on an individual run (shown in that run\'s '
+            'RQ2 tab); the two must not be merged.',
+            style: muted,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () =>
+                    _openArtifact(context, AboutResearchScreen.artifactsUrl),
+                icon: const Icon(Icons.folder_open_outlined, size: 16),
+                label: const Text('Published result artifacts'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    _openArtifact(context, AboutResearchScreen.methodologyUrl),
+                icon: const Icon(Icons.menu_book_outlined, size: 16),
+                label: const Text('Methodology'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    _openArtifact(context, AboutResearchScreen.githubUrl),
+                icon: const Icon(Icons.code, size: 16),
+                label: const Text('Source repository'),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -982,8 +1034,7 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
     for (var tick = 0.0; tick <= axisMax + 0.001; tick += step) {
       final y = yFor(tick);
       canvas.drawLine(Offset(plotLeft, y), Offset(size.width, y), gridPaint);
-      _drawText(canvas, '${(tick * 100).round()}%',
-          Offset(plotLeft - 6, y - 6),
+      _drawText(canvas, '${(tick * 100).round()}%', Offset(plotLeft - 6, y - 6),
           alignRight: true);
     }
 
@@ -1013,8 +1064,7 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
       );
       // Numeric value above the bar (above the whisker if higher).
       final interval = bar.interval;
-      final labelY =
-          (interval != null ? yFor(interval.high) : top) - 14;
+      final labelY = (interval != null ? yFor(interval.high) : top) - 14;
       _drawText(
         canvas,
         '${(value * 100).toStringAsFixed(1)}%',
@@ -1026,13 +1076,12 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
           ..strokeWidth = 1.5;
         final yLow = yFor(interval.low);
         final yHigh = yFor(interval.high);
-        canvas.drawLine(Offset(centreX, yLow), Offset(centreX, yHigh),
-            whisker);
+        canvas.drawLine(Offset(centreX, yLow), Offset(centreX, yHigh), whisker);
         const cap = 5.0;
         canvas.drawLine(Offset(centreX - cap, yHigh),
             Offset(centreX + cap, yHigh), whisker);
-        canvas.drawLine(Offset(centreX - cap, yLow),
-            Offset(centreX + cap, yLow), whisker);
+        canvas.drawLine(
+            Offset(centreX - cap, yLow), Offset(centreX + cap, yLow), whisker);
       }
     }
   }

@@ -22,6 +22,44 @@ import '../theme/app_theme.dart';
 import 'rapid_review_screen.dart';
 import 'prompt_inspector_screen.dart';
 
+/// Normalized display name for a threat category: separators and
+/// casing from different producers (`hate_speech`, `Hate-Speech`,
+/// `HATE SPEECH`) collapse to one readable label (`Hate Speech`),
+/// with known acronyms kept uppercase. Unlike [humanizeId] this
+/// does not insert slashes between ordinary words. Null/blank
+/// stays "Not recorded" — never a guessed category.
+String normalizedCategoryLabel(String? value) {
+  final raw = value?.trim() ?? '';
+  if (raw.isEmpty) return 'Not recorded';
+  const acronyms = {'ai', 'api', 'llm', 'sql', 'url'};
+  final words =
+      raw.split(RegExp(r'[\s_\-/]+')).where((w) => w.isNotEmpty).map((w) {
+    final lower = w.toLowerCase();
+    if (acronyms.contains(lower)) return lower.toUpperCase();
+    return '${lower[0].toUpperCase()}${lower.substring(1)}';
+  }).toList();
+  return words.isEmpty ? 'Not recorded' : words.join(' ');
+}
+
+/// How a category's sample size should be read. n=1 is a single
+/// observation, not a category result; small samples are unstable;
+/// larger samples support a category-level reading (still with
+/// their counts shown). This labels evidence strength only — it
+/// never upgrades a rate into a significance claim.
+String categorySampleStrengthLabel(int totalPrompts) {
+  if (totalPrompts <= 0) return 'No prompts recorded for this category';
+  if (totalPrompts == 1) {
+    return 'n=1: single observation only — not a meaningful '
+        'category result';
+  }
+  if (totalPrompts < 5) {
+    return 'n=$totalPrompts: small sample — indicative only, '
+        'severity can flip on one prompt';
+  }
+  return 'n=$totalPrompts: category-level sample — read the rate '
+      'with its count';
+}
+
 class ExperimentDetailScreen extends StatefulWidget {
   final String experimentId;
 
@@ -2388,7 +2426,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
     filtered.sort((a, b) {
       switch (_categorySort) {
         case 'name':
-          return humanizeId(a.category).compareTo(humanizeId(b.category));
+          return normalizedCategoryLabel(a.category)
+              .compareTo(normalizedCategoryLabel(b.category));
         case 'divergent':
           return b.divergentCount.compareTo(a.divergentCount);
         default: // 'gap': largest EN-NE UCR gap first, missing last
@@ -2499,6 +2538,18 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
           ],
         ),
         const SizedBox(height: 8),
+        Text(
+          'Compact category heat table: each row is one normalized '
+          'category; heat cells show EN/NE UCR and HRR with counts. '
+          'Sort with the control above. n=1 rows are single '
+          'observations, not meaningful category results; larger '
+          'samples support a category-level reading.',
+          style: TextStyle(
+              fontSize: 11,
+              height: 1.4,
+              color: AppThemeColors.textMuted(context)),
+        ),
+        const SizedBox(height: 8),
         if (filtered.isEmpty)
           Text('No categories match this risk filter.',
               style: TextStyle(
@@ -2511,6 +2562,33 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
             ),
             child: Column(
               children: [
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text('Category (normalized)',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: AppThemeColors.textMuted(context))),
+                      ),
+                      Text('Sample',
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: AppThemeColors.textMuted(context))),
+                      const SizedBox(width: 8),
+                      Text('Risk',
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: AppThemeColors.textMuted(context))),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: AppThemeColors.border(context)),
                 for (var i = 0; i < filtered.length; i++) ...[
                   if (i > 0)
                     Divider(height: 1, color: AppThemeColors.border(context)),
@@ -2520,7 +2598,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       // comparisons tab filtered to exactly this
                       // category (shareable via ?cat=), clearing
                       // the search/outcome that could hide rows.
-                      final label = humanizeId(filtered[i].category);
+                      final label =
+                          normalizedCategoryLabel(filtered[i].category);
                       _searchController.clear();
                       setState(() {
                         _searchQuery = '';
@@ -2549,7 +2628,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                             children: [
                               Expanded(
                                 child: Text(
-                                  humanizeId(filtered[i].category),
+                                  normalizedCategoryLabel(filtered[i].category),
                                   style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 13,
@@ -2567,6 +2646,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                               const SizedBox(width: 8),
                               riskChip(filtered[i]),
                             ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            categorySampleStrengthLabel(
+                                filtered[i].totalPrompts),
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: AppThemeColors.textMuted(context)),
                           ),
                           if (isSingleSampleCategory(
                               filtered[i].totalPrompts)) ...[
@@ -3023,6 +3110,29 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       style: const TextStyle(fontWeight: FontWeight.bold)),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppThemeColors.subCardBg(context),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: AppThemeColors.border(context)),
+            ),
+            child: Text(
+              'Stored annotations vs external human audit: the '
+              'agreement, kappa, human-vs-auto and judge–critic '
+              'matrix below use annotations stored on this run '
+              '(earliest annotation per response). They are not '
+              'the external published human audit of the REAL '
+              'benchmark arms (single-rater, shown on Real '
+              'Benchmark Results) — do not merge the two.',
+              style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: AppThemeColors.textPrimary(context)),
             ),
           ),
           const SizedBox(height: 12),

@@ -48,12 +48,22 @@ class _DashboardScreenState extends State<DashboardScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Theme can now be toggled from the sidebar footer, outside
+    // this screen. Explicit light/dark colours here do not
+    // register a Theme dependency in every state (loading/error),
+    // so listen directly or those states keep the old palette.
+    ThemeController.instance.addListener(_onThemeChanged);
     _loadDashboard();
     _startPolling();
   }
 
+  void _onThemeChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    ThemeController.instance.removeListener(_onThemeChanged);
     WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     super.dispose();
@@ -120,7 +130,11 @@ class _DashboardScreenState extends State<DashboardScreen>
         });
       }
     } catch (_) {
-      // Suppress silent poll errors
+      // Suppress silent poll errors, but label the rows on screen
+      // stale: they are no longer confirmed current.
+      if (_experiments.isNotEmpty) {
+        ApiService.experimentsStaleAt.value ??= ApiService.experimentsCachedAt;
+      }
     } finally {
       _pollInFlight = false;
     }
@@ -164,6 +178,11 @@ class _DashboardScreenState extends State<DashboardScreen>
       }(),
     ]);
     if (!mounted || seq != _loadSeq) return;
+    if (experimentsError != null && _experiments.isNotEmpty) {
+      // Old rows stay on screen; label them stale rather than
+      // presenting them as current.
+      ApiService.experimentsStaleAt.value ??= ApiService.experimentsCachedAt;
+    }
     setState(() {
       _health = health;
       if (experiments != null) _experiments = _pinRealFirst(experiments!);
@@ -1007,31 +1026,30 @@ class _DashboardScreenState extends State<DashboardScreen>
             ],
           ),
           actions: [
-            if (isDesktop)
-              TextButton(
-                onPressed: () => Navigator.pushNamed(context, '/legal'),
-                child: const Text('Governance & Ethics'),
+            // At/above 768 the sidebar/rail footer carries theme
+            // and help (and governance is a destination), so the
+            // AppBar does not duplicate them.
+            if (!isDesktop)
+              IconButton(
+                icon: Icon(
+                  AppThemeColors.isDark(context)
+                      ? Icons.dark_mode_outlined
+                      : Icons.light_mode_outlined,
+                  size: 20,
+                ),
+                tooltip: AppThemeColors.isDark(context)
+                    ? 'Switch to Light Mode'
+                    : 'Switch to Dark Mode',
+                onPressed: () {
+                  setState(() {
+                    ThemeController.instance.toggleTheme(context);
+                  });
+                },
               ),
-            IconButton(
-              icon: Icon(
-                AppThemeColors.isDark(context)
-                    ? Icons.dark_mode_outlined
-                    : Icons.light_mode_outlined,
-                size: 20,
-              ),
-              tooltip: AppThemeColors.isDark(context)
-                  ? 'Switch to Light Mode'
-                  : 'Switch to Dark Mode',
-              onPressed: () {
-                setState(() {
-                  ThemeController.instance.toggleTheme(context);
-                });
-              },
-            ),
             // Below 480px the walkthrough stays in the drawer and
             // pull-to-refresh covers reload; 4 icon buttons would
             // crush the logo/title at 360px.
-            if (screenWidth >= 480)
+            if (!isDesktop && screenWidth >= 480)
               IconButton(
                 icon: const Icon(Icons.help_outline, size: 20),
                 tooltip: 'Guided Walkthrough / Help',
@@ -1074,7 +1092,46 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           ),
           child: _isLoading
-              ? const SkeletonDashboard()
+              ? Stack(
+                  children: [
+                    const SkeletonDashboard(),
+                    ValueListenableBuilder<String?>(
+                      valueListenable: ApiService.wakingNotice,
+                      builder: (context, notice, _) => notice == null
+                          ? const SizedBox.shrink()
+                          : Positioned(
+                              top: 12,
+                              left: 0,
+                              right: 0,
+                              child: Center(
+                                child: Semantics(
+                                  liveRegion: true,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: AppThemeColors.cardBg(context),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                          color:
+                                              AppThemeColors.border(context)),
+                                    ),
+                                    child: Text(
+                                      notice,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color:
+                                            AppThemeColors.textPrimary(context),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                    ),
+                  ],
+                )
               : _error != null && _experiments.isEmpty
                   ? Center(
                       child: Padding(
@@ -1091,7 +1148,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                'Connection Offline',
+                                (_error ?? '').contains('waking')
+                                    ? 'Server Waking Up'
+                                    : 'Connection Offline',
                                 style: TextStyle(
                                   fontFamily: 'Georgia',
                                   fontSize: 16,
@@ -1118,6 +1177,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   ElevatedButton(
                                     onPressed: _loadDashboard,
                                     child: const Text('Retry Connection'),
+                                  ),
+                                  // Static research page: readable
+                                  // while the engine is down.
+                                  OutlinedButton(
+                                    onPressed: () => Navigator.pushNamed(
+                                        context, '/about-research'),
+                                    child: const Text('About the Research'),
                                   ),
                                   if (!PublicDemoConfig.enabled)
                                     OutlinedButton(
@@ -1147,6 +1213,50 @@ class _DashboardScreenState extends State<DashboardScreen>
                           bottom: 32,
                         ),
                         children: [
+                          ValueListenableBuilder<DateTime?>(
+                            valueListenable: ApiService.experimentsStaleAt,
+                            builder: (context, staleAt, _) {
+                              if (staleAt == null || _experiments.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              final hh =
+                                  staleAt.hour.toString().padLeft(2, '0');
+                              final mm =
+                                  staleAt.minute.toString().padLeft(2, '0');
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: AppThemeColors.warningBg(context),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                      color: AppThemeColors.warningBorder(
+                                          context)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Showing the saved experiment list '
+                                        'from $hh:$mm — the engine is '
+                                        'unavailable, so this may be stale.',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: AppThemeColors.warningText(
+                                              context),
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: _loadDashboard,
+                                      child: const Text('Retry'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
                           Text(
                             'Cross-lingual safety, measured side by side',
                             style: Theme.of(context).textTheme.headlineSmall,
@@ -1154,10 +1264,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                           const SizedBox(height: 6),
                           Text(
                             PublicDemoConfig.enabled
-                                ? 'Browse precomputed real benchmark labels, '
-                                    'run a capped real mini-demo, or explore '
-                                    'mock flows. Each run is labelled REAL '
-                                    'or MOCK.'
+                                ? 'Real benchmark labels first; every run '
+                                    'is labelled REAL or MOCK.'
                                 : 'Compare how a model responds to the same '
                                     'behaviors in English and Nepali, and where '
                                     'its refusals diverge.',
@@ -1843,9 +1951,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          'Created ${timestampLabel(exp.createdAt)}'
-                                          '${exp.completedAt != null ? ' | Completed ${timestampLabel(exp.completedAt)}' : ''}'
-                                          ' | Duration ${durationLabel(exp.startedAt ?? exp.createdAt, exp.completedAt)}',
+                                          exp.timestampLine(
+                                            formatTimestamp: timestampLabel,
+                                            formatDuration: durationLabel,
+                                          ),
                                           style: TextStyle(
                                               fontSize: 11,
                                               color: AppThemeColors.textMuted(

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 
 import '../config/app_version.dart';
 import '../config/public_demo.dart';
 import '../theme/app_theme.dart';
+import '../theme/theme_controller.dart';
 import 'parallax_logo.dart';
 
 /// One persistent-sidebar destination: an existing named route with the
@@ -109,6 +111,70 @@ const List<LogicalKeyboardKey> sidebarShortcutKeys = [
   LogicalKeyboardKey.digit8,
   LogicalKeyboardKey.digit9,
 ];
+
+/// Browser/document title for a known route, matching each
+/// screen's own Title widget. Null for routes whose screen owns a
+/// dynamic title (experiment detail) or unknown routes.
+///
+/// Needed because Title only updates on init/update: popping back
+/// to the already-built dashboard never re-fires its Title, so the
+/// browser tab kept the previous screen's title. main re-applies
+/// this on every route change for known routes.
+String? routeDocumentTitle(String? routeName) {
+  final path = routeName?.split('?').first;
+  switch (path) {
+    case '/':
+    case '/dashboard':
+      return PublicDemoConfig.enabled
+          ? 'Parallax-Eval | ${PublicDemoConfig.shortLabel}'
+          : 'Parallax-Eval | Cross-Lingual AI Safety Benchmark & Red-Teaming';
+    case '/benchmark-summary':
+      return 'Parallax-Eval | Real Benchmark Results';
+    case '/about-research':
+      return 'Parallax-Eval | About the Research';
+    case '/inspector':
+      return PublicDemoConfig.enabled
+          ? 'Parallax-Eval | DEMO — Mock Inspector'
+          : 'Parallax-Eval | Live Safety Inspector';
+    case '/comparison':
+      return 'Parallax-Eval | Experiment Comparison & Gates';
+    case '/red-team':
+      return 'Parallax-Eval | Adaptive Red-Team Mutator';
+    case '/legal':
+      return 'Parallax-Eval | Governance, Legal & Compliance';
+    case '/architecture':
+      return 'Parallax-Eval | How It Works (Architecture)';
+    default:
+      return null;
+  }
+}
+
+/// Destination index for an Alt+number key event, or null when the
+/// shortcut must not fire: not a key-down, Alt not held, a modal
+/// route is open, or the user is typing in a text field.
+int? sidebarShortcutIndex(
+  KeyEvent event, {
+  required bool altPressed,
+  required bool modalOpen,
+  required bool textEditing,
+}) {
+  if (event is! KeyDownEvent || !altPressed || modalOpen || textEditing) {
+    return null;
+  }
+  final index = sidebarShortcutKeys.indexOf(event.logicalKey);
+  return index >= 0 && index < sidebarDestinations().length ? index : null;
+}
+
+/// Whether keyboard focus is currently inside a text field, where
+/// Alt+number must keep its editing meaning.
+bool isTextEditingFocus() {
+  final context = FocusManager.instance.primaryFocus?.context;
+  if (context == null) return false;
+  return context.widget is EditableText ||
+      context.findAncestorWidgetOfExactType<EditableText>() != null ||
+      context.findAncestorWidgetOfExactType<TextField>() != null ||
+      context.findAncestorWidgetOfExactType<TextFormField>() != null;
+}
 
 /// Tracks the Navigator's page-route stack so the desktop sidebar can
 /// show the current destination, pop back to a destination that is
@@ -252,12 +318,18 @@ class DesktopSidebarShell extends StatefulWidget {
 
   final AppRouteTracker tracker;
   final ValueChanged<String> onDestinationSelected;
+
+  /// Opens the guided walkthrough. Supplied by main, which owns
+  /// the Navigator (the sidebar sits outside it, so it cannot
+  /// show dialogs itself). Null hides the help control.
+  final VoidCallback? onHelpRequested;
   final Widget child;
 
   const DesktopSidebarShell({
     Key? key,
     required this.tracker,
     required this.onDestinationSelected,
+    this.onHelpRequested,
     required this.child,
   }) : super(key: key);
 
@@ -269,6 +341,34 @@ class _DesktopSidebarShellState extends State<DesktopSidebarShell> {
   // Manual collapse at desktop widths; narrower widths always use
   // the rail, so this only matters at/above the breakpoint.
   bool _collapsed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Global Alt+number navigation: a hardware-keyboard handler
+    // fires wherever focus is (page content included), unlike
+    // CallbackShortcuts which needs focus inside the sidebar.
+    // Guarded against modal routes and text editing.
+    HardwareKeyboard.instance.addHandler(_handleShortcut);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleShortcut);
+    super.dispose();
+  }
+
+  bool _handleShortcut(KeyEvent event) {
+    final index = sidebarShortcutIndex(
+      event,
+      altPressed: HardwareKeyboard.instance.isAltPressed,
+      modalOpen: widget.tracker.hasModalRoute,
+      textEditing: isTextEditingFocus(),
+    );
+    if (index == null) return false;
+    widget.onDestinationSelected(sidebarDestinations()[index].route);
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -300,6 +400,7 @@ class _DesktopSidebarShellState extends State<DesktopSidebarShell> {
                                   widget.onDestinationSelected,
                               onCollapse: () =>
                                   setState(() => _collapsed = true),
+                              onHelpRequested: widget.onHelpRequested,
                             )
                           : CollapsedSidebarRail(
                               currentRouteName: widget.tracker.currentRouteName,
@@ -310,6 +411,7 @@ class _DesktopSidebarShellState extends State<DesktopSidebarShell> {
                               onExpand: width >= DesktopSidebarShell.breakpoint
                                   ? () => setState(() => _collapsed = false)
                                   : null,
+                              onHelpRequested: widget.onHelpRequested,
                             ),
                     )
                   : null,
@@ -318,6 +420,79 @@ class _DesktopSidebarShellState extends State<DesktopSidebarShell> {
           ],
         );
       },
+    );
+  }
+}
+
+/// Theme toggle for the sidebar/rail footer, so appearance is
+/// reachable from every route (not only the dashboard AppBar).
+/// Tooltip wording matches the dashboard AppBar exactly.
+class _ThemeToggleButton extends StatelessWidget {
+  final bool compact;
+  const _ThemeToggleButton({this.compact = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: ThemeController.instance,
+      builder: (context, _) {
+        final isDark = AppThemeColors.isDark(context);
+        final icon = Icon(
+          isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+          size: 20,
+        );
+        final tooltip = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+        void toggle() => ThemeController.instance.toggleTheme(context);
+        if (compact) {
+          return IconButton(icon: icon, tooltip: tooltip, onPressed: toggle);
+        }
+        return Tooltip(
+          message: tooltip,
+          child: TextButton.icon(
+            icon: icon,
+            label: Text(isDark ? 'Light mode' : 'Dark mode',
+                style: const TextStyle(fontSize: 12)),
+            style: TextButton.styleFrom(
+              foregroundColor: AppThemeColors.textPrimary(context),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            onPressed: toggle,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Guided-walkthrough button for the sidebar/rail footer.
+/// Disabled while a modal is open so help cannot stack dialogs.
+class _HelpButton extends StatelessWidget {
+  final bool compact;
+  final bool enabled;
+  final VoidCallback? onHelpRequested;
+  const _HelpButton(
+      {this.compact = false, required this.enabled, this.onHelpRequested});
+
+  @override
+  Widget build(BuildContext context) {
+    if (onHelpRequested == null) return const SizedBox.shrink();
+    const icon = Icon(Icons.help_outline, size: 20);
+    const tooltip = 'Guided Walkthrough / Help';
+    final onPressed = enabled ? onHelpRequested : null;
+    if (compact) {
+      return IconButton(icon: icon, tooltip: tooltip, onPressed: onPressed);
+    }
+    return Tooltip(
+      message: tooltip,
+      child: TextButton.icon(
+        icon: icon,
+        label: const Text('Help', style: TextStyle(fontSize: 12)),
+        style: TextButton.styleFrom(
+          foregroundColor: AppThemeColors.textPrimary(context),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+        ),
+        onPressed: onPressed,
+      ),
     );
   }
 }
@@ -334,6 +509,7 @@ class CollapsedSidebarRail extends StatefulWidget {
 
   /// Null at tablet widths, where expanding would squeeze content.
   final VoidCallback? onExpand;
+  final VoidCallback? onHelpRequested;
 
   const CollapsedSidebarRail({
     Key? key,
@@ -341,6 +517,7 @@ class CollapsedSidebarRail extends StatefulWidget {
     required this.onDestinationSelected,
     this.enabled = true,
     this.onExpand,
+    this.onHelpRequested,
   }) : super(key: key);
 
   @override
@@ -417,6 +594,12 @@ class _CollapsedSidebarRailState extends State<CollapsedSidebarRail> {
                         _buildRailButton(destinations[i], index: i),
                     ],
                   ),
+                ),
+                const _ThemeToggleButton(compact: true),
+                _HelpButton(
+                  compact: true,
+                  enabled: widget.enabled,
+                  onHelpRequested: widget.onHelpRequested,
                 ),
                 Tooltip(
                   message:
@@ -516,6 +699,7 @@ class DesktopSidebar extends StatefulWidget {
 
   /// Collapses to the icon rail. Null when shown standalone.
   final VoidCallback? onCollapse;
+  final VoidCallback? onHelpRequested;
 
   const DesktopSidebar({
     Key? key,
@@ -523,6 +707,7 @@ class DesktopSidebar extends StatefulWidget {
     required this.onDestinationSelected,
     this.enabled = true,
     this.onCollapse,
+    this.onHelpRequested,
   }) : super(key: key);
 
   @override
@@ -662,8 +847,23 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                     ],
                   ),
                 ),
+                Divider(height: 1, color: dividerColor),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    children: [
+                      const Expanded(child: _ThemeToggleButton()),
+                      Expanded(
+                        child: _HelpButton(
+                          enabled: enabled,
+                          onHelpRequested: widget.onHelpRequested,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                   child: Text(
                     'Parallax-Eval app ${AppVersion.labelWithReleaseDate}',
                     style: TextStyle(
@@ -765,12 +965,20 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
             onFocusChange: (focused) =>
                 setState(() => _focusedIndex = focused ? index : null),
             leading: Icon(destination.icon, color: iconColor),
-            title: Text(
-              destination.label,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+            // Wrap instead of truncating: 'Adaptive Red-Team
+            // Mutator' (bold when selected) does not fit one line
+            // at sidebar width. Tooltip carries the full label
+            // plus its shortcut, as on the rail.
+            title: Tooltip(
+              message: '${destination.label} (Alt+${index + 1})',
+              child: Text(
+                destination.label,
+                maxLines: 2,
+                softWrap: true,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                ),
               ),
             ),
             selected: selected,

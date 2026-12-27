@@ -2,12 +2,13 @@ import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'dart:typed_data' show Uint8List;
 
-import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter/foundation.dart' show ValueNotifier, kReleaseMode;
 import 'package:http/http.dart' as http;
 
 import '../config/public_demo.dart';
 import '../models/experiment.dart';
 import '../models/analytics.dart';
+import '../utils/api_resilience.dart';
 
 class ApiService {
   // Configure trusted/private deployments with:
@@ -253,6 +254,9 @@ class ApiService {
       );
     }
     _baseUrl = validateBaseUrl(url);
+    // Cached rows came from the old endpoint; never serve them
+    // as if they came from the new one.
+    clearExperimentsCache();
   }
 
   // Never embed a key in the public demo bundle: even if a builder
@@ -316,8 +320,86 @@ class ApiService {
         if (hasConfiguredApiKey) 'X-API-Key': _apiKey,
       };
 
-  static Future<http.Response> _get(Uri uri, {Map<String, String>? headers}) =>
-      http.get(uri, headers: headers).timeout(_timeout);
+  /// Set while a GET retry is in flight ("Server waking,
+  /// retrying…"); the dashboard shows it over its skeleton so a
+  /// cold start reads as waking, not hung. Null otherwise.
+  static final ValueNotifier<String?> wakingNotice =
+      ValueNotifier<String?>(null);
+
+  /// Fetch time of the cached experiments list currently being
+  /// served stale (engine down after a successful load), or null
+  /// when the list on screen is fresh. The dashboard labels stale
+  /// data with this time; cached data is never shown as fresh.
+  static final ValueNotifier<DateTime?> experimentsStaleAt =
+      ValueNotifier<DateTime?>(null);
+
+  static final StaleCache<List<Experiment>> _experimentsCache =
+      StaleCache<List<Experiment>>();
+
+  /// When the cached experiments list was fetched, if any.
+  static DateTime? get experimentsCachedAt =>
+      _experimentsCache.entry?.fetchedAt;
+
+  static void clearExperimentsCache() {
+    _experimentsCache.clear();
+    experimentsStaleAt.value = null;
+  }
+
+  /// GET with bounded auto-retry (see GetRetryPolicy): idempotent
+  /// reads only, escalating timeouts, capped backoff. Final 5xx /
+  /// transport failures throw a classified [ApiFailure] (waking vs
+  /// unavailable); 4xx responses return for the caller's handling.
+  /// Polling and downloads pass [retry] false.
+  static Future<http.Response> _get(
+    Uri uri, {
+    Map<String, String>? headers,
+    bool retry = true,
+  }) async {
+    if (!retry) {
+      try {
+        final response =
+            await http.get(uri, headers: headers).timeout(_timeout);
+        if (response.statusCode >= 500) {
+          throw classifyFailure(
+              statusCode: response.statusCode, attemptsMade: 1);
+        }
+        return response;
+      } catch (e) {
+        if (e is ApiFailure) rethrow;
+        if (isRetryableTransportError(e)) {
+          throw classifyFailure(error: e, attemptsMade: 1);
+        }
+        rethrow;
+      }
+    }
+    var attempts = 0;
+    try {
+      final response = await withGetRetry<http.Response>(
+        (timeout) {
+          attempts++;
+          return http.get(uri, headers: headers).timeout(timeout);
+        },
+        isRetryableResult: (r) => isRetryableStatus(r.statusCode),
+        onRetry: (_) => wakingNotice.value = serverWakingNotice,
+      );
+      if (response.statusCode >= 500) {
+        throw classifyFailure(
+            statusCode: response.statusCode, attemptsMade: attempts);
+      }
+      return response;
+    } catch (e) {
+      if (e is ApiFailure) rethrow;
+      if (isRetryableTransportError(e)) {
+        throw classifyFailure(error: e, attemptsMade: attempts);
+      }
+      rethrow;
+    } finally {
+      if (attempts > 1) wakingNotice.value = null;
+    }
+  }
+
+  // POST/PUT/DELETE are never auto-retried: they can spend AI
+  // quota or mutate state, so a silent retry could double-run.
   static Future<http.Response> _post(
     Uri uri, {
     Map<String, String>? headers,
@@ -454,19 +536,33 @@ class ApiService {
     throw _fail('Running real mini-demo', response);
   }
 
+  /// Experiments / published benchmark list. The last successful
+  /// list is cached in memory; if the engine later goes down, the
+  /// cached list is served stale (labelled via
+  /// [experimentsStaleAt]) so the research stays readable. With
+  /// no cache the classified failure propagates — nothing is
+  /// fabricated.
   static Future<List<Experiment>> getExperiments() async {
-    final response = await _get(
-      Uri.parse('$baseUrl/experiments'),
-      headers: _headers(),
+    final rows = await _experimentsCache.fetchWithStaleFallback(
+      () async {
+        final response = await _get(
+          Uri.parse('$baseUrl/experiments'),
+          headers: _headers(),
+        );
+        if (response.statusCode == 200) {
+          return List<Experiment>.unmodifiable([
+            for (final e in _decodeList(response))
+              if (e is Map)
+                Experiment.fromJson(e.map((k, v) => MapEntry(k.toString(), v))),
+          ]);
+        }
+        throw _fail('Fetching experiments', response);
+      },
+      onStale: (fetchedAt) => experimentsStaleAt.value = fetchedAt,
+      onFresh: () => experimentsStaleAt.value = null,
     );
-    if (response.statusCode == 200) {
-      return [
-        for (final e in _decodeList(response))
-          if (e is Map)
-            Experiment.fromJson(e.map((k, v) => MapEntry(k.toString(), v))),
-      ];
-    }
-    throw _fail('Fetching experiments', response);
+    // Copy so callers sorting/mutating cannot poison the cache.
+    return List<Experiment>.of(rows);
   }
 
   /// Lightweight progress poll for one experiment.
@@ -474,6 +570,7 @@ class ApiService {
     final response = await _get(
       Uri.parse('$baseUrl/experiments/${Uri.encodeComponent(id)}/status'),
       headers: _headers(),
+      retry: false, // polling: the next tick is the retry
     );
     if (response.statusCode == 200) {
       return ExperimentStatus.fromJson(_decodeMap(response));
@@ -486,6 +583,7 @@ class ApiService {
     final response = await _get(
       Uri.parse('$baseUrl/experiments/status'),
       headers: _headers(),
+      retry: false, // polling: the next tick is the retry
     );
     if (response.statusCode == 200) {
       return [
@@ -768,6 +866,7 @@ class ApiService {
     final response = await _get(
       Uri.parse(getExportCsvUrl(experimentId)),
       headers: _headers(),
+      retry: false, // download: no silent re-download
     );
     if (response.statusCode == 200) {
       return utf8.decode(response.bodyBytes, allowMalformed: true);
@@ -799,6 +898,7 @@ class ApiService {
     final response = await _get(
       Uri.parse(getRedactedExportUrl(experimentId, format)),
       headers: _headers(),
+      retry: false, // download: no silent re-download
     );
     if (response.statusCode == 200) {
       return response.bodyBytes;
@@ -1057,6 +1157,7 @@ class ApiService {
     final response = await _get(
       Uri.parse(getExportDpoUrl(experimentId)),
       headers: _headers(),
+      retry: false, // download: no silent re-download
     );
     if (response.statusCode == 200) {
       return utf8.decode(response.bodyBytes, allowMalformed: true);
@@ -1162,6 +1263,7 @@ class ApiService {
       Uri.parse(
           '$baseUrl/analytics/report/${Uri.encodeComponent(experimentId)}/markdown'),
       headers: _headers(),
+      retry: false, // download: no silent re-download
     );
     if (response.statusCode == 200) {
       return utf8.decode(response.bodyBytes, allowMalformed: true);

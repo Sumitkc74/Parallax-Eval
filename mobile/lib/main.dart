@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'
+    show ApplicationSwitcherDescription, SystemChrome;
 import 'config/public_demo.dart';
 import 'config/url_strategy.dart';
 import 'screens/about_research_screen.dart';
 import 'screens/architecture_screen.dart';
 import 'screens/benchmark_summary_screen.dart';
 import 'screens/comparison_screen.dart';
+import 'screens/create_experiment_dialog.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/experiment_detail_screen.dart';
 import 'screens/legal_compliance_screen.dart';
@@ -17,6 +20,7 @@ import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
 import 'widgets/app_error_boundary.dart';
 import 'widgets/desktop_sidebar.dart';
+import 'widgets/onboarding_modal.dart';
 import 'widgets/public_demo_banner.dart';
 
 void main() {
@@ -61,9 +65,60 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
   final AppRouteTracker _routeTracker = AppRouteTracker();
 
   @override
+  void initState() {
+    super.initState();
+    _routeTracker.addListener(_applyRouteTitle);
+  }
+
+  @override
   void dispose() {
+    _routeTracker.removeListener(_applyRouteTitle);
     _routeTracker.dispose();
     super.dispose();
+  }
+
+  /// Re-apply the browser title for the current known route.
+  /// Screen Title widgets only fire on init/update, so popping
+  /// back to the already-built dashboard left the previous
+  /// screen's title in the tab. Post-frame so a newly pushed
+  /// screen's own Title has already run; unknown/dynamic-title
+  /// routes (experiment detail) are left to their screen.
+  void _applyRouteTitle() {
+    final title = routeDocumentTitle(_routeTracker.currentRouteName);
+    if (title == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // A faster navigation may have superseded this route.
+      if (routeDocumentTitle(_routeTracker.currentRouteName) != title) {
+        return;
+      }
+      SystemChrome.setApplicationSwitcherDescription(
+        ApplicationSwitcherDescription(label: title, primaryColor: 0xFF1A283B),
+      );
+    });
+  }
+
+  /// Guided walkthrough from the sidebar footer (global, every
+  /// route). The sidebar sits outside the Navigator, so the
+  /// dialog is shown from the Navigator's context.
+  void _showHelp() {
+    if (_routeTracker.hasModalRoute) return;
+    final context = _navigatorKey.currentContext;
+    if (context == null) return;
+    OnboardingModal.show(
+      context,
+      onLaunchExperiment: () {
+        final navContext = _navigatorKey.currentContext;
+        if (navContext == null) return;
+        showDialog(
+          context: navContext,
+          barrierDismissible: false,
+          builder: (_) => CreateExperimentDialog(
+            onCreated: () => _navigateToSidebarDestination('/'),
+          ),
+        );
+      },
+      onOpenInspector: () => _navigateToSidebarDestination('/inspector'),
+    );
   }
 
   /// Sidebar navigation: selecting the current destination is a
@@ -115,6 +170,7 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
                       builder: (context) => DesktopSidebarShell(
                         tracker: _routeTracker,
                         onDestinationSelected: _navigateToSidebarDestination,
+                        onHelpRequested: _showHelp,
                         child: child ?? const SizedBox.shrink(),
                       ),
                     ),

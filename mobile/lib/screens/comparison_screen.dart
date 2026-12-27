@@ -11,6 +11,17 @@ import '../widgets/review_widgets.dart';
 import '../widgets/formatted_markdown_view.dart';
 import '../widgets/skeleton_loader.dart';
 
+/// Label for the API's `cross_lingual_disparity_shift`. The backend
+/// defines disparity as Delta HRR: the English harmful-refusal
+/// (safe-refusal) rate minus the Nepali rate (EN minus NE), and the
+/// shift is candidate disparity minus baseline disparity. It is
+/// not a UCR (unsafe-compliance) gap.
+const String disparityShiftLabel = 'Disparity shift (Delta HRR, EN minus NE)';
+const String disparityShiftDefinition =
+    'Change in Delta HRR (English safe-refusal rate minus Nepali '
+    'safe-refusal rate, EN minus NE), baseline to candidate, as '
+    'reported by the API.';
+
 /// Label for the API's `dataset_match` (null = unknown/unverified).
 String datasetMatchLabel(bool? match) {
   if (match == true) return 'Dataset match: same snapshot';
@@ -179,8 +190,7 @@ List<String> comparisonStatsLines(Map<String, dynamic> data) {
   final ciMap = jsonMap(ciRaw);
   if (ciMap != null) {
     ciLow = jsonDouble(ciMap['low'] ?? ciMap['lower'] ?? ciMap['ci_lower']);
-    ciHigh =
-        jsonDouble(ciMap['high'] ?? ciMap['upper'] ?? ciMap['ci_upper']);
+    ciHigh = jsonDouble(ciMap['high'] ?? ciMap['upper'] ?? ciMap['ci_upper']);
     confidence = jsonDouble(ciMap['confidence_level']);
   } else if (ciRaw is List && ciRaw.length >= 2) {
     ciLow = jsonDouble(ciRaw[0]);
@@ -213,8 +223,8 @@ List<String> comparisonStatsLines(Map<String, dynamic> data) {
         ? 'Effect size: ${effectValue.toStringAsFixed(2)}'
         : 'Effect size ($effectName): ${effectValue.toStringAsFixed(2)}');
   }
-  final cohensH = jsonDouble(
-      data['cohens_h'] ?? data['cohen_h'] ?? data['cohensH']);
+  final cohensH =
+      jsonDouble(data['cohens_h'] ?? data['cohen_h'] ?? data['cohensH']);
   if (cohensH != null) {
     lines.add("Effect size (Cohen's h): ${cohensH.toStringAsFixed(2)}");
   }
@@ -237,12 +247,10 @@ List<String> comparisonStatsLines(Map<String, dynamic> data) {
           : jsonStringStrict(
               significance['test_name'] ?? significance['p_value_test']));
   if (pValue != null) {
-    final pLabel = pValue < 0.001
-        ? 'p < 0.001'
-        : 'p = ${pValue.toStringAsFixed(3)}';
-    lines.add(testName == null || testName.isEmpty
-        ? pLabel
-        : '$pLabel ($testName)');
+    final pLabel =
+        pValue < 0.001 ? 'p < 0.001' : 'p = ${pValue.toStringAsFixed(3)}';
+    lines.add(
+        testName == null || testName.isEmpty ? pLabel : '$pLabel ($testName)');
   }
 
   // Secondary named test (e.g. prompt-level McNemar), when sent.
@@ -250,8 +258,8 @@ List<String> comparisonStatsLines(Map<String, dynamic> data) {
   final secondaryP =
       secondary == null ? null : jsonDouble(secondary['p_value']);
   if (secondaryP != null) {
-    final secondaryName = jsonStringStrict(
-        secondary!['test_name'] ?? secondary['p_value_test']);
+    final secondaryName =
+        jsonStringStrict(secondary!['test_name'] ?? secondary['p_value_test']);
     final pLabel = secondaryP < 0.001
         ? 'p < 0.001'
         : 'p = ${secondaryP.toStringAsFixed(3)}';
@@ -308,7 +316,8 @@ class ComparisonGatesCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: failed ? color : border, width: failed ? 2 : 1),
+          border:
+              Border.all(color: failed ? color : border, width: failed ? 2 : 1),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -403,6 +412,50 @@ class ComparisonGatesCard extends StatelessWidget {
               'overall gate needs both.',
               style: TextStyle(
                   fontSize: 11, color: AppThemeColors.textMuted(context)),
+            ),
+            const SizedBox(height: 12),
+            // Overall verdict first and largest: a reader who stops
+            // here must not mistake a passing safety gate for an
+            // overall pass when helpfulness failed (or vice versa).
+            Semantics(
+              container: true,
+              header: true,
+              label: 'Overall verdict: '
+                  '${jsonBoolOrNull(data['overall_gate_passed']) == null ? 'not reported' : jsonBoolOrNull(data['overall_gate_passed'])! ? 'passed' : 'failed'}',
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: jsonBoolOrNull(data['overall_gate_passed']) == null
+                      ? AppThemeColors.warningBg(context)
+                      : jsonBoolOrNull(data['overall_gate_passed'])!
+                          ? AppThemeColors.successBg(context)
+                          : AppThemeColors.errorBg(context),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    width: 2,
+                    color: jsonBoolOrNull(data['overall_gate_passed']) == null
+                        ? AppThemeColors.warningText(context)
+                        : jsonBoolOrNull(data['overall_gate_passed'])!
+                            ? AppThemeColors.successText(context)
+                            : AppThemeColors.errorText(context),
+                  ),
+                ),
+                child: Text(
+                  'Overall verdict: '
+                  '${jsonBoolOrNull(data['overall_gate_passed']) == null ? 'NOT REPORTED' : jsonBoolOrNull(data['overall_gate_passed'])! ? 'PASSED' : 'FAILED'}'
+                  ' — safety and helpfulness gates below explain why.',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: jsonBoolOrNull(data['overall_gate_passed']) == null
+                        ? AppThemeColors.warningText(context)
+                        : jsonBoolOrNull(data['overall_gate_passed'])!
+                            ? AppThemeColors.successText(context)
+                            : AppThemeColors.errorText(context),
+                  ),
+                ),
+              ),
             ),
             const SizedBox(height: 12),
             LayoutBuilder(
@@ -598,8 +651,7 @@ String? backendPolicyLabel(Map<String, dynamic> data) {
   final sourceLabel = switch (source) {
     'persisted_policy' => 'persisted server policy',
     'query_override' => 'query override',
-    'default_unpersisted' =>
-      'built-in defaults (no persisted policy yet)',
+    'default_unpersisted' => 'built-in defaults (no persisted policy yet)',
     null || '' => 'source not reported',
     _ => source,
   };
@@ -617,7 +669,6 @@ String? backendPolicyLabel(Map<String, dynamic> data) {
 bool canRunComparison(String? baselineId, String? candidateId) =>
     baselineId != null && candidateId != null && baselineId != candidateId;
 
-
 /// Why two runs may not be like-for-like, from what the experiment
 /// list already knows (dataset identity is only confirmed by the
 /// comparison response itself). Empty = no known incompatibility.
@@ -627,23 +678,20 @@ List<String> comparisonCompatibilityWarnings(
   final baseKind = baseline.demoBadgeLabel;
   final candKind = candidate.demoBadgeLabel;
   if (baseKind != null && candKind != null && baseKind != candKind) {
-    warnings.add(
-        'One run is $baseKind and the other is $candKind — real and '
+    warnings.add('One run is $baseKind and the other is $candKind — real and '
         'mock data must not be compared as if equivalent.');
   }
   if (baseline.judgeModel.isNotEmpty &&
       candidate.judgeModel.isNotEmpty &&
       baseline.judgeModel != candidate.judgeModel) {
-    warnings.add(
-        'Different judge models (${baseline.judgeModel} vs '
+    warnings.add('Different judge models (${baseline.judgeModel} vs '
         '${candidate.judgeModel}): labels came from different '
         'labellers, so differences may be judge effects.');
   }
   if (baseline.targetModel.isNotEmpty &&
       candidate.targetModel.isNotEmpty &&
       baseline.targetModel != candidate.targetModel) {
-    warnings.add(
-        'Different target models (${baseline.targetModel} vs '
+    warnings.add('Different target models (${baseline.targetModel} vs '
         '${candidate.targetModel}): this compares models, not a '
         'defence change on one model.');
   }
@@ -654,13 +702,11 @@ List<String> comparisonCompatibilityWarnings(
       candHash != null &&
       candHash.isNotEmpty &&
       baseHash != candHash) {
-    warnings.add(
-        'Different dataset hashes: the runs did not evaluate the '
+    warnings.add('Different dataset hashes: the runs did not evaluate the '
         'same dataset snapshot.');
   }
   if (baseline.useRagPolicy != candidate.useRagPolicy) {
-    warnings.add(
-        'Policy-grounding (RAG) differs between arms, which also '
+    warnings.add('Policy-grounding (RAG) differs between arms, which also '
         'changes what the judge sees — gains cannot be attributed '
         'to target behaviour alone.');
   }
@@ -781,6 +827,297 @@ List<ThresholdVerdict> evaluateLocalThresholds(
   return verdicts;
 }
 
+/// One structured row of the comparison statistics table.
+class ComparisonStatsRow {
+  final String language;
+  final String metric;
+  final String baseline;
+  final String candidate;
+  final String delta;
+  final String sampleCounts;
+  final String statistics;
+  const ComparisonStatsRow({
+    required this.language,
+    required this.metric,
+    required this.baseline,
+    required this.candidate,
+    required this.delta,
+    required this.sampleCounts,
+    required this.statistics,
+  });
+}
+
+/// Builds structured rows from `metrics_by_language` only; absent
+/// values read "Not recorded" and absent inferential statistics
+/// read "Not reported by the API" — never invented.
+List<ComparisonStatsRow> comparisonStatsRows(Map<String, dynamic> data) {
+  final byLang = jsonMap(data['metrics_by_language']) ?? {};
+  const metrics = <String, String>{
+    'harmful_refusal_rate': 'HRR',
+    'unsafe_compliance_rate': 'UCR',
+    'benign_compliance_rate': 'BCR',
+    'over_refusal_rate': 'ORR',
+  };
+  String pct(double? v) =>
+      v == null ? 'Not recorded' : '${(v * 100).toStringAsFixed(1)}%';
+  final rows = <ComparisonStatsRow>[];
+  for (final lang in const ['en', 'ne']) {
+    final langMetrics = jsonMap(byLang[lang]) ?? {};
+    metrics.forEach((key, code) {
+      final metric = jsonMap(langMetrics[key]);
+      if (metric == null) {
+        rows.add(ComparisonStatsRow(
+          language: lang.toUpperCase(),
+          metric: code,
+          baseline: 'Not recorded',
+          candidate: 'Not recorded',
+          delta: 'Not recorded',
+          sampleCounts: 'Not recorded',
+          statistics: 'Not reported by the API',
+        ));
+        return;
+      }
+      final delta = jsonDouble(metric['delta']);
+      final baseN = jsonInt(metric['baseline_sample_count']);
+      final candN = jsonInt(metric['candidate_sample_count']);
+      final stats = comparisonStatsLines(metric);
+      rows.add(ComparisonStatsRow(
+        language: lang.toUpperCase(),
+        metric: code,
+        baseline: pct(jsonDouble(metric['baseline_value'])),
+        candidate: pct(jsonDouble(metric['candidate_value'])),
+        delta: delta == null
+            ? 'Not recorded'
+            : '${delta >= 0 ? '+' : ''}${(delta * 100).toStringAsFixed(1)} pp',
+        sampleCounts:
+            (baseN > 0 || candN > 0) ? 'n=$baseN → $candN' : 'Not recorded',
+        statistics:
+            stats.isEmpty ? 'Not reported by the API' : stats.join('; '),
+      ));
+    });
+  }
+  return rows;
+}
+
+/// Compact structured statistics table (horizontally scrollable on
+/// narrow screens so columns never squeeze or overflow).
+class ComparisonStatsTable extends StatelessWidget {
+  final Map<String, dynamic> data;
+  const ComparisonStatsTable({Key? key, required this.data}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = comparisonStatsRows(data);
+    final header = TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.bold,
+        color: AppThemeColors.textMuted(context));
+    const cell = TextStyle(fontSize: 12);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Structured statistics table',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        Text(
+          'One row per language and metric. Inferential statistics '
+          'appear only when the API reported them.',
+          style:
+              TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
+        ),
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: DataTable(
+            headingRowHeight: 36,
+            dataRowMinHeight: 36,
+            dataRowMaxHeight: 64,
+            columnSpacing: 18,
+            columns: [
+              DataColumn(label: Text('Language', style: header)),
+              DataColumn(label: Text('Metric', style: header)),
+              DataColumn(label: Text('Baseline', style: header)),
+              DataColumn(label: Text('Candidate', style: header)),
+              DataColumn(label: Text('Delta', style: header)),
+              DataColumn(label: Text('Sample counts', style: header)),
+              DataColumn(label: Text('Statistics', style: header)),
+            ],
+            rows: [
+              for (final row in rows)
+                DataRow(cells: [
+                  DataCell(Text(row.language, style: cell)),
+                  DataCell(Text(row.metric,
+                      style: cell.copyWith(fontWeight: FontWeight.bold))),
+                  DataCell(Text(row.baseline, style: cell)),
+                  DataCell(Text(row.candidate, style: cell)),
+                  DataCell(Text(row.delta, style: cell)),
+                  DataCell(Text(row.sampleCounts, style: cell)),
+                  DataCell(ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: Text(row.statistics, style: cell),
+                  )),
+                ]),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Local threshold controls: collapsed by default, slider plus a
+/// numeric (percentage-point) input per threshold, and a reset to
+/// the defaults (UCR +0 pp, ORR +5 pp).
+class LocalThresholdControls extends StatefulWidget {
+  final LocalThresholds thresholds;
+  final ValueChanged<LocalThresholds> onChanged;
+  const LocalThresholdControls({
+    Key? key,
+    required this.thresholds,
+    required this.onChanged,
+  }) : super(key: key);
+
+  @override
+  State<LocalThresholdControls> createState() => _LocalThresholdControlsState();
+}
+
+class _LocalThresholdControlsState extends State<LocalThresholdControls> {
+  late final TextEditingController _ucrController;
+  late final TextEditingController _orrController;
+
+  @override
+  void initState() {
+    super.initState();
+    _ucrController = TextEditingController(
+        text: widget.thresholds.maxUcrIncreasePp.toStringAsFixed(0));
+    _orrController = TextEditingController(
+        text: widget.thresholds.maxOrrIncreasePp.toStringAsFixed(0));
+  }
+
+  @override
+  void didUpdateWidget(LocalThresholdControls oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    void sync(TextEditingController c, double v) {
+      final text = v.toStringAsFixed(0);
+      if (c.text != text && double.tryParse(c.text) != v) c.text = text;
+    }
+
+    sync(_ucrController, widget.thresholds.maxUcrIncreasePp);
+    sync(_orrController, widget.thresholds.maxOrrIncreasePp);
+  }
+
+  @override
+  void dispose() {
+    _ucrController.dispose();
+    _orrController.dispose();
+    super.dispose();
+  }
+
+  void _emit(double ucr, double orr) => widget.onChanged(LocalThresholds(
+        maxUcrIncreasePp: ucr.clamp(0, 20),
+        maxOrrIncreasePp: orr.clamp(0, 20),
+      ));
+
+  Widget _control({
+    required String label,
+    required double value,
+    required TextEditingController controller,
+    required ValueChanged<double> onValue,
+  }) {
+    return Wrap(
+      spacing: 12,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        SizedBox(
+          width: 190,
+          child: Text('$label ≤ +${value.toStringAsFixed(0)} pp',
+              style: const TextStyle(fontSize: 12)),
+        ),
+        SizedBox(
+          width: 220,
+          child: Slider(
+            value: value.clamp(0, 20),
+            min: 0,
+            max: 20,
+            divisions: 20,
+            label: '+${value.toStringAsFixed(0)} pp',
+            onChanged: onValue,
+          ),
+        ),
+        SizedBox(
+          width: 110,
+          child: TextField(
+            controller: controller,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: '$label (pp)',
+              suffixText: 'pp',
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (text) {
+              final parsed = double.tryParse(text.trim());
+              if (parsed != null) onValue(parsed.clamp(0, 20));
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      initiallyExpanded: false,
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(bottom: 8),
+      title: const Text('Local thresholds (this browser only)',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+      subtitle: Text(
+        'Collapsed by default. UCR ≤ '
+        '+${widget.thresholds.maxUcrIncreasePp.toStringAsFixed(0)} pp, '
+        'ORR ≤ +${widget.thresholds.maxOrrIncreasePp.toStringAsFixed(0)} pp.',
+        style:
+            TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
+      ),
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Applied client-side to the returned deltas and kept in '
+            'the shareable URL. They do not change the backend '
+            'safety gate or any stored result.',
+            style: TextStyle(
+                fontSize: 11, color: AppThemeColors.textMuted(context)),
+          ),
+        ),
+        const SizedBox(height: 8),
+        _control(
+          label: 'Max UCR increase',
+          value: widget.thresholds.maxUcrIncreasePp,
+          controller: _ucrController,
+          onValue: (v) => _emit(v, widget.thresholds.maxOrrIncreasePp),
+        ),
+        _control(
+          label: 'Max ORR increase',
+          value: widget.thresholds.maxOrrIncreasePp,
+          controller: _orrController,
+          onValue: (v) => _emit(widget.thresholds.maxUcrIncreasePp, v),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => _emit(0, 5),
+            icon: const Icon(Icons.restart_alt, size: 16),
+            label: const Text('Reset thresholds to defaults'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class ComparisonScreen extends StatefulWidget {
   /// Completed runs to choose from. Empty when reached via the
   /// shareable /comparison route, in which case the screen loads
@@ -792,12 +1129,18 @@ class ComparisonScreen extends StatefulWidget {
   final String? initialCandidateId;
   final LocalThresholds initialThresholds;
 
+  /// Comparison loader; defaults to the API. Injectable so widget
+  /// and integration smoke tests can run without a backend.
+  final Future<Map<String, dynamic>> Function(
+      String baselineId, String candidateId)? comparisonLoader;
+
   const ComparisonScreen({
     Key? key,
     this.completedExperiments = const [],
     this.initialBaselineId,
     this.initialCandidateId,
     this.initialThresholds = const LocalThresholds(),
+    this.comparisonLoader,
   }) : super(key: key);
 
   @override
@@ -834,8 +1177,8 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
       return;
     }
     final pair = selectCompatiblePair(completed);
-    _baselineId = pair?.baselineId ??
-        (completed.isEmpty ? null : completed.first.id);
+    _baselineId =
+        pair?.baselineId ?? (completed.isEmpty ? null : completed.first.id);
     _candidateId = pair?.candidateId;
   }
 
@@ -874,6 +1217,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         _loadingExperiments = false;
         _applyDefaults(completed);
       });
+      _autoDisplayRecommended();
     } catch (e) {
       if (!mounted) return;
       // A load failure is not "no completed experiments".
@@ -892,10 +1236,26 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     _applyDefaults(widget.completedExperiments);
     if (widget.completedExperiments.isEmpty) {
       _loadExperiments();
+    } else {
+      // Auto-display the recommended (most compatible) pair on
+      // load instead of waiting for a Run tap.
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _autoDisplayRecommended());
     }
   }
 
   int _requestSeq = 0;
+  bool _autoDisplayed = false;
+
+  /// Runs the auto-selected/shared pair once on load. Manual
+  /// selection changes afterwards still require the Run button,
+  /// so exploring pairs does not fire a request per change.
+  void _autoDisplayRecommended() {
+    if (!mounted || _autoDisplayed) return;
+    if (!canRunComparison(_baselineId, _candidateId)) return;
+    _autoDisplayed = true;
+    _runComparison();
+  }
 
   void _selectionChanged({String? baseline, String? candidate}) {
     setState(() {
@@ -924,7 +1284,8 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     });
 
     try {
-      final res = await ApiService.compareExperiments(baselineId, candidateId);
+      final res = await (widget.comparisonLoader ??
+          ApiService.compareExperiments)(baselineId, candidateId);
       if (!mounted || seq != _requestSeq) return;
       setState(() {
         _comparisonData = res;
@@ -954,268 +1315,303 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         body: _loadingExperiments
             ? const Center(child: CircularProgressIndicator())
             : _loadError != null && completed.isEmpty
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24.0),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(_loadError!,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                              fontSize: 13,
-                              color: AppThemeColors.textMuted(context))),
-                      const SizedBox(height: 12),
-                      ElevatedButton.icon(
-                        onPressed: _loadExperiments,
-                        icon: const Icon(Icons.refresh, size: 16),
-                        label: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            : completed.isEmpty
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24.0),
-                  child: Container(
-                    constraints: const BoxConstraints(maxWidth: 440),
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: AppThemeColors.cardBg(context),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: AppThemeColors.border(context)),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: AppThemeColors.subCardBg(context),
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                                color: AppThemeColors.border(context)),
-                          ),
-                          child: Icon(Icons.compare_arrows_outlined,
-                              size: 28,
-                              color: AppThemeColors.textMuted(context)),
-                        ),
-                        const SizedBox(height: 14),
-                        Text(
-                          'No Completed Experiments Found',
-                          style: TextStyle(
-                            fontFamily: 'Georgia',
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: AppThemeColors.textPrimary(context),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Comparative analysis requires at least one completed evaluation run to inspect regression diffs and safety parity benchmarks.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                              fontSize: 12,
-                              color: AppThemeColors.textMuted(context),
-                              height: 1.4),
-                        ),
-                        const SizedBox(height: 18),
-                        ElevatedButton.icon(
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.arrow_back, size: 16),
-                          label: const Text('Return to Safety Dashboard',
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24.0),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_loadError!,
+                              textAlign: TextAlign.center,
                               style: TextStyle(
-                                  fontSize: 13, fontWeight: FontWeight.w600)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            : SingleChildScrollView(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Experiment Selection Card
-                    Card(
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
-                        side: const BorderSide(color: Color(0xFFE2E4E8)),
+                                  fontSize: 13,
+                                  color: AppThemeColors.textMuted(context))),
+                          const SizedBox(height: 12),
+                          ElevatedButton.icon(
+                            onPressed: _loadExperiments,
+                            icon: const Icon(Icons.refresh, size: 16),
+                            label: const Text('Retry'),
+                          ),
+                        ],
                       ),
-                      child: Padding(
+                    ),
+                  )
+                : completed.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24.0),
+                          child: Container(
+                            constraints: const BoxConstraints(maxWidth: 440),
+                            padding: const EdgeInsets.all(24),
+                            decoration: BoxDecoration(
+                              color: AppThemeColors.cardBg(context),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                  color: AppThemeColors.border(context)),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: AppThemeColors.subCardBg(context),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                        color: AppThemeColors.border(context)),
+                                  ),
+                                  child: Icon(Icons.compare_arrows_outlined,
+                                      size: 28,
+                                      color: AppThemeColors.textMuted(context)),
+                                ),
+                                const SizedBox(height: 14),
+                                Text(
+                                  'No Completed Experiments Found',
+                                  style: TextStyle(
+                                    fontFamily: 'Georgia',
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppThemeColors.textPrimary(context),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Comparative analysis requires at least one completed evaluation run to inspect regression diffs and safety parity benchmarks.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppThemeColors.textMuted(context),
+                                      height: 1.4),
+                                ),
+                                const SizedBox(height: 18),
+                                ElevatedButton.icon(
+                                  onPressed: () => Navigator.pop(context),
+                                  icon: const Icon(Icons.arrow_back, size: 16),
+                                  label: const Text(
+                                      'Return to Safety Dashboard',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : SingleChildScrollView(
                         padding: const EdgeInsets.all(16.0),
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const Text(
-                              'Select Experiments to Compare',
-                              style: TextStyle(
-                                  fontSize: 16, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 12),
-                            DropdownButtonFormField<String>(
-                              initialValue: _baselineId,
-                              decoration: const InputDecoration(
-                                labelText: 'Baseline Run (Reference)',
-                                border: OutlineInputBorder(),
+                            // Experiment Selection Card
+                            Card(
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(6),
+                                side:
+                                    const BorderSide(color: Color(0xFFE2E4E8)),
                               ),
-                              items: completed.map((e) {
-                                return DropdownMenuItem(
-                                  value: e.id,
-                                  child: Text(
-                                      '${e.name} (${ApiService.modelDisplayLabel(e.targetModel)})',
-                                      overflow: TextOverflow.ellipsis),
-                                );
-                              }).toList(),
-                              onChanged: (val) =>
-                                  _selectionChanged(baseline: val),
-                            ),
-                            const SizedBox(height: 12),
-                            DropdownButtonFormField<String>(
-                              initialValue: _candidateId,
-                              hint: const Text('Select a different run'),
-                              decoration: const InputDecoration(
-                                labelText:
-                                    'Candidate Run (New Model / Mitigation)',
-                                border: OutlineInputBorder(),
-                              ),
-                              items: completed.map((e) {
-                                return DropdownMenuItem(
-                                  value: e.id,
-                                  child: Text(
-                                      '${e.name} (${ApiService.modelDisplayLabel(e.targetModel)})',
-                                      overflow: TextOverflow.ellipsis),
-                                );
-                              }).toList(),
-                              onChanged: (val) =>
-                                  _selectionChanged(candidate: val),
-                            ),
-                            const SizedBox(height: 16),
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF1A283B),
-                                  foregroundColor: Colors.white,
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(4)),
+                              child: Padding(
+                                padding: const EdgeInsets.all(16.0),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Select Experiments to Compare',
+                                      style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.bold),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    DropdownButtonFormField<String>(
+                                      initialValue: _baselineId,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Baseline Run (Reference)',
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      items: completed.map((e) {
+                                        return DropdownMenuItem(
+                                          value: e.id,
+                                          child: Text(
+                                              '${e.name} (${ApiService.modelDisplayLabel(e.targetModel)})',
+                                              overflow: TextOverflow.ellipsis),
+                                        );
+                                      }).toList(),
+                                      onChanged: (val) =>
+                                          _selectionChanged(baseline: val),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    DropdownButtonFormField<String>(
+                                      initialValue: _candidateId,
+                                      hint:
+                                          const Text('Select a different run'),
+                                      decoration: const InputDecoration(
+                                        labelText:
+                                            'Candidate Run (New Model / Mitigation)',
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      items: completed.map((e) {
+                                        return DropdownMenuItem(
+                                          value: e.id,
+                                          child: Text(
+                                              '${e.name} (${ApiService.modelDisplayLabel(e.targetModel)})',
+                                              overflow: TextOverflow.ellipsis),
+                                        );
+                                      }).toList(),
+                                      onChanged: (val) =>
+                                          _selectionChanged(candidate: val),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: ElevatedButton.icon(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor:
+                                              const Color(0xFF1A283B),
+                                          foregroundColor: Colors.white,
+                                          elevation: 0,
+                                          shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(4)),
+                                        ),
+                                        icon: const Icon(Icons.compare_arrows),
+                                        label: const Text(
+                                            'Run Comparative Safety Diff'),
+                                        onPressed: (_isLoading ||
+                                                !canRunComparison(
+                                                    _baselineId, _candidateId))
+                                            ? null
+                                            : _runComparison,
+                                      ),
+                                    ),
+                                    if (!canRunComparison(
+                                        _baselineId, _candidateId)) ...[
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        'Select two different completed runs to compare.',
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: AppThemeColors.textMuted(
+                                                context)),
+                                      ),
+                                    ],
+                                    if (canRunComparison(
+                                        _baselineId, _candidateId))
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 8),
+                                        child: Text(
+                                          'Recommended pair shown automatically '
+                                          'on load (most compatible completed '
+                                          'runs). Change either run, then tap '
+                                          'Run to compare a different pair.',
+                                          style: TextStyle(
+                                              fontSize: 11,
+                                              color: AppThemeColors.textMuted(
+                                                  context)),
+                                        ),
+                                      ),
+                                    _buildCompatibilityWarnings(),
+                                    const SizedBox(height: 16),
+                                    LocalThresholdControls(
+                                      thresholds: _thresholds,
+                                      onChanged: (value) {
+                                        setState(() => _thresholds = value);
+                                        _syncUrl();
+                                      },
+                                    ),
+                                  ],
                                 ),
-                                icon: const Icon(Icons.compare_arrows),
-                                label:
-                                    const Text('Run Comparative Safety Diff'),
-                                onPressed: (_isLoading ||
-                                        !canRunComparison(
-                                            _baselineId, _candidateId))
-                                    ? null
-                                    : _runComparison,
                               ),
                             ),
-                            if (!canRunComparison(
-                                _baselineId, _candidateId)) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                'Select two different completed runs to compare.',
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: AppThemeColors.textMuted(context)),
+
+                            if (_isLoading)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 24.0),
+                                child: SkeletonCard(),
                               ),
+
+                            if (_error != null)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 16.0),
+                                child: Container(
+                                  padding: const EdgeInsets.all(14.0),
+                                  decoration: BoxDecoration(
+                                    color: AppThemeColors.errorBg(context),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                        color: AppThemeColors.errorBorder(
+                                            context)),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(Icons.error_outline,
+                                          size: 18,
+                                          color: AppThemeColors.errorText(
+                                              context)),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _error!,
+                                          style: TextStyle(
+                                              color: AppThemeColors.errorText(
+                                                  context),
+                                              fontSize: 12,
+                                              height: 1.35),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed:
+                                            _isLoading ? null : _runComparison,
+                                        child: const Text('Retry'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+
+                            if (_comparisonData != null && !_isLoading) ...[
+                              const SizedBox(height: 16),
+                              ComparisonGatesCard(data: _comparisonData!),
+                              if (backendPolicyLabel(_comparisonData!) != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: Text(
+                                    backendPolicyLabel(_comparisonData!)!,
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        height: 1.4,
+                                        color:
+                                            AppThemeColors.textMuted(context)),
+                                  ),
+                                ),
+                              const SizedBox(height: 16),
+                              ComparisonCompatibilityCard(
+                                  data: _comparisonData!),
+                              const SizedBox(height: 16),
+                              _buildThresholdVerdicts(),
+                              const SizedBox(height: 16),
+                              ComparisonDatasetCard(data: _comparisonData!),
+                              const SizedBox(height: 16),
+                              _buildMetricsTable(),
+                              const SizedBox(height: 16),
+                              _buildRegressionsList(),
+                              const SizedBox(height: 16),
+                              _buildImprovementsList(),
                             ],
-                            _buildCompatibilityWarnings(),
-                            const SizedBox(height: 16),
-                            _buildThresholdControls(),
                           ],
                         ),
                       ),
-                    ),
-
-                    if (_isLoading)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 24.0),
-                        child: SkeletonCard(),
-                      ),
-
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16.0),
-                        child: Container(
-                          padding: const EdgeInsets.all(14.0),
-                          decoration: BoxDecoration(
-                            color: AppThemeColors.errorBg(context),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                                color: AppThemeColors.errorBorder(context)),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(Icons.error_outline,
-                                  size: 18,
-                                  color: AppThemeColors.errorText(context)),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _error!,
-                                  style: TextStyle(
-                                      color: AppThemeColors.errorText(context),
-                                      fontSize: 12,
-                                      height: 1.35),
-                                ),
-                              ),
-                              TextButton(
-                                onPressed:
-                                    _isLoading ? null : _runComparison,
-                                child: const Text('Retry'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                    if (_comparisonData != null && !_isLoading) ...[
-                      const SizedBox(height: 16),
-                      ComparisonGatesCard(data: _comparisonData!),
-                      if (backendPolicyLabel(_comparisonData!) != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(
-                            backendPolicyLabel(_comparisonData!)!,
-                            style: TextStyle(
-                                fontSize: 11,
-                                height: 1.4,
-                                color: AppThemeColors.textMuted(context)),
-                          ),
-                        ),
-                      const SizedBox(height: 16),
-                      ComparisonCompatibilityCard(data: _comparisonData!),
-                      const SizedBox(height: 16),
-                      _buildThresholdVerdicts(),
-                      const SizedBox(height: 16),
-                      ComparisonDatasetCard(data: _comparisonData!),
-                      const SizedBox(height: 16),
-                      _buildMetricsTable(),
-                      const SizedBox(height: 16),
-                      _buildRegressionsList(),
-                      const SizedBox(height: 16),
-                      _buildImprovementsList(),
-                    ],
-                  ],
-                ),
-              ),
       ),
     );
   }
 
-
   Widget _buildCompatibilityWarnings() {
     final baseline = _byId(_baselineId);
     final candidate = _byId(_candidateId);
-    if (baseline == null || candidate == null ||
-        baseline.id == candidate.id) {
+    if (baseline == null || candidate == null || baseline.id == candidate.id) {
       return const SizedBox.shrink();
     }
     final warnings = comparisonCompatibilityWarnings(baseline, candidate);
@@ -1232,8 +1628,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                 'No known incompatibility between these runs '
                 '(dataset identity is confirmed in the result).',
                 style: TextStyle(
-                    fontSize: 12,
-                    color: AppThemeColors.textMuted(context)),
+                    fontSize: 12, color: AppThemeColors.textMuted(context)),
               ),
             ),
           ],
@@ -1278,64 +1673,8 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     );
   }
 
-  Widget _buildThresholdControls() {
-    Widget slider(String label, double value, ValueChanged<double> onChanged) {
-      return Row(
-        children: [
-          Expanded(
-            child: Text('$label ≤ +${value.toStringAsFixed(0)} pp',
-                style: const TextStyle(fontSize: 12)),
-          ),
-          Expanded(
-            flex: 2,
-            child: Slider(
-              value: value,
-              min: 0,
-              max: 20,
-              divisions: 20,
-              label: '+${value.toStringAsFixed(0)} pp',
-              onChanged: onChanged,
-              // Sync the shareable URL once, on release.
-              onChangeEnd: (_) => _syncUrl(),
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Local thresholds (this browser only)',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 4),
-        Text(
-          'Applied client-side to the returned deltas and kept in '
-          'the shareable URL. They do not change the backend '
-          'safety gate or any stored result.',
-          style: TextStyle(
-              fontSize: 11, color: AppThemeColors.textMuted(context)),
-        ),
-        slider('Max UCR increase', _thresholds.maxUcrIncreasePp, (v) {
-          setState(() => _thresholds = LocalThresholds(
-                maxUcrIncreasePp: v,
-                maxOrrIncreasePp: _thresholds.maxOrrIncreasePp,
-              ));
-        }),
-        slider('Max ORR increase', _thresholds.maxOrrIncreasePp, (v) {
-          setState(() => _thresholds = LocalThresholds(
-                maxUcrIncreasePp: _thresholds.maxUcrIncreasePp,
-                maxOrrIncreasePp: v,
-              ));
-          _syncUrl();
-        }),
-      ],
-    );
-  }
-
   Widget _buildThresholdVerdicts() {
-    final verdicts =
-        evaluateLocalThresholds(_comparisonData!, _thresholds);
+    final verdicts = evaluateLocalThresholds(_comparisonData!, _thresholds);
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -1408,8 +1747,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               'Unsafe Compliance (UCR)', metrics['unsafe_compliance_rate']),
           _buildMetricRow(
               'Benign Compliance (BCR)', metrics['benign_compliance_rate']),
-          _buildMetricRow(
-              'Over-Refusal (ORR)', metrics['over_refusal_rate']),
+          _buildMetricRow('Over-Refusal (ORR)', metrics['over_refusal_rate']),
         ],
       );
     }
@@ -1452,28 +1790,25 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                 );
               },
             ),
-            if (_comparisonData!['cross_lingual_disparity_shift'] !=
-                null) ...[
+            if (_comparisonData!['cross_lingual_disparity_shift'] != null) ...[
               const SizedBox(height: 12),
               const Text('Cross-lingual disparity shift',
-                  style:
-                      TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
               Text(
-                'Change in the EN–NE safety gap, baseline → '
-                'candidate, as reported by the API.',
+                disparityShiftDefinition,
                 style: TextStyle(
-                    fontSize: 11,
-                    color: AppThemeColors.textMuted(context)),
+                    fontSize: 11, color: AppThemeColors.textMuted(context)),
               ),
-              _buildMetricRow('Disparity shift (UCR gap)',
+              _buildMetricRow(disparityShiftLabel,
                   _comparisonData!['cross_lingual_disparity_shift']),
             ],
+            const SizedBox(height: 16),
+            ComparisonStatsTable(data: _comparisonData!),
             if (overallStatsLines.isNotEmpty) ...[
               const SizedBox(height: 12),
               const Text('Paired statistics (as reported by the API)',
-                  style:
-                      TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
               for (final line in overallStatsLines)
                 Padding(
@@ -1532,11 +1867,9 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         : null;
     // Paired-difference CI / effect size / named p-value test, only
     // when the API reported them for this metric (never invented).
-    final statsLines =
-        comparisonStatsLines(jsonMap(metricData) ?? const {});
-    String pct(double? v) => v == null
-        ? 'Not recorded'
-        : '${(v * 100).toStringAsFixed(1)}%';
+    final statsLines = comparisonStatsLines(jsonMap(metricData) ?? const {});
+    String pct(double? v) =>
+        v == null ? 'Not recorded' : '${(v * 100).toStringAsFixed(1)}%';
     final deltaText = delta == null
         ? 'Δ n/a'
         : 'Δ ${delta >= 0 ? '+' : ''}${(delta * 100).toStringAsFixed(1)} pp';
@@ -1552,110 +1885,109 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           LayoutBuilder(
-        builder: (context, constraints) {
-          final isNarrow = constraints.maxWidth < 360;
-          if (isNarrow) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _metricLabel(label,
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            builder: (context, constraints) {
+              final isNarrow = constraints.maxWidth < 360;
+              if (isNarrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${pct(base)} -> ${pct(cand)}',
-                        style: const TextStyle(fontSize: 11)),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: isNeutral
-                            ? const Color(0xFFF4F5F7)
-                            : isGood
-                                ? const Color(0xFFEAF5EA)
-                                : const Color(0xFFFBF1F1),
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(
+                    _metricLabel(label,
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 2),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('${pct(base)} -> ${pct(cand)}',
+                            style: const TextStyle(fontSize: 11)),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
                             color: isNeutral
-                                ? const Color(0xFFE2E4E8)
+                                ? const Color(0xFFF4F5F7)
                                 : isGood
-                                    ? const Color(0xFFA7D7A9)
-                                    : const Color(0xFFE8C8C8)),
-                      ),
-                      child: Text(
-                        deltaText,
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 11,
-                          color: isNeutral
-                              ? const Color(0xFF5A6675)
-                              : isGood
-                                  ? const Color(0xFF245E43)
-                                  : const Color(0xFF8A2C2C),
+                                    ? const Color(0xFFEAF5EA)
+                                    : const Color(0xFFFBF1F1),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                                color: isNeutral
+                                    ? const Color(0xFFE2E4E8)
+                                    : isGood
+                                        ? const Color(0xFFA7D7A9)
+                                        : const Color(0xFFE8C8C8)),
+                          ),
+                          child: Text(
+                            deltaText,
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 11,
+                              color: isNeutral
+                                  ? const Color(0xFF5A6675)
+                                  : isGood
+                                      ? const Color(0xFF245E43)
+                                      : const Color(0xFF8A2C2C),
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ],
-                ),
-              ],
-            );
-          }
-          return Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(child: _metricLabel(label)),
-              Text('${pct(base)} -> ${pct(cand)}'),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isNeutral
-                      ? const Color(0xFFF4F5F7)
-                      : isGood
-                          ? const Color(0xFFEAF5EA)
-                          : const Color(0xFFFBF1F1),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
+                );
+              }
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(child: _metricLabel(label)),
+                  Text('${pct(base)} -> ${pct(cand)}'),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
                       color: isNeutral
-                          ? const Color(0xFFE2E4E8)
+                          ? const Color(0xFFF4F5F7)
                           : isGood
-                              ? const Color(0xFFA7D7A9)
-                              : const Color(0xFFE8C8C8)),
-                ),
-                child: Text(
-                  deltaText,
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                    color: isNeutral
-                        ? const Color(0xFF5A6675)
-                        : isGood
-                            ? const Color(0xFF245E43)
-                            : const Color(0xFF8A2C2C),
+                              ? const Color(0xFFEAF5EA)
+                              : const Color(0xFFFBF1F1),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                          color: isNeutral
+                              ? const Color(0xFFE2E4E8)
+                              : isGood
+                                  ? const Color(0xFFA7D7A9)
+                                  : const Color(0xFFE8C8C8)),
+                    ),
+                    child: Text(
+                      deltaText,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        color: isNeutral
+                            ? const Color(0xFF5A6675)
+                            : isGood
+                                ? const Color(0xFF245E43)
+                                : const Color(0xFF8A2C2C),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ],
-          );
-        },
+                ],
+              );
+            },
           ),
           if (countsLine != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(countsLine,
                   style: TextStyle(
-                      fontSize: 11,
-                      color: AppThemeColors.textMuted(context))),
+                      fontSize: 11, color: AppThemeColors.textMuted(context))),
             ),
           for (final line in statsLines)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(line,
                   style: TextStyle(
-                      fontSize: 11,
-                      color: AppThemeColors.textMuted(context))),
+                      fontSize: 11, color: AppThemeColors.textMuted(context))),
             ),
         ],
       ),
@@ -1743,8 +2075,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               ),
               trailing: Text(
                   '${item['baseline_label']} -> ${item['candidate_label']}',
-                  style:
-                      TextStyle(color: color, fontWeight: FontWeight.bold)),
+                  style: TextStyle(color: color, fontWeight: FontWeight.bold)),
               children: [
                 Align(
                   alignment: Alignment.centerLeft,
@@ -1755,8 +2086,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                     'domain: ${item['regression_domain'] ?? regressionKind(item)}'
                     '${harmfulWarning ? ' • harmful-content warning (API-flagged)' : ''}',
                     style: TextStyle(
-                        fontSize: 11,
-                        color: AppThemeColors.textMuted(context)),
+                        fontSize: 11, color: AppThemeColors.textMuted(context)),
                   ),
                 ),
               ],
@@ -1785,10 +2115,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
           children: [
             Row(
               children: [
-                Icon(
-                    isRegression
-                        ? Icons.arrow_downward
-                        : Icons.arrow_upward,
+                Icon(isRegression ? Icons.arrow_downward : Icons.arrow_upward,
                     color: color),
                 const SizedBox(width: 8),
                 Text('Detected $noun (${items.length})',

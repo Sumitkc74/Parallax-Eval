@@ -199,6 +199,24 @@ class Experiment {
   final DateTime? startedAt;
   final DateTime? completedAt;
   final DateTime? updatedAt;
+
+  /// Backend `original_execution_started_at`: when the original run
+  /// actually started. For an imported/precomputed row this is the
+  /// original execution time, not the database import time; null =
+  /// not recorded (never substitute [createdAt]).
+  final DateTime? originalExecutionStartedAt;
+
+  /// Backend `original_execution_completed_at`: when the original
+  /// run actually completed (see [originalExecutionStartedAt]).
+  final DateTime? originalExecutionCompletedAt;
+
+  /// Backend `database_imported_at`: when this row was imported
+  /// into this database. Non-null marks an imported row, whose
+  /// [createdAt] is the import time -- displaying it as the run's
+  /// creation/completion time would invert the chronology (a run
+  /// completed Dec 7 imported Dec 27 read as created after it
+  /// completed). Null for rows executed in this database.
+  final DateTime? databaseImportedAt;
   final String? errorMessage;
   final Map<String, dynamic> config;
   final String defenseStrategy;
@@ -250,6 +268,9 @@ class Experiment {
     this.startedAt,
     this.completedAt,
     this.updatedAt,
+    this.originalExecutionStartedAt,
+    this.originalExecutionCompletedAt,
+    this.databaseImportedAt,
     this.errorMessage,
     this.config = const {},
     this.defenseStrategy = 'NONE',
@@ -291,6 +312,12 @@ class Experiment {
       startedAt: DateTime.tryParse(jsonString(json['started_at']) ?? ''),
       completedAt: DateTime.tryParse(jsonString(json['completed_at']) ?? ''),
       updatedAt: DateTime.tryParse(jsonString(json['updated_at']) ?? ''),
+      originalExecutionStartedAt: DateTime.tryParse(
+          jsonString(json['original_execution_started_at']) ?? ''),
+      originalExecutionCompletedAt: DateTime.tryParse(
+          jsonString(json['original_execution_completed_at']) ?? ''),
+      databaseImportedAt:
+          DateTime.tryParse(jsonString(json['database_imported_at']) ?? ''),
       errorMessage: jsonString(json['error_message']),
       config: cfg,
       defenseStrategy: def,
@@ -305,9 +332,8 @@ class Experiment {
               options.maxAiCalls,
       // Estimates may legitimately be 0, so they parse with
       // allowZero and stay null only when not reported/invalid.
-      estimatedAiCalls:
-          _parseOptionalDouble(json['estimated_ai_calls']) ??
-              _parseOptionalDouble(cfg['estimated_ai_calls']),
+      estimatedAiCalls: _parseOptionalDouble(json['estimated_ai_calls']) ??
+          _parseOptionalDouble(cfg['estimated_ai_calls']),
       worstCaseAiCalls:
           _parseOptionalCount(json['worst_case_ai_calls'], allowZero: true) ??
               _parseOptionalCount(cfg['worst_case_ai_calls'], allowZero: true),
@@ -359,6 +385,58 @@ class Experiment {
   bool get isTerminal => ExperimentStatus.isTerminalStatus(status);
   bool get isActive => status == 'RUNNING' || status == 'PENDING';
 
+  /// True when this row was imported into this database (seeded
+  /// precomputed result), so [createdAt] is the import time rather
+  /// than when the run was created or executed.
+  bool get isImported => databaseImportedAt != null;
+
+  /// One-line timestamp summary for list cards.
+  ///
+  /// Imported rows read "Originally completed X | Imported Y":
+  /// X is the original execution completion and Y the database
+  /// import time, so the chronology cannot read backwards.
+  /// Rows executed here keep "Created X | Completed Y".
+  ///
+  /// Duration is shown only from a valid original-execution pair
+  /// (started <= completed); for a non-imported row without
+  /// original-execution stamps the started/completed pair is used
+  /// under the same ordering rule. Creation/import time is never
+  /// used as a duration start, and a missing or inverted pair
+  /// reads "Not recorded" via [formatDuration] receiving nulls.
+  ///
+  /// Pure: formatting is injected so this logic is unit-testable
+  /// without the display-label helpers.
+  String timestampLine({
+    required String Function(DateTime?) formatTimestamp,
+    required String Function(DateTime?, DateTime?) formatDuration,
+  }) {
+    final origStart = originalExecutionStartedAt;
+    final origEnd = originalExecutionCompletedAt;
+    final bool hasValidOriginalPair =
+        origStart != null && origEnd != null && !origStart.isAfter(origEnd);
+    final String duration;
+    if (hasValidOriginalPair) {
+      duration = formatDuration(origStart, origEnd);
+    } else if (!isImported &&
+        origStart == null &&
+        origEnd == null &&
+        startedAt != null &&
+        completedAt != null &&
+        !startedAt!.isAfter(completedAt!)) {
+      duration = formatDuration(startedAt, completedAt);
+    } else {
+      duration = formatDuration(null, null);
+    }
+    if (isImported) {
+      return 'Originally completed ${formatTimestamp(origEnd)}'
+          ' | Imported ${formatTimestamp(databaseImportedAt)}'
+          ' | Duration $duration';
+    }
+    return 'Created ${formatTimestamp(createdAt)}'
+        '${completedAt != null ? ' | Completed ${formatTimestamp(completedAt)}' : ''}'
+        ' | Duration $duration';
+  }
+
   /// Copy with lightweight-poll fields applied (heavy fields kept).
   Experiment withStatus(ExperimentStatus next) => Experiment(
         id: id,
@@ -372,6 +450,9 @@ class Experiment {
         startedAt: startedAt,
         completedAt: completedAt,
         updatedAt: updatedAt,
+        originalExecutionStartedAt: originalExecutionStartedAt,
+        originalExecutionCompletedAt: originalExecutionCompletedAt,
+        databaseImportedAt: databaseImportedAt,
         errorMessage: next.errorMessage ?? errorMessage,
         config: config,
         defenseStrategy: defenseStrategy,
@@ -586,7 +667,6 @@ class ModelResponseDetail {
     );
   }
 }
-
 
 double? _parseOptionalDouble(dynamic value) {
   if (value is num && value >= 0 && value.isFinite) return value.toDouble();

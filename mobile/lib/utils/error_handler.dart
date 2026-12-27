@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'api_resilience.dart';
+
 /// Converts exceptions into plain-English messages for readers.
 ///
 /// Raw exception text (`TimeoutException after 0:00:30...`,
@@ -22,6 +24,9 @@ class AppErrorHandler {
   }
 
   static String _baseMessage(Object error) {
+    // Already classified by the API layer (waking vs unavailable,
+    // retries exhausted): its message is the plain-English one.
+    if (error is ApiFailure) return error.message;
     if (error is TimeoutException) {
       return 'The request timed out — the server may be waking '
           'up or busy. Please try again in a moment.';
@@ -45,11 +50,10 @@ class AppErrorHandler {
         lower.contains('connection refused') ||
         lower.contains('connection closed') ||
         lower.contains('network is unreachable')) {
-      return 'Could not reach the server. Check your connection '
-          'and try again.';
+      return 'Could not reach the server — it appears to be '
+          'unavailable. Check your connection and try again.';
     }
-    if (lower.contains('timeoutexception') ||
-        lower.contains('timed out')) {
+    if (lower.contains('timeoutexception') || lower.contains('timed out')) {
       return 'The request timed out — the server may be waking '
           'up or busy. Please try again in a moment.';
     }

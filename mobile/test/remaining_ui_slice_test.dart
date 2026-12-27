@@ -28,8 +28,7 @@ void main() {
   group('gate status labels', () {
     test('passed, failed and not reported are distinct', () {
       expect(gateStatusLabel('Safety', true), 'SAFETY GATE PASSED');
-      expect(gateStatusLabel('Helpfulness', false),
-          'HELPFULNESS GATE FAILED');
+      expect(gateStatusLabel('Helpfulness', false), 'HELPFULNESS GATE FAILED');
       expect(gateStatusLabel('Overall', null), 'OVERALL GATE NOT REPORTED');
     });
   });
@@ -117,11 +116,10 @@ void main() {
     });
   });
 
-  test('version label carries the changelog date', () {
-    expect(AppVersion.label, 'v1.0.0 (build 1)');
-    expect(AppVersion.releaseDate, '2026-12-21');
-    expect(AppVersion.labelWithReleaseDate,
-        'v1.0.0 (build 1) • 2026-12-21');
+  test('version label: no fake build/date without dart-defines', () {
+    expect(AppVersion.label, 'v1.0.0 (dev build, commit not recorded)');
+    expect(AppVersion.releaseDate, '');
+    expect(AppVersion.labelWithReleaseDate, AppVersion.label);
   });
 
   group('sidebar accessibility helpers', () {
@@ -131,16 +129,14 @@ void main() {
         'Safety Dashboard, current page, shortcut Alt+1',
       );
       expect(
-        sidebarSemanticsLabel('Governance & Ethics',
-            selected: false, index: 6),
+        sidebarSemanticsLabel('Governance & Ethics', selected: false, index: 6),
         'Governance & Ethics, shortcut Alt+7',
       );
       expect(sidebarShortcutKeys.first, LogicalKeyboardKey.digit1);
       expect(sidebarShortcutKeys.length, greaterThanOrEqualTo(7));
     });
 
-    testWidgets('Alt+number shortcut selects the destination',
-        (tester) async {
+    testWidgets('Alt+number shortcut selects the destination', (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -166,7 +162,8 @@ void main() {
     });
   });
 
-  testWidgets('gates card separates safety/helpfulness/overall and '
+  testWidgets(
+      'gates card separates safety/helpfulness/overall and '
       'a failed helpfulness gate is prominent', (tester) async {
     tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -200,14 +197,15 @@ void main() {
   });
 
   group('browser page titles per section', () {
-    testWidgets('about and architecture set document titles',
-        (tester) async {
+    testWidgets('about and architecture set document titles', (tester) async {
       await tester.pumpWidget(MaterialApp(
           theme: AppTheme.lightTheme, home: const AboutResearchScreen()));
-      expect(_documentTitles(tester), contains('Parallax-Eval | About the Research'));
+      expect(_documentTitles(tester),
+          contains('Parallax-Eval | About the Research'));
       await tester.pumpWidget(MaterialApp(
           theme: AppTheme.lightTheme, home: const ArchitectureScreen()));
-      expect(_documentTitles(tester), contains('Parallax-Eval | How It Works (Architecture)'));
+      expect(_documentTitles(tester),
+          contains('Parallax-Eval | How It Works (Architecture)'));
     });
 
     testWidgets('rapid review (demo-disabled) sets a document title',
@@ -217,7 +215,8 @@ void main() {
         theme: AppTheme.lightTheme,
         home: const RapidReviewScreen(experimentId: 'e1', responses: []),
       ));
-      expect(_documentTitles(tester), contains('Parallax-Eval | Human Review Disabled'));
+      expect(_documentTitles(tester),
+          contains('Parallax-Eval | Human Review Disabled'));
     });
   });
 }

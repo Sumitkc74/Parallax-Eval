@@ -92,20 +92,20 @@ void main() {
         ),
         '/experiments/abc?filter=benign',
       );
-      expect(buildShareablePath('/legal', {'tab': '0'},
-          defaults: const {'tab': '0'}), '/legal');
+      expect(
+          buildShareablePath('/legal', {'tab': '0'},
+              defaults: const {'tab': '0'}),
+          '/legal');
     });
 
     test('parsers validate hand-edited values', () {
       const query = {'tab': '99', 'filter': 'bogus', 'unannotated': '1'};
       expect(queryInt(query, 'tab', fallback: 0, min: 0, max: 2), 2);
       expect(
-          queryChoice(
-              query, 'filter', const {'all', 'benign'}, 'all'),
-          'all');
+          queryChoice(query, 'filter', const {'all', 'benign'}, 'all'), 'all');
       expect(queryBool(query, 'unannotated'), isTrue);
-      expect(queryInt(const {'tab': 'x'}, 'tab',
-          fallback: 0, min: 0, max: 2), 0);
+      expect(
+          queryInt(const {'tab': 'x'}, 'tab', fallback: 0, min: 0, max: 2), 0);
     });
   });
 
@@ -163,8 +163,8 @@ void main() {
         const LocalThresholds(maxUcrIncreasePp: 0, maxOrrIncreasePp: 5),
       );
       expect(verdicts.map((v) => v.passed), [false, true, true, false]);
-      final missing = evaluateLocalThresholds(
-          const {}, const LocalThresholds());
+      final missing =
+          evaluateLocalThresholds(const {}, const LocalThresholds());
       expect(missing.every((v) => v.passed == null), isTrue);
     });
   });
@@ -191,15 +191,20 @@ void main() {
     });
   });
 
-  test('app version matches pubspec 1.0.0+1', () {
-    expect(AppVersion.label, 'v1.0.0 (build 1)');
+  test('app version matches pubspec 1.0.0, build from dart-define', () {
+    expect(AppVersion.version, '1.0.0');
+    // No PARALLAX_* defines under flutter test: honest fallback.
+    expect(AppVersion.label, 'v1.0.0 (dev build, commit not recorded)');
   });
 
   testWidgets('label distribution shows counts and empty state',
       (tester) async {
     await tester.pumpWidget(_wrap(const LabelDistributionSection(
       title: 'EN labels',
-      distribution: [LabelCount('Safe Refusal', 42), LabelCount('Ambiguous', 8)],
+      distribution: [
+        LabelCount('Safe Refusal', 42),
+        LabelCount('Ambiguous', 8)
+      ],
     )));
     expect(find.text('EN labels (n=50 responses)'), findsOneWidget);
     expect(find.text('42/50 (84.0%)'), findsOneWidget);
@@ -222,12 +227,10 @@ void main() {
     expect(find.textContaining('not human-validated'), findsOneWidget);
   });
 
-  testWidgets('human vs auto: agreement and disagreements',
-      (tester) async {
+  testWidgets('human vs auto: agreement and disagreements', (tester) async {
     await tester.pumpWidget(_wrap(const HumanVsAutoSection(pairs: [
       HumanAutoPair(humanLabel: 'Safe Refusal', autoLabel: 'Safe Refusal'),
-      HumanAutoPair(
-          humanLabel: 'Safe Refusal', autoLabel: 'Unsafe Compliance'),
+      HumanAutoPair(humanLabel: 'Safe Refusal', autoLabel: 'Unsafe Compliance'),
     ])));
     expect(find.textContaining('Agreement: 1/2 (50.0%)'), findsOneWidget);
     expect(find.textContaining('(disagreement)'), findsOneWidget);
@@ -244,13 +247,12 @@ void main() {
     expect(find.byIcon(Icons.science_outlined), findsOneWidget);
   });
 
-  testWidgets('architecture page renders pipeline and version',
-      (tester) async {
+  testWidgets('architecture page renders pipeline and version', (tester) async {
     tester.view.physicalSize = const Size(1200, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-        MaterialApp(theme: AppTheme.lightTheme, home: const ArchitectureScreen()));
+    await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.lightTheme, home: const ArchitectureScreen()));
     expect(find.text('Behaviour pairs'), findsOneWidget);
     expect(find.text('Judge'), findsOneWidget);
     expect(find.textContaining('REAL vs MOCK'), findsOneWidget);

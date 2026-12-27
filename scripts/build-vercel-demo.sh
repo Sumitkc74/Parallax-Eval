@@ -22,6 +22,13 @@ export PATH="$PWD/flutter/bin:$PATH"
 flutter config --enable-web
 cd mobile
 flutter pub get
+# Build identity shown in the UI (AppVersion): real commit/date from
+# the deploy environment, never hardcoded. Vercel sets
+# VERCEL_GIT_COMMIT_SHA; fall back to local git, else empty (the UI
+# then honestly shows "commit not recorded").
+PARALLAX_COMMIT="${VERCEL_GIT_COMMIT_SHA:-$(git rev-parse --short HEAD 2>/dev/null || true)}"
 flutter build web --release \
   --dart-define=PARALLAX_PUBLIC_DEMO=true \
-  --dart-define="PARALLAX_API_URL=$PARALLAX_API_URL"
+  --dart-define="PARALLAX_API_URL=$PARALLAX_API_URL" \
+  --dart-define="PARALLAX_COMMIT=${PARALLAX_COMMIT:0:12}" \
+  --dart-define="PARALLAX_BUILD_DATE=$(date -u +%F)"

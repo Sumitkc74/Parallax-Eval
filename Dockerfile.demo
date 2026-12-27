@@ -39,10 +39,19 @@ RUN flutter config --enable-web --no-analytics
 RUN flutter precache --web
 WORKDIR /src/mobile
 COPY --chown=flutter:flutter mobile/ ./
+# Build identity (AppVersion): pass --build-arg PARALLAX_COMMIT=<sha>
+# PARALLAX_BUILD=<n> where the builder knows them (Render sets
+# RENDER_GIT_COMMIT at runtime, not build time); empty = UI honestly
+# shows "commit not recorded". Build date is stamped here.
+ARG PARALLAX_BUILD=""
+ARG PARALLAX_COMMIT=""
 RUN flutter pub get \
     && flutter build web --release \
       --dart-define=PARALLAX_PUBLIC_DEMO=true \
-      --dart-define=PARALLAX_API_URL=/api/v1
+      --dart-define=PARALLAX_API_URL=/api/v1 \
+      --dart-define="PARALLAX_BUILD=$PARALLAX_BUILD" \
+      --dart-define="PARALLAX_COMMIT=$PARALLAX_COMMIT" \
+      --dart-define="PARALLAX_BUILD_DATE=$(date -u +%F)"
 
 FROM python:3.12-slim
 WORKDIR /app
