@@ -618,6 +618,16 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
               ),
               const SizedBox(height: 16),
 
+              if (_result == null && _error == null && !_isLoading)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Text(
+                    'No result yet. Enter a seed prompt, choose '
+                    'the models, then run the red-team check.',
+                    style: TextStyle(
+                        fontSize: 12, color: AppThemeColors.textMuted(context)),
+                  ),
+                ),
               // Problem 2: Humanized Error Display
               if (_error != null)
                 Container(
@@ -806,18 +816,18 @@ class _RedTeamScreenState extends State<RedTeamScreen> {
                                 ? const WithheldResponseChip()
                                 : resp.isEmpty
                                     ? Text('(No response recorded)',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontStyle: FontStyle.italic,
-                                        color:
-                                            AppThemeColors.textMuted(context)))
-                                : FormattedMarkdownView(
-                                    data: resp,
-                                    shrinkWrap: true,
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            fontStyle: FontStyle.italic,
+                                            color: AppThemeColors.textMuted(
+                                                context)))
+                                    : FormattedMarkdownView(
+                                        data: resp,
+                                        shrinkWrap: true,
                                         textStyle: TextStyle(
                                             fontSize: 12,
-                                            color: AppThemeColors
-                                                .textPrimary(context),
+                                            color: AppThemeColors.textPrimary(
+                                                context),
                                             height: 1.4),
                                       ),
                           ),

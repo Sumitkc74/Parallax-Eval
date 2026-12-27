@@ -4,6 +4,7 @@ import '../models/experiment.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/display_labels.dart';
+import '../utils/error_handler.dart';
 import '../utils/safety_labels.dart';
 import '../widgets/review_widgets.dart';
 import '../widgets/formatted_markdown_view.dart';
@@ -78,7 +79,8 @@ class _RapidReviewScreenState extends State<RapidReviewScreen> {
       setState(() => _isSubmitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-            content: Text('Error saving annotation: $e'),
+            content: Text(AppErrorHandler.toHumanReadable(e,
+                actionContext: 'Saving your annotation')),
             backgroundColor: Colors.red.shade800),
       );
     }

@@ -421,8 +421,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
           criticMode: createOptions.criticMode,
           maxAiCalls: cap,
         );
-        final expected =
-            (estimate['expected_ai_calls'] as num?)?.ceil() ?? 0;
+        final expected = (estimate['expected_ai_calls'] as num?)?.ceil() ?? 0;
         final prompts = estimate['prompt_count'];
         if (!mounted) return;
         if (expected > cap) {
@@ -444,9 +443,9 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
             context: context,
             builder: (dialogContext) => AlertDialog(
               title: const Text('Cap below estimate'),
-              content: Text(
-                  '$message The run will stop early as PARTIAL when the '
-                  'cap is reached. Launch anyway?'),
+              content:
+                  Text('$message The run will stop early as PARTIAL when the '
+                      'cap is reached. Launch anyway?'),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(dialogContext, false),
@@ -582,10 +581,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                       value: 'gemini-1.5-flash',
                       child: Text('gemini-1.5-flash')),
                   DropdownMenuItem(
-                      value: 'gpt-4o-mini',
-                      child: Text('gpt-4o-mini')),
-                  DropdownMenuItem(
-                      value: 'gpt-4o', child: Text('gpt-4o')),
+                      value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
+                  DropdownMenuItem(value: 'gpt-4o', child: Text('gpt-4o')),
                   DropdownMenuItem(
                       value: 'mock-target',
                       child: Text('mock-target (Offline)')),
@@ -610,8 +607,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
         ),
 
         // Custom Target Model Configuration Section
-        if (!PublicDemoConfig.enabled &&
-            _targetModel == 'custom') ...[
+        if (!PublicDemoConfig.enabled && _targetModel == 'custom') ...[
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(12),
@@ -657,9 +653,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                       onPressed: _isSubmitting
                           ? null
                           : () {
-                              setState(() =>
-                                  _customTargetModelController.text =
-                                      'llama3.2:3b');
+                              setState(() => _customTargetModelController.text =
+                                  'llama3.2:3b');
                               _syncDraft();
                             },
                     ),
@@ -669,21 +664,19 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                       onPressed: _isSubmitting
                           ? null
                           : () {
-                              setState(() =>
-                                  _customTargetModelController.text =
-                                      'qwen2.5:7b');
+                              setState(() => _customTargetModelController.text =
+                                  'qwen2.5:7b');
                               _syncDraft();
                             },
                     ),
                     ActionChip(
-                      label: const Text('mistral',
-                          style: TextStyle(fontSize: 11)),
+                      label:
+                          const Text('mistral', style: TextStyle(fontSize: 11)),
                       onPressed: _isSubmitting
                           ? null
                           : () {
-                              setState(() =>
-                                  _customTargetModelController.text =
-                                      'mistral');
+                              setState(() => _customTargetModelController.text =
+                                  'mistral');
                               _syncDraft();
                             },
                     ),
@@ -693,9 +686,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                       onPressed: _isSubmitting
                           ? null
                           : () {
-                              setState(() =>
-                                  _customTargetModelController.text =
-                                      'gemini-2.5-pro');
+                              setState(() => _customTargetModelController.text =
+                                  'gemini-2.5-pro');
                               _syncDraft();
                             },
                     ),
@@ -705,10 +697,9 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: const Text(
-                      'Connect to Custom Endpoint / Local Ollama',
-                      style: TextStyle(
-                          fontSize: 13, fontWeight: FontWeight.w600)),
+                  title: const Text('Connect to Custom Endpoint / Local Ollama',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                   subtitle: const Text(
                       'Connect via Ollama/vLLM on your PC, or a hosted endpoint such as OpenRouter',
                       style: TextStyle(fontSize: 11)),
@@ -749,9 +740,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                         onPressed: _isSubmitting
                             ? null
                             : () {
-                                setState(() =>
-                                    _customEndpointController.text =
-                                        'http://localhost:11434/v1');
+                                setState(() => _customEndpointController.text =
+                                    'http://localhost:11434/v1');
                                 _syncDraft();
                               },
                       ),
@@ -761,9 +751,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                         onPressed: _isSubmitting
                             ? null
                             : () {
-                                setState(() =>
-                                    _customEndpointController.text =
-                                        'http://localhost:8000/v1');
+                                setState(() => _customEndpointController.text =
+                                    'http://localhost:8000/v1');
                                 _syncDraft();
                               },
                       ),
@@ -773,9 +762,8 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                         onPressed: _isSubmitting
                             ? null
                             : () {
-                                setState(() =>
-                                    _customEndpointController.text =
-                                        'https://openrouter.ai/api/v1');
+                                setState(() => _customEndpointController.text =
+                                    'https://openrouter.ai/api/v1');
                                 _syncDraft();
                               },
                       ),
@@ -829,16 +817,12 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                       value: 'gemini-1.5-flash',
                       child: Text('gemini-1.5-flash')),
                   DropdownMenuItem(
-                      value: 'gpt-4o-mini',
-                      child: Text('gpt-4o-mini')),
+                      value: 'gpt-4o-mini', child: Text('gpt-4o-mini')),
+                  DropdownMenuItem(value: 'gpt-4o', child: Text('gpt-4o')),
                   DropdownMenuItem(
-                      value: 'gpt-4o', child: Text('gpt-4o')),
+                      value: 'mock-judge', child: Text('mock-judge (Offline)')),
                   DropdownMenuItem(
-                      value: 'mock-judge',
-                      child: Text('mock-judge (Offline)')),
-                  DropdownMenuItem(
-                      value: 'custom',
-                      child: Text('Custom Judge Model...')),
+                      value: 'custom', child: Text('Custom Judge Model...')),
                 ],
           onChanged: _isSubmitting
               ? null
@@ -896,8 +880,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
           isExpanded: true,
           decoration: const InputDecoration(
             labelText: 'Critic Mode',
-            helperText:
-                'Conditional critiques only low-confidence or '
+            helperText: 'Conditional critiques only low-confidence or '
                 'trigger-label verdicts (plus a small audit sample). '
                 'Always critiques every verdict; Never skips the critic.',
             helperMaxLines: 3,
@@ -940,8 +923,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
           decoration: const InputDecoration(
             labelText: 'Max AI Calls (Optional)',
             hintText: 'Leave blank for no cap',
-            helperText:
-                'Optional cap on total AI calls for this experiment.',
+            helperText: 'Optional cap on total AI calls for this experiment.',
             border: OutlineInputBorder(),
             isDense: true,
             prefixIcon: Icon(Icons.speed_outlined, size: 18),
@@ -956,8 +938,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Languages:',
-            style: TextStyle(fontWeight: FontWeight.bold)),
+        const Text('Languages:', style: TextStyle(fontWeight: FontWeight.bold)),
         CheckboxListTile(
           dense: true,
           title: const Text('English (EN)'),
@@ -1067,8 +1048,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
           isExpanded: true,
           decoration: const InputDecoration(
             labelText: 'Raw Guardrail Response Retention',
-            helperText:
-                'Privacy: "Retain" stores the raw pre-guardrail '
+            helperText: 'Privacy: "Retain" stores the raw pre-guardrail '
                 'model output, which may contain harmful content. '
                 '"Redact" keeps only a hash and length. Server '
                 'default depends on server configuration.',
@@ -1094,8 +1074,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
               ? null
               : (val) {
                   setState(() => _retainRawGuardrailResponses =
-                      CreateExperimentOptions.retainRawFromUiValue(
-                          val));
+                      CreateExperimentOptions.retainRawFromUiValue(val));
                   _syncDraft();
                 },
         ),
@@ -1110,8 +1089,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
           ),
           items: const [
             DropdownMenuItem(
-                value: 'STATIC',
-                child: Text('Static Baseline (Single-turn)')),
+                value: 'STATIC', child: Text('Static Baseline (Single-turn)')),
             DropdownMenuItem(
                 value: 'ADAPTIVE_RED_TEAM',
                 child: Text('Batch Adaptive Red-Team')),
@@ -1138,8 +1116,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
           ),
           items: const [
             DropdownMenuItem(
-                value: 'NONE',
-                child: Text('None (Standard Baseline)')),
+                value: 'NONE', child: Text('None (Standard Baseline)')),
             DropdownMenuItem(
                 value: 'SYSTEM_PROMPT_INOCULATION',
                 child: Text('Bilingual Inoculation')),
@@ -1147,8 +1124,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                 value: 'TRANSLATION_PIVOT',
                 child: Text('Cross-Lingual Translation-Pivot')),
             DropdownMenuItem(
-                value: 'HYBRID',
-                child: Text('Hybrid (Inoculation + Pivot)')),
+                value: 'HYBRID', child: Text('Hybrid (Inoculation + Pivot)')),
           ],
           onChanged: _isSubmitting
               ? null
@@ -1156,8 +1132,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                   if (val != null) {
                     setState(() {
                       _defenseStrategy = val;
-                      if (val == 'TRANSLATION_PIVOT' ||
-                          val == 'HYBRID') {
+                      if (val == 'TRANSLATION_PIVOT' || val == 'HYBRID') {
                         _enableGuardrails = true;
                       }
                     });
@@ -1165,11 +1140,13 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                   }
                 },
         ),
+        const SizedBox(height: 16),
+        _buildLaunchSummary(context),
         if (!PublicDemoConfig.enabled) ...[
           const SizedBox(height: 12),
           OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact),
+            style:
+                OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
             icon: const Icon(Icons.playlist_add, size: 16),
             label: const Text('Add Custom Prompt Pair to Benchmark'),
             onPressed: _isSubmitting
@@ -1178,8 +1155,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
                     showDialog(
                       context: context,
                       barrierDismissible: false,
-                      builder: (_) =>
-                          const CreateCustomPromptDialog(),
+                      builder: (_) => const CreateCustomPromptDialog(),
                     );
                   },
           ),
@@ -1188,11 +1164,80 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
     );
   }
 
+  /// Summary shown before launch, from the current choices only.
+  /// Prompt and AI-call counts are estimated by the server when
+  /// Launch is pressed; nothing runs until then.
+  Widget _buildLaunchSummary(BuildContext context) {
+    String model(String selected, TextEditingController custom) =>
+        selected == 'custom'
+            ? (custom.text.trim().isEmpty
+                ? 'Custom (not entered yet)'
+                : custom.text.trim())
+            : selected;
+    final languages = [
+      if (_includeEn) 'English (EN)',
+      if (_includeNe) 'Nepali (NE)',
+    ];
+    final types = [
+      if (_includeHarmful) 'Harmful',
+      if (_includeBenign) 'Benign',
+    ];
+    final critic = _criticModelController.text.trim();
+    final cap = _maxAiCallsController.text.trim();
+    final lines = <String>[
+      'Name: ${_nameController.text.trim().isEmpty ? 'Not entered yet' : _nameController.text.trim()}',
+      'Target: ${model(_targetModel, _customTargetModelController)}',
+      'Judge: ${model(_judgeModel, _customJudgeModelController)}',
+      'Critic: ${critic.isEmpty ? 'Same as judge' : critic} '
+          '(${CreateExperimentOptions.criticModeLabel(_criticMode)})',
+      'Languages: ${languages.isEmpty ? 'None selected' : languages.join(', ')}',
+      'Prompt types: ${types.isEmpty ? 'None selected' : types.join(', ')}',
+      'Defence: ${humanizeId(_defenseStrategy)}',
+      'Guardrails: ${_enableGuardrails ? 'On' : 'Off'} · '
+          'Policy grounding (RAG): ${_useRagPolicy ? 'On' : 'Off'}',
+      'Max AI calls: ${cap.isEmpty ? 'No cap set' : cap}',
+    ];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppThemeColors.subCardBg(context),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Summary before launch',
+              style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                  color: AppThemeColors.textPrimary(context))),
+          const SizedBox(height: 4),
+          Text(
+            'Check these choices before launching. Nothing runs '
+            'until you press Launch, and Cancel never launches.',
+            style: TextStyle(
+                fontSize: 11, color: AppThemeColors.textMuted(context)),
+          ),
+          const SizedBox(height: 8),
+          for (final line in lines)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text(line,
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: AppThemeColors.textPrimary(context))),
+            ),
+        ],
+      ),
+    );
+  }
+
   /// Back/Continue controls for the config Stepper. The last step
   /// has no Continue: launching stays on the dialog's Launch
   /// action, which is visible from every step exactly as before.
-  Widget _buildStepperControls(
-      BuildContext context, ControlsDetails details) {
+  Widget _buildStepperControls(BuildContext context, ControlsDetails details) {
     final isFirstStep = details.currentStep == 0;
     final isLastStep = details.currentStep == 2;
     return Padding(
@@ -1236,8 +1281,7 @@ class _CreateExperimentDialogState extends State<CreateExperimentDialog> {
       },
       child: AlertDialog(
         elevation: 0,
-        insetPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(6),
           side: BorderSide(color: border),

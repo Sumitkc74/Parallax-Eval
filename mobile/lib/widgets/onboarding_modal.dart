@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../config/public_demo.dart';
+import '../theme/app_theme.dart';
 
 class OnboardingModal extends StatefulWidget {
   final VoidCallback onDismiss;
@@ -107,21 +108,17 @@ class _OnboardingModalState extends State<OnboardingModal> {
         ? 'Start with a [REAL] run, or try a mock flow (zero API cost).'
         : step.highlightDetail;
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dialogBg = isDark ? const Color(0xFF1E2632) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF2E3B4E) : const Color(0xFFD6DBE1);
-    final headerBg = isDark ? const Color(0xFF161D27) : const Color(0xFF1A283B);
-    final cardBg = isDark ? const Color(0xFF263140) : const Color(0xFFF8F9FA);
-    final cardBorder =
-        isDark ? const Color(0xFF334255) : const Color(0xFFE2E4E8);
-    final textHeading = isDark ? Colors.white : const Color(0xFF1A283B);
-    final textBody = isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155);
-    final textMuted =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF5A6675);
-    final footerBg = isDark ? const Color(0xFF19202B) : const Color(0xFFFDFDFD);
-    final footerBorder =
-        isDark ? const Color(0xFF2E3B4E) : const Color(0xFFEAEAEA);
+    final isDark = AppThemeColors.isDark(context);
+    final dialogBg = AppThemeColors.elevatedBg(context);
+    final borderColor = AppThemeColors.border(context);
+    final headerBg = isDark ? const Color(0xFF0D1521) : const Color(0xFF1A283B);
+    final cardBg = AppThemeColors.subCardBg(context);
+    final cardBorder = AppThemeColors.border(context);
+    final textHeading = AppThemeColors.textPrimary(context);
+    final textBody = AppThemeColors.textPrimary(context);
+    final textMuted = AppThemeColors.textMuted(context);
+    final footerBg = AppThemeColors.drawerBg(context);
+    final footerBorder = AppThemeColors.border(context);
     final primaryBtnBg =
         isDark ? const Color(0xFF2563EB) : const Color(0xFF1A283B);
 
@@ -129,11 +126,14 @@ class _OnboardingModalState extends State<OnboardingModal> {
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 580),
+        constraints: BoxConstraints(
+          maxWidth: 580,
+          maxHeight: MediaQuery.of(context).size.height - 48,
+        ),
         child: Container(
           decoration: BoxDecoration(
             color: dialogBg,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: const BorderRadius.all(Radius.circular(AppRadii.lg)),
             border: Border.all(color: borderColor),
           ),
           child: Column(
@@ -196,97 +196,104 @@ class _OnboardingModalState extends State<OnboardingModal> {
                 ),
               ),
 
-              // Progress Bar
-              Row(
-                children: List.generate(_steps.length, (index) {
-                  return Expanded(
-                    child: Container(
-                      height: 3,
-                      margin: EdgeInsets.only(
-                          right: index < _steps.length - 1 ? 2 : 0),
-                      color: index <= _currentStep
-                          ? (isDark
-                              ? const Color(0xFF60A5FA)
-                              : const Color(0xFF2C3E50))
-                          : (isDark
-                              ? const Color(0xFF334155)
-                              : const Color(0xFFE2E4E8)),
-                    ),
-                  );
-                }),
+              // Progress Bar (step text in the header carries the
+              // same information for screen readers; the bar itself
+              // is colour-only, so exclude it)
+              ExcludeSemantics(
+                child: Row(
+                  children: List.generate(_steps.length, (index) {
+                    return Expanded(
+                      child: Container(
+                        height: 3,
+                        margin: EdgeInsets.only(
+                            right: index < _steps.length - 1 ? 2 : 0),
+                        color: index <= _currentStep
+                            ? (isDark
+                                ? const Color(0xFF60A5FA)
+                                : const Color(0xFF2C3E50))
+                            : (isDark
+                                ? const Color(0xFF334155)
+                                : const Color(0xFFE2E4E8)),
+                      ),
+                    );
+                  }),
+                ),
               ),
 
-              // Body Content
-              Padding(
-                padding: const EdgeInsets.all(22.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      step.title,
-                      style: TextStyle(
-                        fontFamily: 'Georgia',
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: textHeading,
+              // Body Content (scrolls on short windows / large text
+              // instead of overflowing the dialog)
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(22.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        step.title,
+                        style: TextStyle(
+                          fontFamily: 'Georgia',
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: textHeading,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      description,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: textBody,
-                        height: 1.5,
+                      const SizedBox(height: 12),
+                      Text(
+                        description,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: textBody,
+                          height: 1.5,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    // Highlight card
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: cardBg,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: cardBorder),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(Icons.info_outline,
-                              size: 16,
-                              color: isDark
-                                  ? const Color(0xFF60A5FA)
-                                  : const Color(0xFF1A283B)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  step.highlightLabel,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: textHeading,
+                      // Highlight card
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: cardBorder),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.info_outline,
+                                size: 16,
+                                color: isDark
+                                    ? const Color(0xFF60A5FA)
+                                    : const Color(0xFF1A283B)),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    step.highlightLabel,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: textHeading,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  highlightDetail,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: textMuted,
-                                    height: 1.35,
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    highlightDetail,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: textMuted,
+                                      height: 1.35,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
 
@@ -300,8 +307,11 @@ class _OnboardingModalState extends State<OnboardingModal> {
                   borderRadius:
                       const BorderRadius.vertical(bottom: Radius.circular(7)),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
                   children: [
                     // Back or Dismiss
                     if (_currentStep > 0)
@@ -343,7 +353,8 @@ class _OnboardingModalState extends State<OnboardingModal> {
                       )
                     else
                       Wrap(
-                        spacing: 8,
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.sm,
                         children: [
                           OutlinedButton(
                             style: OutlinedButton.styleFrom(

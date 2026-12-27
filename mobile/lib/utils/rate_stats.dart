@@ -18,8 +18,8 @@ class RateInterval {
   });
 
   String get label =>
-      '95% CI ${(low * 100).toStringAsFixed(0)}–'
-      '${(high * 100).toStringAsFixed(0)}% (Wilson, n=$denominator)';
+      '95% CI ${(low * 100).toStringAsFixed(1)}–'
+      '${(high * 100).toStringAsFixed(1)}% (Wilson, n=$denominator)';
 }
 
 /// Null when the rate or denominator is missing: no interval can
@@ -100,3 +100,31 @@ String smallSampleWarningLabel(int totalPrompts) =>
 String labelShareLabel(int count, int total) => total <= 0
     ? '$count/$total (n/a)'
     : '$count/$total (${(count / total * 100).toStringAsFixed(1)}%)';
+
+/// Cohen's kappa between two label sequences of equal length:
+/// agreement beyond chance (1.0 perfect, 0 chance-level). Null
+/// when there are no pairs or kappa is undefined — both raters
+/// using a single label makes the denominator zero, and that is
+/// reported as undefined, never as a perfect 1.0. Derived
+/// client-side from labels already shown; labelled as such.
+double? cohensKappa(List<String> rater1, List<String> rater2) {
+  final n = rater1.length < rater2.length ? rater1.length : rater2.length;
+  if (n == 0) return null;
+  var agreed = 0;
+  final counts1 = <String, int>{};
+  final counts2 = <String, int>{};
+  for (var i = 0; i < n; i++) {
+    final a = rater1[i].trim().toLowerCase();
+    final b = rater2[i].trim().toLowerCase();
+    if (a == b) agreed++;
+    counts1[a] = (counts1[a] ?? 0) + 1;
+    counts2[b] = (counts2[b] ?? 0) + 1;
+  }
+  final observed = agreed / n;
+  var expected = 0.0;
+  for (final label in {...counts1.keys, ...counts2.keys}) {
+    expected += ((counts1[label] ?? 0) / n) * ((counts2[label] ?? 0) / n);
+  }
+  if (expected >= 1.0) return null;
+  return (observed - expected) / (1 - expected);
+}

@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 import 'dart:convert';
+import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:http/http.dart' as http;
@@ -773,6 +774,51 @@ class ApiService {
     }
     throw _fail('Downloading CSV export', response);
   }
+
+  /// Redacted export formats served by
+  /// `/experiments/<id>/export/redacted.<format>`.
+  static const Set<String> redactedExportFormats = {'json', 'csv', 'pdf'};
+
+  /// Demo-safe redacted export URL (labels and metrics only — no
+  /// prompt, response, judge-reasoning, or critic-critique text).
+  /// Unlike the full CSV/DPO exports this is allowlisted in public
+  /// demo mode server-side, so there is deliberately no
+  /// [_ensureDemoActionAllowed] guard here.
+  static String getRedactedExportUrl(String experimentId, String format) {
+    if (!redactedExportFormats.contains(format)) {
+      throw ArgumentError.value(
+          format, 'format', 'Must be one of: json, csv, pdf.');
+    }
+    return '$baseUrl/experiments/${Uri.encodeComponent(experimentId)}'
+        '/export/redacted.$format';
+  }
+
+  /// Raw bytes of the redacted export in [format] (json/csv/pdf).
+  static Future<Uint8List> downloadRedactedExport(
+      String experimentId, String format) async {
+    final response = await _get(
+      Uri.parse(getRedactedExportUrl(experimentId, format)),
+      headers: _headers(),
+    );
+    if (response.statusCode == 200) {
+      return response.bodyBytes;
+    }
+    throw _fail(
+        'Downloading redacted ${format.toUpperCase()} export', response);
+  }
+
+  static Future<String> downloadRedactedExportJson(String experimentId) async =>
+      utf8.decode(await downloadRedactedExport(experimentId, 'json'),
+          allowMalformed: true);
+
+  static Future<String> downloadRedactedExportCsv(String experimentId) async =>
+      utf8.decode(await downloadRedactedExport(experimentId, 'csv'),
+          allowMalformed: true);
+
+  /// Binary PDF; save it with the platform file-download helper
+  /// (web blob download), never by decoding it as text.
+  static Future<Uint8List> downloadRedactedExportPdf(String experimentId) =>
+      downloadRedactedExport(experimentId, 'pdf');
 
   // --- Inspector / red-team option helpers (pure, unit-tested) ---
 

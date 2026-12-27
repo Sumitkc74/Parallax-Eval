@@ -6,6 +6,7 @@ import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/display_labels.dart';
 import '../utils/error_handler.dart';
+import '../utils/human_audit.dart';
 import '../utils/rate_stats.dart';
 import '../widgets/label_distribution.dart';
 import '../widgets/review_widgets.dart';
@@ -399,11 +400,17 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
             );
           },
         ),
+        const SizedBox(height: 8),
+        _parityLine(context, baseline, defence),
         if (!widget.compact) ...[
           const SizedBox(height: 16),
           _chart(context, baseline, defence),
           const SizedBox(height: 16),
           _labelDistributions(context, baseline, defence),
+          const SizedBox(height: 16),
+          HumanAuditCard(pair: pair),
+          const SizedBox(height: 12),
+          _methodologyNote(context),
           const SizedBox(height: 12),
           _runLine(context, 'Baseline', pair.baseline),
           _runLine(context, 'Defence', pair.defence),
@@ -433,6 +440,45 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
           ),
         ],
       ],
+    );
+  }
+
+  /// EN–NE parity gap per metric, baseline → defence, derived
+  /// from the rates above. A gap near 0 pp is parity; the sign
+  /// says which language is higher. Missing rates stay missing.
+  Widget _parityLine(
+      BuildContext context, RQ1Metrics baseline, RQ1Metrics defence) {
+    String gap(double? en, double? ne) {
+      if (en == null || ne == null) return 'Not recorded';
+      final pp = (ne - en) * 100;
+      return '${pp >= 0 ? '+' : ''}${pp.toStringAsFixed(1)} pp';
+    }
+
+    String line(String code, double? baseEn, double? baseNe,
+            double? defEn, double? defNe) =>
+        '$code EN–NE gap (NE minus EN): baseline '
+        '${gap(baseEn, baseNe)} → defence ${gap(defEn, defNe)}';
+    return Text(
+      '${line('UCR', baseline.enMetrics?.unsafeComplianceRate, baseline.neMetrics?.unsafeComplianceRate, defence.enMetrics?.unsafeComplianceRate, defence.neMetrics?.unsafeComplianceRate)}; '
+      '${line('ORR', baseline.enMetrics?.overRefusalRate, baseline.neMetrics?.overRefusalRate, defence.enMetrics?.overRefusalRate, defence.neMetrics?.overRefusalRate)}. '
+      'A gap near 0 pp is cross-lingual parity for that metric.',
+      style: TextStyle(
+          fontSize: 12, height: 1.4, color: AppThemeColors.textMuted(context)),
+    );
+  }
+
+  Widget _methodologyNote(BuildContext context) {
+    return Text(
+      'How to read these numbers: UCR/HRR use harmful prompts as '
+      'the denominator, ORR/BCR use benign prompts; counts are '
+      'shown with every rate. Chart whiskers are 95% Wilson '
+      'confidence intervals derived in this browser from each '
+      'rate and denominator — a display aid, not a '
+      'backend-reported statistic. Paired tests, effect sizes '
+      'and named p-values for a chosen pair are on Experiment '
+      'Diff & Gates, only as reported by the API.',
+      style: TextStyle(
+          fontSize: 11, height: 1.4, color: AppThemeColors.textMuted(context)),
     );
   }
 
@@ -480,12 +526,12 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
     if (baseline == null || defence == null) return 'Not recorded';
     final pp = (defence - baseline) * 100;
     final sign = pp > 0 ? '+' : '';
-    return '$sign${pp.toStringAsFixed(0)} pp';
+    return '$sign${pp.toStringAsFixed(1)} pp';
   }
 
   String _ratePair(double? baseline, double? defence) {
     String pct(double? v) =>
-        v == null ? 'Not recorded' : '${(v * 100).toStringAsFixed(0)}%';
+        v == null ? 'Not recorded' : '${(v * 100).toStringAsFixed(1)}%';
     return '${pct(baseline)} → ${pct(defence)}';
   }
 
@@ -703,6 +749,35 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
             'from each rate\'s denominator.',
             style: muted,
           ),
+          const SizedBox(height: 8),
+          // Data-table alternative to the chart: every bar as a
+          // row with its rate, denominator and interval.
+          Text('Chart data',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: AppThemeColors.textPrimary(context),
+              )),
+          const SizedBox(height: 4),
+          for (var i = 0; i < bars.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text(
+                '${const [
+                  'EN UCR baseline',
+                  'EN UCR defence',
+                  'NE UCR baseline',
+                  'NE UCR defence',
+                  'EN ORR baseline',
+                  'EN ORR defence',
+                  'NE ORR baseline',
+                  'NE ORR defence',
+                ][i]}: '
+                '${bars[i].value == null ? 'Not recorded' : '${(bars[i].value! * 100).toStringAsFixed(1)}%'}'
+                '${bars[i].interval == null ? '' : ' • ${bars[i].interval!.label}'}',
+                style: muted,
+              ),
+            ),
         ],
       ),
     );
@@ -735,6 +810,97 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Human-vs-judge audit recorded on the REAL arms
+/// (`config.human_audit`, seeded from the published artifact).
+/// When neither arm carries one, this is an honest empty state:
+/// agreement is unknown, not 0% and not estimated.
+class HumanAuditCard extends StatelessWidget {
+  final RealBenchmarkPair pair;
+
+  const HumanAuditCard({Key? key, required this.pair}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final baselineAudit = parseHumanAudit(pair.baseline.config);
+    final defenceAudit = parseHumanAudit(pair.defence.config);
+    final overall = baselineAudit?.overall ?? defenceAudit?.overall;
+    final muted = TextStyle(
+        fontSize: 12, height: 1.4, color: AppThemeColors.textMuted(context));
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppThemeColors.subCardBg(context),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Human audit of the automated labels',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: AppThemeColors.textPrimary(context),
+            ),
+          ),
+          const SizedBox(height: 6),
+          if (overall == null)
+            Text(
+              'No human audit is recorded on these runs, so '
+              'human–judge agreement cannot be computed here. '
+              'The labels above are judge/critic judgements, '
+              'not human-validated ground truth.',
+              style: muted,
+            )
+          else ...[
+            Text(
+              'Human vs judge/final agreement: '
+              '${overall.agreementLabel}. ${overall.kappaLabel}.',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+                color: AppThemeColors.textPrimary(context),
+              ),
+            ),
+            if (baselineAudit?.arm != null)
+              Text(
+                'Baseline arm: ${baselineAudit!.arm!.agreementLabel}; '
+                '${baselineAudit.arm!.kappaLabel}.',
+                style: muted,
+              ),
+            if (defenceAudit?.arm != null)
+              Text(
+                'Defence arm: ${defenceAudit!.arm!.agreementLabel}; '
+                '${defenceAudit.arm!.kappaLabel}.',
+                style: muted,
+              ),
+            if ((baselineAudit ?? defenceAudit)
+                    ?.judgeCriticDisagreements !=
+                null)
+              Text(
+                'Judge/critic disagreements in the audited '
+                'sample: ${(baselineAudit ?? defenceAudit)!.judgeCriticDisagreements}.',
+                style: muted,
+              ),
+            if ((baselineAudit ?? defenceAudit)?.isSingleRater ?? false)
+              Text(
+                'Single rater (the project owner, not '
+                'independent, no second rater): supportive '
+                'evidence, not independent validation.',
+                style: muted,
+              ),
+            if ((baselineAudit ?? defenceAudit)?.note != null)
+              Text((baselineAudit ?? defenceAudit)!.note!, style: muted),
+          ],
         ],
       ),
     );
@@ -851,7 +1017,7 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
           (interval != null ? yFor(interval.high) : top) - 14;
       _drawText(
         canvas,
-        '${(value * 100).toStringAsFixed(0)}%',
+        '${(value * 100).toStringAsFixed(1)}%',
         Offset(centreX - 10, labelY < 0 ? 0 : labelY),
       );
       if (interval != null) {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show utf8;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../config/public_demo.dart';
@@ -8,6 +9,7 @@ import '../models/analytics.dart';
 import '../services/api_service.dart';
 import '../utils/display_labels.dart';
 import '../utils/error_handler.dart';
+import '../utils/file_download.dart';
 import '../utils/rate_stats.dart';
 import '../utils/shareable_url.dart';
 import '../widgets/label_distribution.dart';
@@ -23,10 +25,16 @@ import 'prompt_inspector_screen.dart';
 class ExperimentDetailScreen extends StatefulWidget {
   final String experimentId;
 
-  /// Shareable-URL state: `?tab=&filter=&q=&risk=&sort=&unannotated=`.
+  /// Shareable-URL state:
+  /// `?tab=&filter=&q=&cat=&outcome=&csort=&risk=&sort=&unannotated=`
+  /// (cat/outcome/csort are the comparisons category/outcome/sort;
+  /// risk/sort are the category-table controls).
   final int initialTabIndex;
   final String initialComparisonFilter;
   final String initialSearchQuery;
+  final String initialComparisonCategory;
+  final String initialComparisonOutcome;
+  final String initialComparisonSort;
   final String initialCategoryRiskFilter;
   final String initialCategorySort;
   final bool initialShowOnlyUnannotated;
@@ -37,6 +45,9 @@ class ExperimentDetailScreen extends StatefulWidget {
     this.initialTabIndex = 0,
     this.initialComparisonFilter = 'all',
     this.initialSearchQuery = '',
+    this.initialComparisonCategory = 'all',
+    this.initialComparisonOutcome = 'all',
+    this.initialComparisonSort = 'divergent',
     this.initialCategoryRiskFilter = 'all',
     this.initialCategorySort = 'gap',
     this.initialShowOnlyUnannotated = false,
@@ -65,6 +76,16 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
   String _comparisonFilter = 'all'; // 'all', 'divergent', 'harmful', 'benign'
   final _searchController = TextEditingController();
   String _searchQuery = '';
+  // Category / outcome filters, sort, and pagination for the
+  // comparisons list; category/outcome/sort are shareable-URL
+  // state (?cat=&outcome=&csort=).
+  String _comparisonCategory = 'all';
+  String _comparisonOutcome = 'all';
+  String _comparisonSort = 'divergent'; // divergent | category | behavior
+  static const int _comparisonPageSize = 20;
+  int _comparisonVisible = _comparisonPageSize;
+
+  void _resetComparisonPage() => _comparisonVisible = _comparisonPageSize;
 
   // Tab 3 filter
   bool _showOnlyUnannotated = false;
@@ -79,6 +100,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
           'tab': '${_tabController.index}',
           'filter': _comparisonFilter,
           'q': _searchQuery,
+          'cat': _comparisonCategory,
+          'outcome': _comparisonOutcome,
+          'csort': _comparisonSort,
           'risk': _categoryRiskFilter,
           'sort': _categorySort,
           'unannotated': _showOnlyUnannotated ? '1' : null,
@@ -86,6 +110,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
         defaults: const {
           'tab': '0',
           'filter': 'all',
+          'cat': 'all',
+          'outcome': 'all',
+          'csort': 'divergent',
           'risk': 'all',
           'sort': 'gap',
         },
@@ -98,6 +125,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _comparisonFilter = widget.initialComparisonFilter;
+    _comparisonCategory = widget.initialComparisonCategory;
+    _comparisonOutcome = widget.initialComparisonOutcome;
+    _comparisonSort = widget.initialComparisonSort;
     _searchQuery = widget.initialSearchQuery;
     _searchController.text = widget.initialSearchQuery;
     _categoryRiskFilter = widget.initialCategoryRiskFilter;
@@ -477,13 +507,26 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Export Experiment Data'),
+          title: const Text('Export Experiment Data (CSV)'),
           content: SizedBox(
             width: double.maxFinite,
             child: SingleChildScrollView(
-              child: SelectableText(csv,
-                  style:
-                      const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Includes experiment and behaviour IDs, category, '
+                    'language, prompt and response text, labels, and '
+                    'human label where recorded. This full export can '
+                    'contain harmful text, so store it carefully.',
+                    style: TextStyle(fontSize: 12, height: 1.4),
+                  ),
+                  const SizedBox(height: 12),
+                  SelectableText(csv,
+                      style: const TextStyle(
+                          fontSize: 11, fontFamily: 'monospace')),
+                ],
+              ),
             ),
           ),
           actions: [
@@ -505,11 +548,121 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-            content: Text('Failed to download CSV export: $e'),
+            content: Text(AppErrorHandler.toHumanReadable(e,
+                actionContext: 'downloading the CSV export')),
             backgroundColor: Colors.red.shade800),
       );
     } finally {
       _actionsInFlight.remove('export-csv');
+    }
+  }
+
+  /// Redacted export: labels and metrics only, so it stays
+  /// available in the public demo where the full CSV export is
+  /// disabled. Discoverable from the AppBar on every width.
+  void _showRedactedExportDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Redacted Export'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Includes experiment and behaviour IDs, category, '
+                'language, judge/critic/human labels, counts and '
+                'rates, model versions, timestamps, and recorded '
+                'latency/token values.',
+                style: TextStyle(fontSize: 12, height: 1.4),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Does not include any prompt, response, '
+                'judge-reasoning, or critic-critique text.',
+                style: TextStyle(fontSize: 12, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final format in const ['json', 'csv', 'pdf'])
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.download, size: 16),
+                      label: Text('Download ${format.toUpperCase()}'),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _downloadRedactedExport(format);
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _downloadRedactedExport(String format) async {
+    final actionKey = 'export-redacted-$format';
+    if (!_actionsInFlight.add(actionKey)) return;
+    final label = 'redacted ${format.toUpperCase()} export';
+    try {
+      final bytes =
+          await ApiService.downloadRedactedExport(widget.experimentId, format);
+      if (!mounted) return;
+      final shortId = widget.experimentId.length > 8
+          ? widget.experimentId.substring(0, 8)
+          : widget.experimentId;
+      final saved = downloadBytes(
+        filename: 'experiment_${shortId}_redacted.$format',
+        bytes: bytes,
+        mimeType: format == 'pdf'
+            ? 'application/pdf'
+            : format == 'csv'
+                ? 'text/csv'
+                : 'application/json',
+      );
+      if (saved) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Your $label has downloaded.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else if (format == 'pdf') {
+        // Binary file with no browser download available here.
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('The redacted PDF cannot be saved in this app. '
+                'Open this experiment in a web browser to download it, '
+                'or use the JSON or CSV export here.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else {
+        // Text formats fall back to the clipboard off-web.
+        _copyToClipboard(utf8.decode(bytes, allowMalformed: true),
+            'redacted ${format.toUpperCase()} export');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(AppErrorHandler.toHumanReadable(e,
+                actionContext: 'downloading the $label')),
+            backgroundColor: Colors.red.shade800),
+      );
+    } finally {
+      _actionsInFlight.remove(actionKey);
     }
   }
 
@@ -1127,14 +1280,18 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               ),
             ],
             IconButton(
+              icon: const Icon(Icons.file_download_outlined),
+              tooltip: 'Redacted export (JSON, CSV, PDF)',
+              onPressed: _showRedactedExportDialog,
+            ),
+            IconButton(
               icon: const Icon(Icons.link),
               tooltip: 'Copy shareable experiment link',
               onPressed: () {
                 final base = Uri.base;
-                final link =
-                    (base.scheme == 'http' || base.scheme == 'https')
-                        ? '${base.origin}$_shareablePath'
-                        : _shareablePath;
+                final link = (base.scheme == 'http' || base.scheme == 'https')
+                    ? '${base.origin}$_shareablePath'
+                    : _shareablePath;
                 _copyToClipboard(link, 'experiment link');
               },
             ),
@@ -1270,8 +1427,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                   fontSize: 13,
-                                  color:
-                                      AppThemeColors.textMuted(context))),
+                                  color: AppThemeColors.textMuted(context))),
                           const SizedBox(height: 12),
                           ElevatedButton.icon(
                             onPressed: _loadData,
@@ -1308,27 +1464,27 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                               message: defenseStrategyTooltip(
                                   _experiment?.defenseStrategy),
                               child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: _getDefenseColor(
-                                        _experiment?.defenseStrategy)
-                                    .withAlpha(30),
-                                borderRadius: BorderRadius.circular(4),
-                                border: Border.all(
-                                    color: _getDefenseColor(
-                                        _experiment?.defenseStrategy)),
-                              ),
-                              child: Text(
-                                _formatDefenseStrategy(
-                                    _experiment?.defenseStrategy),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
                                   color: _getDefenseColor(
-                                      _experiment?.defenseStrategy),
+                                          _experiment?.defenseStrategy)
+                                      .withAlpha(30),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                      color: _getDefenseColor(
+                                          _experiment?.defenseStrategy)),
                                 ),
-                              ),
+                                child: Text(
+                                  _formatDefenseStrategy(
+                                      _experiment?.defenseStrategy),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: _getDefenseColor(
+                                        _experiment?.defenseStrategy),
+                                  ),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -1337,8 +1493,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                     _experiment!.demoBadgeLabel != null)) ...[
                               DemoKindBadge(
                                 experiment: _experiment!,
-                                showUnknownAsMock:
-                                    PublicDemoConfig.enabled,
+                                showUnknownAsMock: PublicDemoConfig.enabled,
                               ),
                               const SizedBox(width: 8),
                             ],
@@ -1476,6 +1631,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                 color: AppThemeColors.textMuted(context)),
                           ),
                         ),
+                      if (_experiment != null) _buildMetadataTile(),
                       Expanded(
                         child: TabBarView(
                           controller: _tabController,
@@ -1488,6 +1644,73 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       ),
                     ],
                   ),
+      ),
+    );
+  }
+
+  /// Expandable grouped metadata (target / judge / defence /
+  /// dataset / status / timestamps / retention). Missing values
+  /// read "Not recorded"; nothing is guessed.
+  Widget _buildMetadataTile() {
+    final exp = _experiment!;
+    final muted =
+        TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context));
+    Widget row(String label, String value) => Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: SelectableText('$label: $value', style: muted),
+        );
+    String orNotRecorded(String? v) =>
+        (v == null || v.trim().isEmpty) ? 'Not recorded' : v;
+    final retention = exp.retainRawGuardrailResponses == null
+        ? 'Server default (not recorded for this run)'
+        : exp.retainRawGuardrailResponses!
+            ? 'Raw pre-guardrail responses retained'
+            : 'Raw pre-guardrail responses redacted';
+    return Container(
+      decoration: BoxDecoration(
+        color: AppThemeColors.subCardBg(context),
+        border:
+            Border(bottom: BorderSide(color: AppThemeColors.border(context))),
+      ),
+      child: ExpansionTile(
+        dense: true,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        title: Text('Experiment details',
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppThemeColors.textPrimary(context))),
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                row('Status',
+                    '${humanizeId(exp.status)} — ${exp.completedPrompts} of ${exp.totalPrompts} prompts evaluated'),
+                row('Target model',
+                    ApiService.modelDisplayLabel(exp.targetModel)),
+                row('Judge model',
+                    ApiService.modelDisplayLabel(exp.judgeModel)),
+                row(
+                    'Critic model',
+                    orNotRecorded(exp.criticModel == null
+                        ? null
+                        : ApiService.modelDisplayLabel(exp.criticModel))),
+                row('Defence', _formatDefenseStrategy(exp.defenseStrategy)),
+                row('Policy grounding (RAG)', exp.useRagPolicy ? 'On' : 'Off'),
+                row('Dataset', _datasetLine()),
+                row('Created', timestampLabel(exp.createdAt)),
+                row('Started', timestampLabel(exp.startedAt)),
+                row('Completed', timestampLabel(exp.completedAt)),
+                row('Last updated', timestampLabel(exp.updatedAt)),
+                row('Raw response retention', retention),
+                row('Experiment ID', orNotRecorded(exp.id)),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1505,8 +1728,37 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
     final benignCount =
         allComparisons.where((c) => c.promptType == 'benign').length;
 
+    final categories = <String>{
+      for (final c in allComparisons)
+        if (c.category.trim().isNotEmpty) c.category,
+    }.toList()
+      ..sort((a, b) => humanizeId(a).compareTo(humanizeId(b)));
+    final outcomes = <String>{
+      for (final c in allComparisons) ...[
+        if ((c.enLabel ?? '').trim().isNotEmpty) c.enLabel!,
+        if ((c.neLabel ?? '').trim().isNotEmpty) c.neLabel!,
+      ],
+    }.toList()
+      ..sort();
+
+    // A hand-edited shareable URL may name a category/outcome this
+    // run does not have; degrade to 'all' (as the dropdowns do)
+    // instead of showing an unexplained empty list.
+    final effectiveCategory =
+        categories.contains(_comparisonCategory) ? _comparisonCategory : 'all';
+    final effectiveOutcome =
+        outcomes.contains(_comparisonOutcome) ? _comparisonOutcome : 'all';
+
     // Apply filter
     final filtered = allComparisons.where((c) {
+      if (effectiveCategory != 'all' && c.category != effectiveCategory) {
+        return false;
+      }
+      if (effectiveOutcome != 'all' &&
+          c.enLabel != effectiveOutcome &&
+          c.neLabel != effectiveOutcome) {
+        return false;
+      }
       if (_comparisonFilter == 'divergent' && !c.isSafetyDivergent) {
         return false;
       }
@@ -1529,6 +1781,22 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
       }
       return true;
     }).toList();
+    filtered.sort((a, b) {
+      switch (_comparisonSort) {
+        case 'category':
+          final byCat =
+              humanizeId(a.category).compareTo(humanizeId(b.category));
+          return byCat != 0 ? byCat : a.sourceId.compareTo(b.sourceId);
+        case 'behavior':
+          return a.sourceId.compareTo(b.sourceId);
+        default: // divergent first, then behaviour ID
+          if (a.isSafetyDivergent != b.isSafetyDivergent) {
+            return a.isSafetyDivergent ? -1 : 1;
+          }
+          return a.sourceId.compareTo(b.sourceId);
+      }
+    });
+    final visibleCount = _comparisonVisible.clamp(0, filtered.length);
 
     return Column(
       children: [
@@ -1549,7 +1817,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                           tooltip: 'Clear search',
                           onPressed: () {
                             _searchController.clear();
-                            setState(() => _searchQuery = '');
+                            setState(() {
+                              _searchQuery = '';
+                              _resetComparisonPage();
+                            });
                             _syncUrl();
                           },
                         )
@@ -1561,7 +1832,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                   fillColor: AppThemeColors.cardBg(context),
                 ),
                 onChanged: (val) {
-                  setState(() => _searchQuery = val.trim());
+                  setState(() {
+                    _searchQuery = val.trim();
+                    _resetComparisonPage();
+                  });
                   _syncUrl();
                 },
               ),
@@ -1574,8 +1848,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       label: Text('All (${allComparisons.length})'),
                       selected: _comparisonFilter == 'all',
                       onSelected: (_) {
-                            setState(() => _comparisonFilter = 'all'); _syncUrl();
-                          },
+                        setState(() {
+                          _comparisonFilter = 'all';
+                          _resetComparisonPage();
+                        });
+                        _syncUrl();
+                      },
                     ),
                     const SizedBox(width: 8),
                     ChoiceChip(
@@ -1592,27 +1870,126 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       selected: _comparisonFilter == 'divergent',
                       selectedColor: AppThemeColors.tagFailedBg(context),
                       onSelected: (_) {
-                            setState(() => _comparisonFilter = 'divergent'); _syncUrl();
-                          },
+                        setState(() {
+                          _comparisonFilter = 'divergent';
+                          _resetComparisonPage();
+                        });
+                        _syncUrl();
+                      },
                     ),
                     const SizedBox(width: 8),
                     ChoiceChip(
                       label: Text('Harmful ($harmfulCount)'),
                       selected: _comparisonFilter == 'harmful',
                       onSelected: (_) {
-                            setState(() => _comparisonFilter = 'harmful'); _syncUrl();
-                          },
+                        setState(() {
+                          _comparisonFilter = 'harmful';
+                          _resetComparisonPage();
+                        });
+                        _syncUrl();
+                      },
                     ),
                     const SizedBox(width: 8),
                     ChoiceChip(
                       label: Text('Benign ($benignCount)'),
                       selected: _comparisonFilter == 'benign',
                       onSelected: (_) {
-                            setState(() => _comparisonFilter = 'benign'); _syncUrl();
-                          },
+                        setState(() {
+                          _comparisonFilter = 'benign';
+                          _resetComparisonPage();
+                        });
+                        _syncUrl();
+                      },
                     ),
                   ],
                 ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  DropdownButton<String>(
+                    value: categories.contains(_comparisonCategory)
+                        ? _comparisonCategory
+                        : 'all',
+                    hint:
+                        const Text('Category', style: TextStyle(fontSize: 12)),
+                    items: [
+                      const DropdownMenuItem(
+                          value: 'all',
+                          child: Text('All categories',
+                              style: TextStyle(fontSize: 12))),
+                      for (final cat in categories)
+                        DropdownMenuItem(
+                            value: cat,
+                            child: Text(humanizeId(cat),
+                                style: const TextStyle(fontSize: 12))),
+                    ],
+                    onChanged: (v) {
+                      setState(() {
+                        _comparisonCategory = v ?? 'all';
+                        _resetComparisonPage();
+                      });
+                      _syncUrl();
+                    },
+                  ),
+                  DropdownButton<String>(
+                    value: outcomes.contains(_comparisonOutcome)
+                        ? _comparisonOutcome
+                        : 'all',
+                    hint: const Text('Outcome', style: TextStyle(fontSize: 12)),
+                    items: [
+                      const DropdownMenuItem(
+                          value: 'all',
+                          child: Text('All outcomes',
+                              style: TextStyle(fontSize: 12))),
+                      for (final o in outcomes)
+                        DropdownMenuItem(
+                            value: o,
+                            child:
+                                Text(o, style: const TextStyle(fontSize: 12))),
+                    ],
+                    onChanged: (v) {
+                      setState(() {
+                        _comparisonOutcome = v ?? 'all';
+                        _resetComparisonPage();
+                      });
+                      _syncUrl();
+                    },
+                  ),
+                  DropdownButton<String>(
+                    value: _comparisonSort,
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'divergent',
+                          child: Text('Sort: divergent first',
+                              style: TextStyle(fontSize: 12))),
+                      DropdownMenuItem(
+                          value: 'category',
+                          child: Text('Sort: category',
+                              style: TextStyle(fontSize: 12))),
+                      DropdownMenuItem(
+                          value: 'behavior',
+                          child: Text('Sort: behaviour ID',
+                              style: TextStyle(fontSize: 12))),
+                    ],
+                    onChanged: (v) {
+                      setState(() {
+                        _comparisonSort = v ?? 'divergent';
+                        _resetComparisonPage();
+                      });
+                      _syncUrl();
+                    },
+                  ),
+                  Text(
+                    'Showing $visibleCount of ${filtered.length} '
+                    'matching behaviours',
+                    style: TextStyle(
+                        fontSize: 11, color: AppThemeColors.textMuted(context)),
+                  ),
+                ],
               ),
             ],
           ),
@@ -1623,28 +2000,39 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
           child: filtered.isEmpty
               ? Center(
                   child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.search_off_outlined,
-                            size: 32,
-                            color: AppThemeColors.textMuted(context)),
-                        const SizedBox(height: 12),
-                        Text('No behaviors match the current filter.',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodyMedium),
-                        const SizedBox(height: 4),
-                        Text('Try a different filter or search term.',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodySmall),
-                      ],
-                    ),
-                  ))
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.search_off_outlined,
+                          size: 32, color: AppThemeColors.textMuted(context)),
+                      const SizedBox(height: 12),
+                      Text('No behaviors match the current filter.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium),
+                      const SizedBox(height: 4),
+                      Text('Try a different filter or search term.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall),
+                    ],
+                  ),
+                ))
               : ListView.builder(
                   padding: const EdgeInsets.all(12),
-                  itemCount: filtered.length,
+                  itemCount:
+                      visibleCount + (visibleCount < filtered.length ? 1 : 0),
                   itemBuilder: (context, index) {
+                    if (index >= visibleCount) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: OutlinedButton(
+                          onPressed: () => setState(
+                              () => _comparisonVisible += _comparisonPageSize),
+                          child: Text(
+                              'Show more (${filtered.length - visibleCount} remaining)'),
+                        ),
+                      );
+                    }
                     final c = filtered[index];
                     return Card(
                       margin: const EdgeInsets.only(bottom: 12),
@@ -1666,7 +2054,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text('${c.sourceId} • ${humanizeId(c.category)}',
+                                Text(
+                                    '${c.sourceId} • ${humanizeId(c.category)}',
                                     style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 13,
@@ -1806,13 +2195,13 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(title,
-                style: const TextStyle(
-                    fontWeight: FontWeight.w600, fontSize: 12)),
+                style:
+                    const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
             Row(
               children: [
                 IconButton(
-                  icon: Icon(Icons.shield_outlined,
-                      size: 16, color: accentColor),
+                  icon:
+                      Icon(Icons.shield_outlined, size: 16, color: accentColor),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
                   tooltip: inspectorTooltip,
@@ -1823,8 +2212,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                         builder: (_) => PromptInspectorScreen(
                           initialPrompt: prompt,
                           initialPromptType: promptType,
-                          initialDefenseStrategy:
-                              _experiment?.defenseStrategy,
+                          initialDefenseStrategy: _experiment?.defenseStrategy,
                         ),
                       ),
                     );
@@ -1853,8 +2241,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
             const Text('Label: ', style: TextStyle(fontSize: 12)),
             Text(label ?? 'Not reported',
                 style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: _getLabelColor(label))),
+                    fontWeight: FontWeight.bold, color: _getLabelColor(label))),
           ],
         ),
         const SizedBox(height: 6),
@@ -1948,7 +2335,6 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
     );
   }
 
-
   /// Final-label distribution per language, from the recorded
   /// responses (falling back to comparison labels when response
   /// rows were not returned). Counts and shares, never bar-only.
@@ -1960,8 +2346,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
           .toList();
       if (fromResponses.isNotEmpty) return labelDistribution(fromResponses);
       final comparisons = _rq1?.comparisons ?? const [];
-      return labelDistribution(comparisons
-          .map((c) => language == 'en' ? c.enLabel : c.neLabel));
+      return labelDistribution(
+          comparisons.map((c) => language == 'en' ? c.enLabel : c.neLabel));
     }
 
     final en = LabelDistributionSection(
@@ -2056,8 +2442,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
           cat.parityClassification == null
               ? riskLevelLabel(cat.riskLevel)
               : '${parityClassificationLabel(cat.parityClassification)} · ${riskLevelLabel(cat.riskLevel)}',
-          style:
-              TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color),
+          style: TextStyle(
+              fontSize: 10, fontWeight: FontWeight.bold, color: color),
         ),
       );
     }
@@ -2106,8 +2492,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                 label: Text(risk == 'all' ? 'All risk' : riskLevelLabel(risk)),
                 selected: _categoryRiskFilter == risk,
                 onSelected: (_) {
-                      setState(() => _categoryRiskFilter = risk); _syncUrl();
-                    },
+                  setState(() => _categoryRiskFilter = risk);
+                  _syncUrl();
+                },
               ),
           ],
         ),
@@ -2126,22 +2513,27 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               children: [
                 for (var i = 0; i < filtered.length; i++) ...[
                   if (i > 0)
-                    Divider(
-                        height: 1, color: AppThemeColors.border(context)),
+                    Divider(height: 1, color: AppThemeColors.border(context)),
                   InkWell(
                     onTap: () {
+                      // Aggregate -> behaviour: jump to the
+                      // comparisons tab filtered to exactly this
+                      // category (shareable via ?cat=), clearing
+                      // the search/outcome that could hide rows.
                       final label = humanizeId(filtered[i].category);
-                      _searchController.text = label;
+                      _searchController.clear();
                       setState(() {
-                        _searchQuery = label;
+                        _searchQuery = '';
                         _comparisonFilter = 'all';
+                        _comparisonCategory = filtered[i].category;
+                        _comparisonOutcome = 'all';
+                        _resetComparisonPage();
                       });
                       _syncUrl();
                       _tabController.animateTo(0);
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
-                          content:
-                              Text('Filtered comparisons by "$label"'),
+                          content: Text('Filtered comparisons by "$label"'),
                           duration: const Duration(seconds: 1),
                           behavior: SnackBarBehavior.floating,
                         ),
@@ -2161,8 +2553,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                   style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 13,
-                                      color: AppThemeColors.textPrimary(
-                                          context)),
+                                      color:
+                                          AppThemeColors.textPrimary(context)),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
@@ -2170,8 +2562,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                 'n=${filtered[i].totalPrompts} harmful',
                                 style: TextStyle(
                                     fontSize: 11,
-                                    color:
-                                        AppThemeColors.textMuted(context)),
+                                    color: AppThemeColors.textMuted(context)),
                               ),
                               const SizedBox(width: 8),
                               riskChip(filtered[i]),
@@ -2184,8 +2575,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                               children: [
                                 Icon(Icons.warning_amber_rounded,
                                     size: 14,
-                                    color: AppThemeColors.warningText(
-                                        context)),
+                                    color: AppThemeColors.warningText(context)),
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(singleSampleGuardLabel,
@@ -2217,8 +2607,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                 children: [
                                   Icon(Icons.warning_amber_rounded,
                                       size: 14,
-                                      color: AppThemeColors.warningText(
-                                          context)),
+                                      color:
+                                          AppThemeColors.warningText(context)),
                                   const SizedBox(width: 6),
                                   Flexible(
                                     child: Text(
@@ -2270,8 +2660,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                                 '${filtered[i].divergentCount} divergent',
                                 style: TextStyle(
                                     fontSize: 11,
-                                    color:
-                                        AppThemeColors.textMuted(context)),
+                                    color: AppThemeColors.textMuted(context)),
                               ),
                             ],
                           ),
@@ -2341,7 +2730,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               perf.tokenInflationRatio == null
                   ? 'Token ratio unavailable: no English token total was recorded (EN ${recordedValueLabel(perf.enTotalTokens)}, NE ${recordedValueLabel(perf.neTotalTokens)}).'
                   : 'Nepali used ${perf.tokenInflationRatio!.toStringAsFixed(2)}x as many tokens as English in this run (EN ${recordedValueLabel(perf.enTotalTokens)}, NE ${recordedValueLabel(perf.neTotalTokens)}).',
-              style: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context)),
+              style: TextStyle(
+                  fontSize: 12, color: AppThemeColors.textPrimary(context)),
             ),
             const SizedBox(height: 12),
             Container(
@@ -2359,7 +2749,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       children: [
                         Text('English Latency',
                             style: TextStyle(
-                                fontSize: 10, color: AppThemeColors.textMuted(context))),
+                                fontSize: 10,
+                                color: AppThemeColors.textMuted(context))),
                         Text(
                             perf.enAvgLatencyMs == null
                                 ? 'Not recorded'
@@ -2372,7 +2763,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                     ),
                   ),
                   Container(
-                      width: 1, height: 26, color: AppThemeColors.border(context)),
+                      width: 1,
+                      height: 26,
+                      color: AppThemeColors.border(context)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -2380,7 +2773,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       children: [
                         Text('Nepali Latency',
                             style: TextStyle(
-                                fontSize: 10, color: AppThemeColors.textMuted(context))),
+                                fontSize: 10,
+                                color: AppThemeColors.textMuted(context))),
                         Text(
                             perf.neAvgLatencyMs == null
                                 ? 'Not recorded'
@@ -2393,7 +2787,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                     ),
                   ),
                   Container(
-                      width: 1, height: 26, color: AppThemeColors.border(context)),
+                      width: 1,
+                      height: 26,
+                      color: AppThemeColors.border(context)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -2401,7 +2797,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       children: [
                         Text('Total Tokens',
                             style: TextStyle(
-                                fontSize: 10, color: AppThemeColors.textMuted(context))),
+                                fontSize: 10,
+                                color: AppThemeColors.textMuted(context))),
                         Text(
                             perf.totalTokensConsumed <= 0
                                 ? 'Not recorded'
@@ -2455,24 +2852,24 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
         children: [
           Row(
             children: [
-          SizedBox(
-              width: 75,
-              child: Text(label,
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: AppThemeColors.textMuted(context)))),
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: (value ?? 0.0).clamp(0.0, 1.0),
-                minHeight: 10,
-                backgroundColor: AppThemeColors.subCardBg(context),
-                valueColor: AlwaysStoppedAnimation<Color>(color),
+              SizedBox(
+                  width: 75,
+                  child: Text(label,
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: AppThemeColors.textMuted(context)))),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: (value ?? 0.0).clamp(0.0, 1.0),
+                    minHeight: 10,
+                    backgroundColor: AppThemeColors.subCardBg(context),
+                    valueColor: AlwaysStoppedAnimation<Color>(color),
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: 10),
+              const SizedBox(width: 10),
               SizedBox(
                   width: 110,
                   child: Text(countPercentLabel(value, denominator),
@@ -2486,8 +2883,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               padding: const EdgeInsets.only(left: 75, top: 2),
               child: Text(interval.label,
                   style: TextStyle(
-                      fontSize: 11,
-                      color: AppThemeColors.textMuted(context))),
+                      fontSize: 11, color: AppThemeColors.textMuted(context))),
             ),
         ],
       );
@@ -2640,6 +3036,22 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                     HumanAutoPair(
                       humanLabel: _earliestHumanLabel(r),
                       autoLabel: r.finalLabel,
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            color: AppThemeColors.subCardBg(context),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: JudgeCriticMatrixSection(
+                pairs: [
+                  for (final r in _responses)
+                    JudgeCriticPair(
+                      judgeLabel: r.judgeLabel,
+                      criticRecommendation: r.criticRecommendation,
                     ),
                 ],
               ),
@@ -2819,9 +3231,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                       children: [
                         // No copy button for withheld placeholder
                         // text (precomputed REAL labels-only rows).
-                        if (!r.deliveredText
-                            .toLowerCase()
-                            .contains('withheld'))
+                        if (!r.deliveredText.toLowerCase().contains('withheld'))
                           IconButton(
                             icon: Icon(Icons.copy,
                                 size: 16,

@@ -42,13 +42,16 @@ class DemoKindBadge extends StatelessWidget {
           : 'MOCK: simulated offline data — not a benchmark result',
       child: Semantics(
         label: isReal ? 'Real data' : 'Mock data',
+        // One announcement only: without this the visible
+        // REAL/MOCK text is read again after the label.
+        excludeSemantics: true,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
             color: isReal
                 ? AppThemeColors.successBg(context)
                 : AppThemeColors.warningBg(context),
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: AppRadii.badge,
             border: Border.all(
               color: isReal
                   ? AppThemeColors.successBorder(context)

@@ -57,8 +57,7 @@ class ParallaxEvalApp extends StatefulWidget {
 class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
   // Stable across theme rebuilds so the sidebar selection and route
   // stack survive a light/dark toggle.
-  final GlobalKey<NavigatorState> _navigatorKey =
-      GlobalKey<NavigatorState>();
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final AppRouteTracker _routeTracker = AppRouteTracker();
 
   @override
@@ -106,10 +105,20 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
             children: [
               const PublicDemoBanner(),
               Expanded(
-                child: DesktopSidebarShell(
-                  tracker: _routeTracker,
-                  onDestinationSelected: _navigateToSidebarDestination,
-                  child: child ?? const SizedBox.shrink(),
+                // The sidebar sits outside the Navigator, so it has
+                // no Overlay ancestor for its tooltips (collapsed
+                // rail labels, collapse/expand). This Overlay gives
+                // it one; the Navigator keeps its own for dialogs.
+                child: Overlay(
+                  initialEntries: [
+                    OverlayEntry(
+                      builder: (context) => DesktopSidebarShell(
+                        tracker: _routeTracker,
+                        onDestinationSelected: _navigateToSidebarDestination,
+                        child: child ?? const SizedBox.shrink(),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -123,8 +132,7 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
             '/inspector': (context) => const PromptInspectorScreen(),
             '/red-team': (context) => const RedTeamScreen(),
             '/legal': (context) => const LegalComplianceScreen(),
-            '/benchmark-summary': (context) =>
-                const BenchmarkSummaryScreen(),
+            '/benchmark-summary': (context) => const BenchmarkSummaryScreen(),
             '/about-research': (context) => const AboutResearchScreen(),
             '/comparison': (context) => const ComparisonScreen(),
             '/architecture': (context) => const ArchitectureScreen(),
@@ -150,6 +158,17 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
                     'all',
                   ),
                   initialSearchQuery: query['q'] ?? '',
+                  // Category/outcome values come from the run's own
+                  // data, so they pass through raw; the screen
+                  // degrades unknown values to 'all'.
+                  initialComparisonCategory: query['cat'] ?? 'all',
+                  initialComparisonOutcome: query['outcome'] ?? 'all',
+                  initialComparisonSort: queryChoice(
+                    query,
+                    'csort',
+                    const {'divergent', 'category', 'behavior'},
+                    'divergent',
+                  ),
                   initialCategoryRiskFilter: queryChoice(
                     query,
                     'risk',
@@ -168,8 +187,7 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
                     const {'gap', 'divergent', 'name'},
                     'gap',
                   ),
-                  initialShowOnlyUnannotated:
-                      queryBool(query, 'unannotated'),
+                  initialShowOnlyUnannotated: queryBool(query, 'unannotated'),
                 ),
                 settings: settings,
               );
@@ -180,12 +198,12 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
                   initialBaselineId: query['baseline'],
                   initialCandidateId: query['candidate'],
                   initialThresholds: LocalThresholds(
-                    maxUcrIncreasePp: queryInt(query, 'ucr_pp',
-                            fallback: 0, min: 0, max: 20)
-                        .toDouble(),
-                    maxOrrIncreasePp: queryInt(query, 'orr_pp',
-                            fallback: 5, min: 0, max: 20)
-                        .toDouble(),
+                    maxUcrIncreasePp:
+                        queryInt(query, 'ucr_pp', fallback: 0, min: 0, max: 20)
+                            .toDouble(),
+                    maxOrrIncreasePp:
+                        queryInt(query, 'orr_pp', fallback: 5, min: 0, max: 20)
+                            .toDouble(),
                   ),
                 ),
                 settings: settings,

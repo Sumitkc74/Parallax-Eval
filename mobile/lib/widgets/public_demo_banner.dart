@@ -12,36 +12,41 @@ class PublicDemoBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!PublicDemoConfig.enabled) return const SizedBox.shrink();
-    return Material(
-      color: AppThemeColors.warningBg(context),
-      shape: Border(
-          bottom: BorderSide(color: AppThemeColors.warningBorder(context))),
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.science_outlined,
-                size: 16,
-                color: AppThemeColors.warningText(context),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  PublicDemoConfig.bannerText,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.2,
+    return Semantics(
+      container: true,
+      child: Material(
+        color: AppThemeColors.warningBg(context),
+        shape: Border(
+            bottom: BorderSide(color: AppThemeColors.warningBorder(context))),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ExcludeSemantics(
+                  child: Icon(
+                    Icons.science_outlined,
+                    size: 16,
                     color: AppThemeColors.warningText(context),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: AppSpacing.sm),
+                Flexible(
+                  child: Text(
+                    PublicDemoConfig.bannerText,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.2,
+                      color: AppThemeColors.warningText(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

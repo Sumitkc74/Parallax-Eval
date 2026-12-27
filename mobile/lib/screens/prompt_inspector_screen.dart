@@ -481,8 +481,7 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                       initialValue: _defenseStrategy,
                       decoration: InputDecoration(
                           labelText: 'Defense Strategy',
-                          helperText:
-                              defenseStrategyTooltip(_defenseStrategy),
+                          helperText: defenseStrategyTooltip(_defenseStrategy),
                           helperMaxLines: 3,
                           border: const OutlineInputBorder(),
                           isDense: true),
@@ -734,6 +733,20 @@ class _PromptInspectorScreenState extends State<PromptInspectorScreen> {
                     ),
                   ),
 
+                if (_result == null &&
+                    _baselineResult == null &&
+                    _error == null &&
+                    !_isLoading)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Text(
+                      'No result yet. Enter a prompt, choose the '
+                      'models, then run the safety check.',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: AppThemeColors.textMuted(context)),
+                    ),
+                  ),
                 if (!_resultCompareMode && _result != null)
                   _buildResultCards(_result!),
                 if (_resultCompareMode &&

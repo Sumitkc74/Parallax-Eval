@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import '../config/app_version.dart';
 import '../config/public_demo.dart';
 import '../theme/app_theme.dart';
+import 'parallax_logo.dart';
 
 /// One persistent-sidebar destination: an existing named route with the
 /// same label and icon the dashboard drawer already uses for it.
@@ -13,12 +14,67 @@ class SidebarDestination {
   final String label;
   final IconData icon;
 
+  /// Navigation group heading (Overview / Research / Evaluation /
+  /// Governance) shown above the first destination of each group.
+  final String group;
+
   const SidebarDestination({
     required this.route,
     required this.label,
     required this.icon,
+    required this.group,
   });
 }
+
+/// Sidebar destinations in dashboard-drawer order (Alt+1..Alt+7
+/// follow this order), grouped for scanning. Shared by the full
+/// sidebar and the collapsed icon rail.
+List<SidebarDestination> sidebarDestinations() => [
+      const SidebarDestination(
+        route: '/',
+        label: 'Safety Dashboard',
+        icon: Icons.dashboard_outlined,
+        group: 'Overview',
+      ),
+      const SidebarDestination(
+        route: '/benchmark-summary',
+        label: 'Real Benchmark Results',
+        icon: Icons.analytics_outlined,
+        group: 'Research',
+      ),
+      const SidebarDestination(
+        route: '/about-research',
+        label: 'About the Research',
+        icon: Icons.menu_book_outlined,
+        group: 'Research',
+      ),
+      SidebarDestination(
+        route: '/inspector',
+        label: PublicDemoConfig.enabled
+            ? 'Mock Safety Inspector'
+            : 'Live Safety Inspector',
+        icon: Icons.search_outlined,
+        group: 'Evaluation',
+      ),
+      const SidebarDestination(
+        route: '/comparison',
+        label: 'Experiment Diff & Gates',
+        icon: Icons.compare_arrows_outlined,
+        group: 'Evaluation',
+      ),
+      const SidebarDestination(
+        route: '/red-team',
+        label: 'Adaptive Red-Team Mutator',
+        icon: Icons.psychology_outlined,
+        group: 'Evaluation',
+      ),
+      const SidebarDestination(
+        route: '/legal',
+        label: 'Governance & Ethics',
+        icon: Icons.gavel_outlined,
+        group: 'Governance',
+      ),
+    ];
 
 /// The dashboard is reachable as both '/' (initial route) and
 /// '/dashboard'; both names select the same sidebar destination.
@@ -180,12 +236,19 @@ class AppRouteTracker extends NavigatorObserver with ChangeNotifier {
 /// [DesktopSidebarShell.breakpoint] and wider. Below that width the
 /// shell collapses to zero width and the existing mobile navigation
 /// (dashboard drawer, per-screen AppBars) is untouched.
-class DesktopSidebarShell extends StatelessWidget {
-  /// Minimum width for the persistent sidebar. The content area keeps
-  /// at least breakpoint - sidebarWidth = 768px, the width the
-  /// dashboard already treats as its desktop layout.
+class DesktopSidebarShell extends StatefulWidget {
+  /// Minimum width for the full persistent sidebar. The content
+  /// area keeps at least breakpoint - sidebarWidth = 768px, the
+  /// width the dashboard already treats as its desktop layout.
   static const double breakpoint = 1024;
+
+  /// Minimum width for the collapsed icon rail. Between this and
+  /// [breakpoint] navigation stays visible as icons with tooltips
+  /// instead of disappearing; below it the existing mobile
+  /// navigation (dashboard drawer, per-screen AppBars) is used.
+  static const double railBreakpoint = 768;
   static const double sidebarWidth = 256;
+  static const double railWidth = 72;
 
   final AppRouteTracker tracker;
   final ValueChanged<String> onDestinationSelected;
@@ -199,34 +262,242 @@ class DesktopSidebarShell extends StatelessWidget {
   }) : super(key: key);
 
   @override
+  State<DesktopSidebarShell> createState() => _DesktopSidebarShellState();
+}
+
+class _DesktopSidebarShellState extends State<DesktopSidebarShell> {
+  // Manual collapse at desktop widths; narrower widths always use
+  // the rail, so this only matters at/above the breakpoint.
+  bool _collapsed = false;
+
+  @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showSidebar =
-            constraints.hasBoundedWidth && constraints.maxWidth >= breakpoint;
-        // The Row structure never changes across the breakpoint: the
-        // sidebar slot only changes width. Inserting/removing a
-        // sibling would remount the Navigator subtree and lose the
-        // route stack and screen state on resize.
+        final width = constraints.hasBoundedWidth ? constraints.maxWidth : 0.0;
+        final full = width >= DesktopSidebarShell.breakpoint && !_collapsed;
+        final rail = !full && width >= DesktopSidebarShell.railBreakpoint;
+        // The Row structure never changes across breakpoints: the
+        // sidebar slot only changes width/content. Inserting or
+        // removing a sibling would remount the Navigator subtree
+        // and lose the route stack and screen state on resize.
         return Row(
           children: [
             SizedBox(
-              width: showSidebar ? sidebarWidth : 0,
-              child: showSidebar
+              width: full
+                  ? DesktopSidebarShell.sidebarWidth
+                  : rail
+                      ? DesktopSidebarShell.railWidth
+                      : 0,
+              child: (full || rail)
                   ? ListenableBuilder(
-                      listenable: tracker,
-                      builder: (context, _) => DesktopSidebar(
-                        currentRouteName: tracker.currentRouteName,
-                        enabled: !tracker.hasModalRoute,
-                        onDestinationSelected: onDestinationSelected,
-                      ),
+                      listenable: widget.tracker,
+                      builder: (context, _) => full
+                          ? DesktopSidebar(
+                              currentRouteName: widget.tracker.currentRouteName,
+                              enabled: !widget.tracker.hasModalRoute,
+                              onDestinationSelected:
+                                  widget.onDestinationSelected,
+                              onCollapse: () =>
+                                  setState(() => _collapsed = true),
+                            )
+                          : CollapsedSidebarRail(
+                              currentRouteName: widget.tracker.currentRouteName,
+                              enabled: !widget.tracker.hasModalRoute,
+                              onDestinationSelected:
+                                  widget.onDestinationSelected,
+                              // Expanding only fits at desktop width.
+                              onExpand: width >= DesktopSidebarShell.breakpoint
+                                  ? () => setState(() => _collapsed = false)
+                                  : null,
+                            ),
                     )
                   : null,
             ),
-            Expanded(child: child),
+            Expanded(child: widget.child),
           ],
         );
       },
+    );
+  }
+}
+
+/// Collapsed navigation rail: icon-only destinations with tooltip
+/// and screen-reader labels, 48px targets, the same Alt+number
+/// shortcuts, and a non-colour selected marker (left bar + filled
+/// background). Shown at tablet widths and when the desktop
+/// sidebar is manually collapsed.
+class CollapsedSidebarRail extends StatefulWidget {
+  final String? currentRouteName;
+  final bool enabled;
+  final ValueChanged<String> onDestinationSelected;
+
+  /// Null at tablet widths, where expanding would squeeze content.
+  final VoidCallback? onExpand;
+
+  const CollapsedSidebarRail({
+    Key? key,
+    required this.currentRouteName,
+    required this.onDestinationSelected,
+    this.enabled = true,
+    this.onExpand,
+  }) : super(key: key);
+
+  @override
+  State<CollapsedSidebarRail> createState() => _CollapsedSidebarRailState();
+}
+
+class _CollapsedSidebarRailState extends State<CollapsedSidebarRail> {
+  final List<FocusNode> _focusNodes = <FocusNode>[];
+  int? _focusedIndex;
+
+  FocusNode _focusNodeFor(int index) {
+    while (_focusNodes.length <= index) {
+      final node = FocusNode();
+      final i = _focusNodes.length;
+      node.addListener(() {
+        if (mounted) {
+          setState(() => _focusedIndex = node.hasFocus ? i : null);
+        }
+      });
+      _focusNodes.add(node);
+    }
+    return _focusNodes[index];
+  }
+
+  @override
+  void dispose() {
+    for (final node in _focusNodes) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final destinations = sidebarDestinations();
+    final shortcuts = <ShortcutActivator, VoidCallback>{};
+    for (var i = 0;
+        i < destinations.length && i < sidebarShortcutKeys.length;
+        i++) {
+      final destination = destinations[i];
+      shortcuts[SingleActivator(sidebarShortcutKeys[i], alt: true)] = () {
+        if (widget.enabled) widget.onDestinationSelected(destination.route);
+      };
+    }
+    return CallbackShortcuts(
+      bindings: shortcuts,
+      child: Material(
+        color: AppThemeColors.drawerBg(context),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+                right: BorderSide(color: AppThemeColors.border(context))),
+          ),
+          child: SafeArea(
+            right: false,
+            child: Column(
+              children: [
+                const SizedBox(height: AppSpacing.md),
+                const ParallaxLogo(size: 28),
+                if (widget.onExpand != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  IconButton(
+                    icon: const Icon(Icons.keyboard_double_arrow_right),
+                    tooltip: 'Expand navigation',
+                    onPressed: widget.enabled ? widget.onExpand : null,
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.sm),
+                Expanded(
+                  child: ListView(
+                    padding: EdgeInsets.zero,
+                    children: [
+                      for (var i = 0; i < destinations.length; i++)
+                        _buildRailButton(destinations[i], index: i),
+                    ],
+                  ),
+                ),
+                Tooltip(
+                  message:
+                      'Parallax-Eval app ${AppVersion.labelWithReleaseDate}',
+                  child: Semantics(
+                    label:
+                        'Parallax-Eval app ${AppVersion.labelWithReleaseDate}',
+                    child: Padding(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      child: Icon(
+                        Icons.info_outline,
+                        size: 18,
+                        color: AppThemeColors.textMuted(context),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRailButton(SidebarDestination destination,
+      {required int index}) {
+    final selected =
+        sidebarRouteMatches(widget.currentRouteName, destination.route);
+    final focusNode = _focusNodeFor(index);
+    void activate() {
+      focusNode.requestFocus();
+      widget.onDestinationSelected(destination.route);
+    }
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      enabled: widget.enabled,
+      label: sidebarSemanticsLabel(destination.label,
+          selected: selected, index: index),
+      onTap: widget.enabled ? activate : null,
+      excludeSemantics: true,
+      child: Container(
+        margin:
+            const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 2),
+        // Left selected bar on its own container: a borderRadius
+        // cannot combine with non-uniform border colours.
+        decoration: BoxDecoration(
+          border: Border(
+            left: BorderSide(
+              color: selected
+                  ? Theme.of(context).colorScheme.primary
+                  : Colors.transparent,
+              width: 3,
+            ),
+          ),
+        ),
+        child: Container(
+          decoration: BoxDecoration(
+            color: selected ? AppThemeColors.selectedTileBg(context) : null,
+            borderRadius: AppRadii.card,
+            // Visible keyboard focus: outline, not colour alone.
+            border: Border.all(
+              color: _focusedIndex == index
+                  ? Theme.of(context).colorScheme.primary
+                  : Colors.transparent,
+              width: 1.5,
+            ),
+          ),
+          child: Tooltip(
+            message: '${destination.label} (Alt+${index + 1})',
+            child: IconButton(
+              focusNode: focusNode,
+              icon: Icon(destination.icon,
+                  color: AppThemeColors.textMuted(context)),
+              onPressed: widget.enabled ? activate : null,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -243,11 +514,15 @@ class DesktopSidebar extends StatefulWidget {
   final bool enabled;
   final ValueChanged<String> onDestinationSelected;
 
+  /// Collapses to the icon rail. Null when shown standalone.
+  final VoidCallback? onCollapse;
+
   const DesktopSidebar({
     Key? key,
     required this.currentRouteName,
     required this.onDestinationSelected,
     this.enabled = true,
+    this.onCollapse,
   }) : super(key: key);
 
   @override
@@ -261,6 +536,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
   // shortcuts would stay dead after a mouse click until the user
   // tabbed into the sidebar.
   final List<FocusNode> _tileFocusNodes = <FocusNode>[];
+  int? _focusedIndex;
 
   FocusNode _focusNodeFor(int index) {
     while (_tileFocusNodes.length <= index) {
@@ -282,46 +558,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
   ValueChanged<String> get onDestinationSelected =>
       widget.onDestinationSelected;
 
-  // Same order as the dashboard drawer.
-  List<SidebarDestination> get _destinations => [
-        const SidebarDestination(
-          route: '/',
-          label: 'Safety Dashboard',
-          icon: Icons.dashboard_outlined,
-        ),
-        const SidebarDestination(
-          route: '/benchmark-summary',
-          label: 'Real Benchmark Results',
-          icon: Icons.analytics_outlined,
-        ),
-        const SidebarDestination(
-          route: '/about-research',
-          label: 'About the Research',
-          icon: Icons.menu_book_outlined,
-        ),
-        SidebarDestination(
-          route: '/inspector',
-          label: PublicDemoConfig.enabled
-              ? 'Mock Safety Inspector'
-              : 'Live Safety Inspector',
-          icon: Icons.search_outlined,
-        ),
-        const SidebarDestination(
-          route: '/comparison',
-          label: 'Experiment Diff & Gates',
-          icon: Icons.compare_arrows_outlined,
-        ),
-        const SidebarDestination(
-          route: '/red-team',
-          label: 'Adaptive Red-Team Mutator',
-          icon: Icons.psychology_outlined,
-        ),
-        const SidebarDestination(
-          route: '/legal',
-          label: 'Governance & Ethics',
-          icon: Icons.gavel_outlined,
-        ),
-      ];
+  List<SidebarDestination> get _destinations => sidebarDestinations();
 
   @override
   Widget build(BuildContext context) {
@@ -336,7 +573,9 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
     // anywhere in the sidebar (tiles are focusable and Enter/Space
     // activates the focused tile, as ListTile/InkWell provide).
     final shortcuts = <ShortcutActivator, VoidCallback>{};
-    for (var i = 0; i < _destinations.length && i < sidebarShortcutKeys.length; i++) {
+    for (var i = 0;
+        i < _destinations.length && i < sidebarShortcutKeys.length;
+        i++) {
       final destination = _destinations[i];
       shortcuts[SingleActivator(sidebarShortcutKeys[i], alt: true)] = () {
         if (enabled) onDestinationSelected(destination.route);
@@ -346,78 +585,116 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
     return CallbackShortcuts(
       bindings: shortcuts,
       child: Material(
-      color: drawerBg,
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(right: BorderSide(color: dividerColor)),
-        ),
-        child: SafeArea(
-          right: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: headerBg,
-                  border: Border(bottom: BorderSide(color: dividerColor)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Parallax-Eval',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: 'Georgia',
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
+        color: drawerBg,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(right: BorderSide(color: dividerColor)),
+          ),
+          child: SafeArea(
+            right: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: headerBg,
+                    border: Border(bottom: BorderSide(color: dividerColor)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Parallax-Eval',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: 'Georgia',
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              PublicDemoConfig.enabled
+                                  ? PublicDemoConfig.shortLabel
+                                  : 'Cross-Lingual AI Safety Benchmark',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFFCFD6DF),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      PublicDemoConfig.enabled
-                          ? PublicDemoConfig.shortLabel
-                          : 'Cross-Lingual AI Safety Benchmark',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFFCFD6DF),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: ListView(
-                  padding: EdgeInsets.zero,
-                  children: [
-                    for (var i = 0; i < _destinations.length; i++)
-                      _buildDestinationTile(
-                        _destinations[i],
-                        index: i,
-                        iconColor: iconColor,
-                        selectedBg: selectedBg,
-                      ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: Text(
-                  'Parallax-Eval app ${AppVersion.labelWithReleaseDate}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: AppThemeColors.textMuted(context),
+                      if (widget.onCollapse != null)
+                        IconButton(
+                          icon: const Icon(Icons.keyboard_double_arrow_left,
+                              color: Colors.white),
+                          tooltip: 'Collapse navigation',
+                          onPressed: enabled ? widget.onCollapse : null,
+                        ),
+                    ],
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView(
+                    padding: EdgeInsets.zero,
+                    children: [
+                      for (var i = 0; i < _destinations.length; i++) ...[
+                        if (i == 0 ||
+                            _destinations[i].group !=
+                                _destinations[i - 1].group)
+                          _buildGroupHeader(_destinations[i].group),
+                        _buildDestinationTile(
+                          _destinations[i],
+                          index: i,
+                          iconColor: iconColor,
+                          selectedBg: selectedBg,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: Text(
+                    'Parallax-Eval app ${AppVersion.labelWithReleaseDate}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: AppThemeColors.textMuted(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildGroupHeader(String group) {
+    return Semantics(
+      header: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg, AppSpacing.md, AppSpacing.lg, AppSpacing.xs),
+        child: Text(
+          group.toUpperCase(),
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.8,
+            color: AppThemeColors.textMuted(context),
+          ),
+        ),
       ),
     );
   }
@@ -451,21 +728,57 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
           selected: selected, index: index),
       onTap: enabled ? activate : null,
       child: ExcludeSemantics(
-        child: ListTile(
-          focusNode: focusNode,
-          leading: Icon(destination.icon, color: iconColor),
-          title: Text(
-            destination.label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              // Non-colour selected marker (bar + bold label).
+              left: BorderSide(
+                color: selected
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.transparent,
+                width: 3,
+              ),
+              // Visible keyboard focus outline, distinct from the
+              // selected-tile background.
+              top: BorderSide(
+                color: _focusedIndex == index
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.transparent,
+                width: 1.5,
+              ),
+              right: BorderSide(
+                color: _focusedIndex == index
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.transparent,
+                width: 1.5,
+              ),
+              bottom: BorderSide(
+                color: _focusedIndex == index
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.transparent,
+                width: 1.5,
+              ),
             ),
           ),
-          selected: selected,
-          selectedTileColor: selectedBg,
-          focusColor: selectedBg,
-          enabled: enabled,
-          onTap: activate,
+          child: ListTile(
+            focusNode: focusNode,
+            onFocusChange: (focused) =>
+                setState(() => _focusedIndex = focused ? index : null),
+            leading: Icon(destination.icon, color: iconColor),
+            title: Text(
+              destination.label,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+              ),
+            ),
+            selected: selected,
+            selectedTileColor: selectedBg,
+            focusColor: selectedBg,
+            enabled: enabled,
+            onTap: activate,
+          ),
         ),
       ),
     );

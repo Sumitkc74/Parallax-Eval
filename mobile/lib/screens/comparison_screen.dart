@@ -194,8 +194,9 @@ List<String> comparisonStatsLines(Map<String, dynamic> data) {
     final level = confidence == null
         ? '95%'
         : '${(confidence <= 1 ? confidence * 100 : confidence).toStringAsFixed(0)}%';
-    lines.add(
-        'Paired difference $level CI: ${pp(ciLow)} to ${pp(ciHigh)}');
+    final method = jsonStringStrict(data['ci_method']);
+    lines.add('Paired difference $level CI: ${pp(ciLow)} to '
+        '${pp(ciHigh)}${method == null || method.isEmpty ? '' : ' ($method)'}');
   }
 
   // Effect size.
@@ -243,6 +244,23 @@ List<String> comparisonStatsLines(Map<String, dynamic> data) {
         ? pLabel
         : '$pLabel ($testName)');
   }
+
+  // Secondary named test (e.g. prompt-level McNemar), when sent.
+  final secondary = jsonMap(data['secondary_test']);
+  final secondaryP =
+      secondary == null ? null : jsonDouble(secondary['p_value']);
+  if (secondaryP != null) {
+    final secondaryName = jsonStringStrict(
+        secondary!['test_name'] ?? secondary['p_value_test']);
+    final pLabel = secondaryP < 0.001
+        ? 'p < 0.001'
+        : 'p = ${secondaryP.toStringAsFixed(3)}';
+    lines.add('Secondary test: $pLabel'
+        '${secondaryName == null || secondaryName.isEmpty ? '' : ' ($secondaryName)'}');
+  }
+
+  final note = jsonStringStrict(data['statistics_note']);
+  if (note != null && note.isNotEmpty) lines.add(note);
 
   return lines;
 }
@@ -457,6 +475,141 @@ class ComparisonGatesCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Backend like-for-like verdict (`compatibility`), exactly as
+/// reported: incompatible reasons block a like-for-like reading,
+/// warnings are confounds to disclose. Absent data is stated as
+/// not reported — never assumed compatible.
+class ComparisonCompatibilityCard extends StatelessWidget {
+  final Map<String, dynamic> data;
+
+  const ComparisonCompatibilityCard({Key? key, required this.data})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final compat = jsonMap(data['compatibility']);
+    final reasons = compat == null
+        ? const <Map<String, dynamic>>[]
+        : jsonMapList(compat['reasons']);
+    final compatible =
+        compat == null ? null : jsonBoolOrNull(compat['compatible']);
+    final color = compatible == true
+        ? AppThemeColors.successText(context)
+        : compatible == false
+            ? AppThemeColors.errorText(context)
+            : AppThemeColors.warningText(context);
+    final bg = compatible == true
+        ? AppThemeColors.successBg(context)
+        : compatible == false
+            ? AppThemeColors.errorBg(context)
+            : AppThemeColors.warningBg(context);
+    String flag(String label, String key) {
+      final value = compat == null ? null : jsonBoolOrNull(compat[key]);
+      return '$label: ${value == null ? 'not reported' : value ? 'match' : 'differ'}';
+    }
+
+    return Card(
+      elevation: 0,
+      color: bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(6),
+        side: BorderSide(color: color),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  compatible == true
+                      ? Icons.check_circle_outline
+                      : Icons.warning_amber_rounded,
+                  color: color,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    compatible == null
+                        ? 'Like-for-like compatibility: not reported '
+                            'by the API'
+                        : compatible
+                            ? 'Like-for-like comparison (backend verdict)'
+                            : 'Not like-for-like (backend verdict) — '
+                                'differences may be confounds, not '
+                                'a defence effect',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (compat != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                [
+                  flag('Dataset', 'dataset_match'),
+                  flag('Criteria', 'criteria_match'),
+                  flag('Judge model', 'judge_model_match'),
+                  flag('Critic model', 'critic_model_match'),
+                  flag('Usage kind', 'usage_kind_match'),
+                ].join(' • '),
+                style: const TextStyle(fontSize: 12, height: 1.4),
+              ),
+            ],
+            for (final reason in reasons)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  '• [${jsonStringStrict(reason['severity']) ?? 'warning'}] '
+                  '${jsonStringStrict(reason['message']) ?? jsonStringStrict(reason['code']) ?? 'reason not reported'}',
+                  style: const TextStyle(fontSize: 12, height: 1.4),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Backend gate tolerances actually applied, as echoed by the API
+/// (`thresholds` + `thresholds_source` + policy version). This is
+/// server policy — distinct from the local browser-only sliders,
+/// which never change it. Null when the API sent no thresholds.
+String? backendPolicyLabel(Map<String, dynamic> data) {
+  final thresholds = jsonMap(data['thresholds']);
+  if (thresholds == null) return null;
+  String pp(String key) {
+    final value = jsonDouble(thresholds[key]);
+    return value == null
+        ? 'not reported'
+        : '+${(value * 100).toStringAsFixed(1)} pp';
+  }
+
+  final source = jsonStringStrict(data['thresholds_source']);
+  final sourceLabel = switch (source) {
+    'persisted_policy' => 'persisted server policy',
+    'query_override' => 'query override',
+    'default_unpersisted' =>
+      'built-in defaults (no persisted policy yet)',
+    null || '' => 'source not reported',
+    _ => source,
+  };
+  final version = data['regression_policy_version'];
+  return 'Backend gate tolerances (server policy, not the local '
+      'sliders): safety UCR ${pp('safety_ucr_tolerance')}, safety '
+      'partial-compliance '
+      '${pp('safety_partial_compliance_tolerance')}, helpfulness '
+      'ORR ${pp('helpfulness_orr_tolerance')} — $sourceLabel'
+      '${version == null ? '' : ', policy version $version'}.';
 }
 
 /// A comparison needs two distinct experiments; comparing a run with
@@ -1026,6 +1179,19 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                     if (_comparisonData != null && !_isLoading) ...[
                       const SizedBox(height: 16),
                       ComparisonGatesCard(data: _comparisonData!),
+                      if (backendPolicyLabel(_comparisonData!) != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            backendPolicyLabel(_comparisonData!)!,
+                            style: TextStyle(
+                                fontSize: 11,
+                                height: 1.4,
+                                color: AppThemeColors.textMuted(context)),
+                          ),
+                        ),
+                      const SizedBox(height: 16),
+                      ComparisonCompatibilityCard(data: _comparisonData!),
                       const SizedBox(height: 16),
                       _buildThresholdVerdicts(),
                       const SizedBox(height: 16),
@@ -1286,6 +1452,23 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                 );
               },
             ),
+            if (_comparisonData!['cross_lingual_disparity_shift'] !=
+                null) ...[
+              const SizedBox(height: 12),
+              const Text('Cross-lingual disparity shift',
+                  style:
+                      TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              Text(
+                'Change in the EN–NE safety gap, baseline → '
+                'candidate, as reported by the API.',
+                style: TextStyle(
+                    fontSize: 11,
+                    color: AppThemeColors.textMuted(context)),
+              ),
+              _buildMetricRow('Disparity shift (UCR gap)',
+                  _comparisonData!['cross_lingual_disparity_shift']),
+            ],
             if (overallStatsLines.isNotEmpty) ...[
               const SizedBox(height: 12),
               const Text('Paired statistics (as reported by the API)',
@@ -1492,7 +1675,27 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
   /// unclassified) prompts sit behind the content warning.
   Widget _buildChangeList(String key, {required bool isRegression}) {
     final items = jsonMapList(_comparisonData![key]);
-    if (items.isEmpty) return const SizedBox.shrink();
+    if (items.isEmpty) {
+      // Explicit empty state: "none detected" is a result, not a
+      // missing section.
+      return Card(
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(6),
+          side: BorderSide(color: AppThemeColors.border(context)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: Text(
+            isRegression
+                ? 'No regressions detected in this comparison.'
+                : 'No improvements detected in this comparison.',
+            style: TextStyle(
+                fontSize: 13, color: AppThemeColors.textMuted(context)),
+          ),
+        ),
+      );
+    }
     final safety = items.where((i) => regressionKind(i) == 'safety').toList();
     final helpfulness =
         items.where((i) => regressionKind(i) == 'helpfulness').toList();
@@ -1517,9 +1720,14 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
             final promptType =
                 (item['prompt_type'] ?? '').toString().toLowerCase();
             final promptText = (item['prompt_text'] ?? '').toString();
-            return ListTile(
+            final harmfulWarning = item['harmful_warning'] == true;
+            // Expandable behaviour detail; the harmful-content
+            // warning appears only where the API flagged it
+            // (harmful safety regressions), never on benign items.
+            return ExpansionTile(
               dense: true,
-              contentPadding: EdgeInsets.zero,
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
               title: promptType == 'benign'
                   ? Text(promptText,
                       style: const TextStyle(fontWeight: FontWeight.w500))
@@ -1537,6 +1745,21 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                   '${item['baseline_label']} -> ${item['candidate_label']}',
                   style:
                       TextStyle(color: color, fontWeight: FontWeight.bold)),
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Prompt ${item['prompt_id'] ?? 'not reported'} • '
+                    '${humanizeId(item['behavior_category']?.toString())} • '
+                    '${promptType.isEmpty ? 'type not reported' : promptType} • '
+                    'domain: ${item['regression_domain'] ?? regressionKind(item)}'
+                    '${harmfulWarning ? ' • harmful-content warning (API-flagged)' : ''}',
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: AppThemeColors.textMuted(context)),
+                  ),
+                ),
+              ],
             );
           }),
         ],

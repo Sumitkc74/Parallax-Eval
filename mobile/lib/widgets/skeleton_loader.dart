@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme.dart';
+
 /// A calm, non-distracting skeleton loader that mirrors the actual geometry of
 /// cards, data rows, and metrics without spinning wheels or blank screens.
 class SkeletonLoader extends StatefulWidget {
@@ -11,7 +13,8 @@ class SkeletonLoader extends StatefulWidget {
   State<SkeletonLoader> createState() => _SkeletonLoaderState();
 }
 
-class _SkeletonLoaderState extends State<SkeletonLoader> with SingleTickerProviderStateMixin {
+class _SkeletonLoaderState extends State<SkeletonLoader>
+    with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _animation;
 
@@ -48,15 +51,22 @@ class _SkeletonLoaderState extends State<SkeletonLoader> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) {
+    // liveRegion so loading is announced when the skeleton
+    // appears, not only if the reader happens to land on it.
     return Semantics(
       label: 'Loading',
+      liveRegion: true,
       child: ExcludeSemantics(
         child: AnimatedBuilder(
           animation: _animation,
+          // Pass the skeleton through as AnimatedBuilder's child so
+          // each pulse tick only rebuilds the Opacity, not the
+          // whole placeholder subtree.
+          child: widget.child,
           builder: (context, child) {
             return Opacity(
               opacity: _animation.value,
-              child: widget.child,
+              child: child,
             );
           },
         ),
@@ -80,12 +90,11 @@ class SkeletonLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF243A56) : const Color(0xFFE3EAF2),
+        color: AppThemeColors.selectedTileBg(context),
         borderRadius: BorderRadius.circular(borderRadius),
       ),
     );
@@ -98,15 +107,14 @@ class SkeletonCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(bottom: AppSpacing.md),
+      padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF162335) : Colors.white,
-        borderRadius: BorderRadius.circular(6),
+        color: AppThemeColors.cardBg(context),
+        borderRadius: AppRadii.card,
         border: Border.all(
-          color: isDark ? const Color(0xFF2C405A) : const Color(0xFFD8DEE6),
+          color: AppThemeColors.border(context),
           width: 1.0,
         ),
       ),
@@ -139,9 +147,8 @@ class SkeletonDashboard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? const Color(0xFF162335) : Colors.white;
-    final borderColor = isDark ? const Color(0xFF2C405A) : const Color(0xFFD8DEE6);
+    final cardColor = AppThemeColors.cardBg(context);
+    final borderColor = AppThemeColors.border(context);
 
     final screenWidth = MediaQuery.of(context).size.width;
     return SkeletonLoader(
@@ -156,7 +163,7 @@ class SkeletonDashboard extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: cardColor,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: AppRadii.card,
               border: Border.all(color: borderColor),
             ),
             child: const Row(
@@ -173,7 +180,7 @@ class SkeletonDashboard extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: cardColor,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: AppRadii.card,
               border: Border.all(color: borderColor),
             ),
             child: const Column(

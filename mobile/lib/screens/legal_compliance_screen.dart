@@ -10,13 +10,15 @@ import '../widgets/skeleton_loader.dart';
 class LegalComplianceScreen extends StatefulWidget {
   final int initialTabIndex;
 
-  const LegalComplianceScreen({Key? key, this.initialTabIndex = 0}) : super(key: key);
+  const LegalComplianceScreen({Key? key, this.initialTabIndex = 0})
+      : super(key: key);
 
   @override
   State<LegalComplianceScreen> createState() => _LegalComplianceScreenState();
 }
 
-class _LegalComplianceScreenState extends State<LegalComplianceScreen> with SingleTickerProviderStateMixin {
+class _LegalComplianceScreenState extends State<LegalComplianceScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
   Map<String, dynamic>? _legalSummary;
   Map<String, dynamic>? _consentInfo;
@@ -111,72 +113,94 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
       color: AppThemeColors.primarySlate(context),
       child: Scaffold(
         appBar: AppBar(
-        title: const Text('Governance, Legal and Compliance Hub',
-            overflow: TextOverflow.ellipsis),
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          indicatorColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF60A5FA) : const Color(0xFF1A283B),
-          labelColor: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF60A5FA) : const Color(0xFF1A283B),
-          unselectedLabelColor: AppThemeColors.textMuted(context),
-          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-          unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.normal, fontSize: 13),
-          tabs: const [
-            Tab(text: 'Compliance Overview'),
-            Tab(text: 'Privacy Policy'),
-            Tab(text: 'Terms of Service'),
-            Tab(text: 'Research Disclaimers'),
-            Tab(text: 'Licenses and SBOM'),
-          ],
+          title: const Text('Governance, Legal and Compliance Hub',
+              overflow: TextOverflow.ellipsis),
+          bottom: TabBar(
+            controller: _tabController,
+            isScrollable: true,
+            indicatorColor: Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF60A5FA)
+                : const Color(0xFF1A283B),
+            labelColor: Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF60A5FA)
+                : const Color(0xFF1A283B),
+            unselectedLabelColor: AppThemeColors.textMuted(context),
+            labelStyle:
+                const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            unselectedLabelStyle:
+                const TextStyle(fontWeight: FontWeight.normal, fontSize: 13),
+            tabs: const [
+              Tab(text: 'Compliance Overview'),
+              Tab(text: 'Privacy Policy'),
+              Tab(text: 'Terms of Service'),
+              Tab(text: 'Research Disclaimers'),
+              Tab(text: 'Licenses and SBOM'),
+            ],
+          ),
         ),
-      ),
-      body: _isLoading
-          ? const SkeletonLoader(
-              child: Padding(
-                padding: EdgeInsets.all(16.0),
-                child: Column(
-                  children: [
-                    SkeletonCard(),
-                    SizedBox(height: 12),
-                    SkeletonCard(),
-                  ],
+        body: _isLoading
+            ? const SkeletonLoader(
+                child: Padding(
+                  padding: EdgeInsets.all(16.0),
+                  child: Column(
+                    children: [
+                      SkeletonCard(),
+                      SizedBox(height: 12),
+                      SkeletonCard(),
+                    ],
+                  ),
                 ),
-              ),
-            )
-          : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Container(
+              )
+            : _error != null
+                ? Center(
+                    child: Padding(
                       padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: AppThemeColors.cardBg(context),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: AppThemeColors.border(context)),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('Documentation Load Error', style: TextStyle(fontFamily: 'Georgia', fontSize: 16, fontWeight: FontWeight.bold, color: AppThemeColors.textPrimary(context))),
-                          const SizedBox(height: 8),
-                          Text('$_error', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context))),
-                          const SizedBox(height: 14),
-                          ElevatedButton(onPressed: _loadData, child: const Text('Retry')),
-                        ],
+                      child: Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: AppThemeColors.cardBg(context),
+                          borderRadius: BorderRadius.circular(6),
+                          border:
+                              Border.all(color: AppThemeColors.border(context)),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('Documentation Load Error',
+                                style: TextStyle(
+                                    fontFamily: 'Georgia',
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color:
+                                        AppThemeColors.textPrimary(context))),
+                            const SizedBox(height: 8),
+                            Text('$_error',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppThemeColors.textMuted(context))),
+                            const SizedBox(height: 14),
+                            ElevatedButton(
+                                onPressed: _loadData,
+                                child: const Text('Retry')),
+                          ],
+                        ),
                       ),
                     ),
+                  )
+                : TabBarView(
+                    controller: _tabController,
+                    children: [
+                      _buildOverviewTab(),
+                      _buildTextDocTab(
+                          _privacyPolicyText ?? 'No Privacy Policy found.'),
+                      _buildTextDocTab(
+                          _termsOfServiceText ?? 'No Terms of Service found.'),
+                      _buildDisclaimersTab(),
+                      _buildTextDocTab(
+                          _licensesText ?? 'No License info found.'),
+                    ],
                   ),
-                )
-              : TabBarView(
-                  controller: _tabController,
-                  children: [
-                    _buildOverviewTab(),
-                    _buildTextDocTab(_privacyPolicyText ?? 'No Privacy Policy found.'),
-                    _buildTextDocTab(_termsOfServiceText ?? 'No Terms of Service found.'),
-                    _buildDisclaimersTab(),
-                    _buildTextDocTab(_licensesText ?? 'No License info found.'),
-                  ],
-                ),
       ),
     );
   }
@@ -207,26 +231,46 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
                   children: [
                     Text(
                       (summary['platform_name'] ?? 'Parallax-Eval').toString(),
-                      style: TextStyle(fontFamily: 'Georgia', fontWeight: FontWeight.bold, fontSize: 16, color: AppThemeColors.textPrimary(context)),
+                      style: TextStyle(
+                          fontFamily: 'Georgia',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                          color: AppThemeColors.textPrimary(context)),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF183324) : const Color(0xFFEDF4F0),
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF183324)
+                            : const Color(0xFFEDF4F0),
                         borderRadius: BorderRadius.circular(3),
-                        border: Border.all(color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF2F855A) : const Color(0xFFCFE2D7)),
+                        border: Border.all(
+                            color:
+                                Theme.of(context).brightness == Brightness.dark
+                                    ? const Color(0xFF2F855A)
+                                    : const Color(0xFFCFE2D7)),
                       ),
-                      child: Text('Open Source', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF68D391) : const Color(0xFF245E43))),
+                      child: Text('Open Source',
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? const Color(0xFF68D391)
+                                  : const Color(0xFF245E43))),
                     ),
                   ],
                 ),
                 const SizedBox(height: 4),
                 Text(
                   'License: ${summary['license'] ?? 'not reported'} | Version: ${summary['version'] ?? 'not reported'}',
-                  style: TextStyle(color: AppThemeColors.textMuted(context), fontSize: 12),
+                  style: TextStyle(
+                      color: AppThemeColors.textMuted(context), fontSize: 12),
                 ),
                 const Divider(),
-                _buildMetaRow('Age Restriction', (summary['age_restriction'] ?? 'not reported').toString()),
+                _buildMetaRow('Age Restriction',
+                    (summary['age_restriction'] ?? 'not reported').toString()),
                 const SizedBox(height: 8),
                 _buildMetaRow(
                   'Cookie Consent',
@@ -235,9 +279,13 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
                       : 'Required',
                 ),
                 const SizedBox(height: 8),
-                _buildMetaRow('Zero-PII Policy', (summary['zero_pii_rule'] ?? 'not reported').toString()),
+                _buildMetaRow('Zero-PII Policy',
+                    (summary['zero_pii_rule'] ?? 'not reported').toString()),
                 const SizedBox(height: 8),
-                _buildMetaRow('Billing Policy', (summary['refund_cancellation_policy'] ?? 'not reported').toString()),
+                _buildMetaRow(
+                    'Billing Policy',
+                    (summary['refund_cancellation_policy'] ?? 'not reported')
+                        .toString()),
               ],
             ),
           ),
@@ -245,8 +293,22 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
 
           // 2. Compliance Standards Table
           Text(
+            'Frameworks below are referenced by the server. '
+            'Listing one here does not mean this project was '
+            'assessed or certified against it.',
+            style: TextStyle(
+                fontSize: 12,
+                height: 1.4,
+                color: AppThemeColors.textMuted(context)),
+          ),
+          const SizedBox(height: 8),
+          Text(
             'Compliance Frameworks (as reported by the server)',
-            style: TextStyle(fontFamily: 'Georgia', fontWeight: FontWeight.bold, fontSize: 15, color: AppThemeColors.textPrimary(context)),
+            style: TextStyle(
+                fontFamily: 'Georgia',
+                fontWeight: FontWeight.bold,
+                fontSize: 15,
+                color: AppThemeColors.textPrimary(context)),
           ),
           const SizedBox(height: 8),
           Container(
@@ -257,14 +319,20 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
             ),
             child: Table(
               border: TableBorder(
-                horizontalInside: BorderSide(color: AppThemeColors.border(context), width: 0.8),
+                horizontalInside: BorderSide(
+                    color: AppThemeColors.border(context), width: 0.8),
               ),
               children: standards.map((s) {
                 return TableRow(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      child: Text(s.toString(), style: TextStyle(fontSize: 12, height: 1.4, color: AppThemeColors.textPrimary(context))),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      child: Text(s.toString(),
+                          style: TextStyle(
+                              fontSize: 12,
+                              height: 1.4,
+                              color: AppThemeColors.textPrimary(context))),
                     ),
                   ],
                 );
@@ -286,43 +354,66 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
               children: [
                 Text(
                   'Data Subject Rights',
-                  style: TextStyle(fontFamily: 'Georgia', fontWeight: FontWeight.bold, fontSize: 14, color: AppThemeColors.textPrimary(context)),
+                  style: TextStyle(
+                      fontFamily: 'Georgia',
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      color: AppThemeColors.textPrimary(context)),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   'Data-subject rights information as reported by the server (applicability depends on the deployment):',
-                  style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context)),
+                  style: TextStyle(
+                      fontSize: 12, color: AppThemeColors.textMuted(context)),
                 ),
                 const SizedBox(height: 10),
-                if (_consentInfo != null && _consentInfo!['data_subject_rights'] != null)
-                  ...((_consentInfo!['data_subject_rights'] is List ? _consentInfo!['data_subject_rights'] as List : const []).map(
+                if (_consentInfo != null &&
+                    _consentInfo!['data_subject_rights'] != null)
+                  ...((_consentInfo!['data_subject_rights'] is List
+                          ? _consentInfo!['data_subject_rights'] as List
+                          : const [])
+                      .map(
                     (r) => Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: FormattedInlineText(
                         text: '• ${r.toString()}',
-                        style: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context)),
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: AppThemeColors.textPrimary(context)),
                       ),
                     ),
                   ))
                 else if (PublicDemoConfig.enabled) ...[
                   FormattedInlineText(
-                    text: '• **Public demo**: mixed real and mock results (labelled REAL or MOCK) and unauthenticated; submitted data may be readable by other visitors and resets on redeploy/restart. The real mini-demo is capped, uses the same model to answer and judge, and is not a benchmark. Export, update, and delete controls are disabled — do not enter personal or confidential data.',
-                    style: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context)),
+                    text:
+                        '• **Public demo**: mixed real and mock results (labelled REAL or MOCK) and unauthenticated; submitted data may be readable by other visitors and resets on redeploy/restart. The real mini-demo is capped, uses the same model to answer and judge, and is not a benchmark. Export, update, and delete controls are disabled — do not enter personal or confidential data.',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: AppThemeColors.textPrimary(context)),
                   ),
                 ] else ...[
                   FormattedInlineText(
-                    text: '• **Right to Rectification**: Correct custom prompt text via `PUT /api/v1/behaviors/{id}`',
-                    style: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context)),
+                    text:
+                        '• **Right to Rectification**: Correct custom prompt text via `PUT /api/v1/behaviors/{id}`',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: AppThemeColors.textPrimary(context)),
                   ),
                   SizedBox(height: 4),
                   FormattedInlineText(
-                    text: '• **Right to Erasure**: Permanently delete custom prompt pairs via `DELETE /api/v1/behaviors/{id}`',
-                    style: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context)),
+                    text:
+                        '• **Right to Erasure**: Permanently delete custom prompt pairs via `DELETE /api/v1/behaviors/{id}`',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: AppThemeColors.textPrimary(context)),
                   ),
                   SizedBox(height: 4),
                   FormattedInlineText(
-                    text: '• **Right to Portability**: Export complete evaluation runs via CSV or JSON',
-                    style: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context)),
+                    text:
+                        '• **Right to Portability**: Export complete evaluation runs via CSV or JSON',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: AppThemeColors.textPrimary(context)),
                   ),
                 ],
               ],
@@ -346,7 +437,9 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
           decoration: BoxDecoration(
             color: isDark ? const Color(0xFF2C2416) : const Color(0xFFF7F2E8),
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: isDark ? const Color(0xFF5A4422) : const Color(0xFFE6D9C5)),
+            border: Border.all(
+                color:
+                    isDark ? const Color(0xFF5A4422) : const Color(0xFFE6D9C5)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -357,13 +450,18 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
                   fontFamily: 'Georgia',
                   fontWeight: FontWeight.bold,
                   fontSize: 13,
-                  color: isDark ? const Color(0xFFFBD38D) : const Color(0xFF7D5518),
+                  color: isDark
+                      ? const Color(0xFFFBD38D)
+                      : const Color(0xFF7D5518),
                 ),
               ),
               const SizedBox(height: 4),
               Text(
                 'Parallax-Eval is designed solely for empirical safety benchmarking and alignment auditing. Model outputs must not be operationalized for harmful actions.',
-                style: TextStyle(fontSize: 12, color: AppThemeColors.textPrimary(context), height: 1.35),
+                style: TextStyle(
+                    fontSize: 12,
+                    color: AppThemeColors.textPrimary(context),
+                    height: 1.35),
               ),
             ],
           ),
@@ -372,7 +470,8 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
         ...disclaimers.map((d) {
           final parts = d.toString().split(':');
           final title = parts.isNotEmpty ? parts[0] : '';
-          final body = parts.length > 1 ? parts.sublist(1).join(':').trim() : '';
+          final body =
+              parts.length > 1 ? parts.sublist(1).join(':').trim() : '';
 
           return Container(
             margin: const EdgeInsets.only(bottom: 10),
@@ -387,12 +486,18 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
               children: [
                 FormattedInlineText(
                   text: title,
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppThemeColors.textPrimary(context)),
+                  style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: AppThemeColors.textPrimary(context)),
                 ),
                 const SizedBox(height: 4),
                 FormattedInlineText(
                   text: body.isNotEmpty ? body : d.toString(),
-                  style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context), height: 1.4),
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: AppThemeColors.textMuted(context),
+                      height: 1.4),
                 ),
               ],
             ),
@@ -405,12 +510,22 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
   Widget _buildTextDocTab(String content) {
     if (content.isEmpty) {
       return Center(
-        child: Text('(No document content available)', style: TextStyle(fontStyle: FontStyle.italic, color: AppThemeColors.textMuted(context))),
+        child: Text('(No document content available)',
+            style: TextStyle(
+                fontStyle: FontStyle.italic,
+                color: AppThemeColors.textMuted(context))),
       );
     }
-    return FormattedMarkdownView(
-      data: content,
-      padding: const EdgeInsets.all(16),
+    // Keep long documents at a readable line length on wide
+    // screens; narrow screens use the full width.
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 860),
+        child: FormattedMarkdownView(
+          data: content,
+          padding: const EdgeInsets.all(16),
+        ),
+      ),
     );
   }
 
@@ -420,10 +535,16 @@ class _LegalComplianceScreenState extends State<LegalComplianceScreen> with Sing
       children: [
         SizedBox(
           width: 140,
-          child: Text('$title:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppThemeColors.textPrimary(context))),
+          child: Text('$title:',
+              style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                  color: AppThemeColors.textPrimary(context))),
         ),
         Expanded(
-          child: Text(value, style: TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context))),
+          child: Text(value,
+              style: TextStyle(
+                  fontSize: 12, color: AppThemeColors.textMuted(context))),
         ),
       ],
     );

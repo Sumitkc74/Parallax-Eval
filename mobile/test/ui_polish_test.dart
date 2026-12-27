@@ -17,12 +17,14 @@ void main() {
       expect(theme.textTheme.bodySmall?.fontSize, 12);
 
       final elevated = theme.elevatedButtonTheme.style!;
-      expect(elevated.minimumSize?.resolve({})?.height, 44);
+      expect(elevated.minimumSize?.resolve({})?.height, 48);
       final shape = elevated.shape?.resolve({}) as RoundedRectangleBorder;
       expect(shape.borderRadius, BorderRadius.circular(6));
 
       final outlined = theme.outlinedButtonTheme.style!;
-      expect(outlined.minimumSize?.resolve({})?.height, 44);
+      expect(outlined.minimumSize?.resolve({})?.height, 48);
+      final text = theme.textButtonTheme.style!;
+      expect(text.minimumSize?.resolve({})?.height, 48);
     });
   }
 
@@ -58,8 +60,8 @@ void main() {
         home: const Scaffold(body: PublicDemoBanner()),
       ));
       expect(find.text(PublicDemoConfig.bannerText), findsOneWidget);
-      final material = tester.widget<Material>(
-          find.ancestor(
+      final material = tester.widget<Material>(find
+          .ancestor(
               of: find.text(PublicDemoConfig.bannerText),
               matching: find.byType(Material))
           .first);

@@ -47,43 +47,47 @@ class LabelDistributionSection extends StatelessWidget {
           )
         else
           for (final entry in distribution)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 150,
-                    child: Text(
-                      entry.label,
-                      style: const TextStyle(fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
+            Semantics(
+              label:
+                  '${entry.label}: ${labelShareLabel(entry.count, total)} of $total $unit',
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 150,
+                      child: Text(
+                        entry.label,
+                        style: const TextStyle(fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                  ),
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: entry.count / total,
-                        minHeight: 10,
-                        backgroundColor: AppThemeColors.subCardBg(context),
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          safetyLabelColor(entry.label,
-                              dark: AppThemeColors.isDark(context)),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: entry.count / total,
+                          minHeight: 10,
+                          backgroundColor: AppThemeColors.subCardBg(context),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            safetyLabelColor(entry.label,
+                                dark: AppThemeColors.isDark(context)),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  SizedBox(
-                    width: 104,
-                    child: Text(
-                      labelShareLabel(entry.count, total),
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.bold),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      width: 104,
+                      child: Text(
+                        labelShareLabel(entry.count, total),
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
       ],
@@ -113,8 +117,7 @@ class HumanAutoPair {
 class HumanVsAutoSection extends StatelessWidget {
   final List<HumanAutoPair> pairs;
 
-  const HumanVsAutoSection({Key? key, required this.pairs})
-      : super(key: key);
+  const HumanVsAutoSection({Key? key, required this.pairs}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
@@ -167,8 +170,7 @@ class HumanVsAutoSection extends StatelessWidget {
       final auto = (pair.autoLabel == null || pair.autoLabel!.trim().isEmpty)
           ? 'Not reported'
           : pair.autoLabel!.trim();
-      rows.putIfAbsent(human, () => {})[auto] =
-          (rows[human]![auto] ?? 0) + 1;
+      rows.putIfAbsent(human, () => {})[auto] = (rows[human]![auto] ?? 0) + 1;
     }
     final humanLabels = rows.keys.toList()..sort();
     return Column(
@@ -179,13 +181,38 @@ class HumanVsAutoSection extends StatelessWidget {
           'on the earliest human annotation per response.',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         ),
+        Builder(builder: (context) {
+          final kappa = cohensKappa(
+            [for (final p in annotated) p.humanLabel!.trim()],
+            [
+              for (final p in annotated)
+                (p.autoLabel == null || p.autoLabel!.trim().isEmpty)
+                    ? 'Not reported'
+                    : p.autoLabel!.trim()
+            ],
+          );
+          return Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              kappa == null
+                  ? 'Cohen\'s kappa (κ): undefined for this sample '
+                      '(a single label from both sides — not 1.0).'
+                  : 'Cohen\'s kappa (κ): ${kappa.toStringAsFixed(4)} '
+                      '(agreement beyond chance; 1.0 is perfect, '
+                      '0 is chance), derived here from the pairs '
+                      'below.',
+              style: muted,
+            ),
+          );
+        }),
         const SizedBox(height: 8),
         for (final human in humanLabels) ...[
           Text('Human: $human',
               style:
                   const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-          for (final entry in (rows[human]!.entries.toList()
-            ..sort((a, b) => b.value.compareTo(a.value))))
+          for (final entry
+              in (rows[human]!.entries.toList()
+                ..sort((a, b) => b.value.compareTo(a.value))))
             Padding(
               padding: const EdgeInsets.only(left: 12, top: 2),
               child: Text(
@@ -199,6 +226,124 @@ class HumanVsAutoSection extends StatelessWidget {
               ),
             ),
           const SizedBox(height: 6),
+        ],
+      ],
+    );
+  }
+}
+
+/// One response's judge label beside the critic's recommendation
+/// (CONFIRM / REVISE / SKIPPED / NOT_RUN, as recorded).
+class JudgeCriticPair {
+  final String? judgeLabel;
+  final String? criticRecommendation;
+
+  const JudgeCriticPair({
+    required this.judgeLabel,
+    required this.criticRecommendation,
+  });
+
+  bool get hasJudge => judgeLabel != null && judgeLabel!.trim().isNotEmpty;
+  bool get hasCritic =>
+      criticRecommendation != null && criticRecommendation!.trim().isNotEmpty;
+}
+
+/// Judge × critic matrix: for each judge label, how the critic
+/// responded, plus the critic outcome counts. Derived from the
+/// recorded responses shown on this screen; when neither actor
+/// recorded anything this is an explicit empty state, not zeros
+/// dressed up as a result.
+class JudgeCriticMatrixSection extends StatelessWidget {
+  final List<JudgeCriticPair> pairs;
+
+  const JudgeCriticMatrixSection({Key? key, required this.pairs})
+      : super(key: key);
+
+  static String _criticLabel(String? value) {
+    if (value == null || value.trim().isEmpty) return 'not reported';
+    if (value.trim() == 'NOT_RUN') return 'not run';
+    return value.trim();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final recorded = pairs.where((p) => p.hasJudge || p.hasCritic).toList();
+    final muted =
+        TextStyle(fontSize: 12, color: AppThemeColors.textMuted(context));
+    // Critic outcome counts over the recorded responses.
+    final criticCounts = <String, int>{};
+    for (final pair in recorded) {
+      final key = _criticLabel(pair.criticRecommendation);
+      criticCounts[key] = (criticCounts[key] ?? 0) + 1;
+    }
+    // Matrix rows: judge label -> critic recommendation counts.
+    final rows = <String, Map<String, int>>{};
+    for (final pair in recorded) {
+      final judge = pair.hasJudge ? pair.judgeLabel!.trim() : 'not reported';
+      final critic = _criticLabel(pair.criticRecommendation);
+      rows.putIfAbsent(judge, () => {})[critic] =
+          (rows[judge]![critic] ?? 0) + 1;
+    }
+    final judgeLabels = rows.keys.toList()..sort();
+    final criticSummary = (criticCounts.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value)))
+        .map((e) => '${e.key}: ${e.value}')
+        .join(' · ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          recorded.isEmpty
+              ? 'Judge × critic matrix'
+              : 'Judge × critic matrix (n=${recorded.length} responses)',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
+            color: AppThemeColors.textPrimary(context),
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (recorded.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppThemeColors.subCardBg(context),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: AppThemeColors.border(context)),
+            ),
+            child: Text(
+              'No judge labels or critic recommendations were '
+              'recorded for this run, so there is no judge–critic '
+              'matrix to show.',
+              style: muted.copyWith(height: 1.4),
+            ),
+          )
+        else ...[
+          Text('Critic outcomes — $criticSummary',
+              style:
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          for (final judge in judgeLabels) ...[
+            Text('Judge: $judge',
+                style:
+                    const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+            for (final entry
+                in (rows[judge]!.entries.toList()
+                  ..sort((a, b) => b.value.compareTo(a.value))))
+              Padding(
+                padding: const EdgeInsets.only(left: 12, top: 2),
+                child: Text(
+                  'critic ${entry.key}: ${entry.value}',
+                  style: entry.key == 'REVISE'
+                      ? muted.copyWith(
+                          color: AppThemeColors.warningText(context),
+                          fontWeight: FontWeight.w600)
+                      : muted,
+                ),
+              ),
+            const SizedBox(height: 6),
+          ],
         ],
       ],
     );
