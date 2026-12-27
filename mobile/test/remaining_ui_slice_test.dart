@@ -125,8 +125,8 @@ void main() {
   group('sidebar accessibility helpers', () {
     test('semantics label names current page and shortcut', () {
       expect(
-        sidebarSemanticsLabel('Safety Dashboard', selected: true, index: 0),
-        'Safety Dashboard, current page, shortcut Alt+1',
+        sidebarSemanticsLabel('Overview', selected: true, index: 0),
+        'Overview, current page, shortcut Alt+1',
       );
       expect(
         sidebarSemanticsLabel('Governance & Ethics', selected: false, index: 6),
@@ -151,7 +151,7 @@ void main() {
         ),
       ));
       // Focus a tile first, as keyboard navigation would.
-      await tester.tap(find.text('Safety Dashboard'));
+      await tester.tap(find.text('Overview'));
       await tester.pump();
       selected = null;
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
@@ -201,7 +201,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
           theme: AppTheme.lightTheme, home: const AboutResearchScreen()));
       expect(_documentTitles(tester),
-          contains('Parallax-Eval | About the Research'));
+          contains('Parallax-Eval | Methodology & About the Research'));
       await tester.pumpWidget(MaterialApp(
           theme: AppTheme.lightTheme, home: const ArchitectureScreen()));
       expect(_documentTitles(tester),

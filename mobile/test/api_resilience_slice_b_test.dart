@@ -199,9 +199,9 @@ void main() {
           'Parallax-Eval | Cross-Lingual AI Safety Benchmark & Red-Teaming');
       expect(routeDocumentTitle('/dashboard'), routeDocumentTitle('/'));
       expect(routeDocumentTitle('/about-research?x=1'),
-          'Parallax-Eval | About the Research');
+          'Parallax-Eval | Methodology & About the Research');
       expect(routeDocumentTitle('/red-team'),
-          'Parallax-Eval | Adaptive Red-Team Mutator');
+          'Parallax-Eval | Red-Team Testing');
       expect(routeDocumentTitle('/experiments/abc'), isNull);
       expect(routeDocumentTitle('/nope'), isNull);
       expect(routeDocumentTitle(null), isNull);
@@ -257,14 +257,14 @@ void main() {
     ));
     await tester.pump();
 
-    final label = tester.widget<Text>(find.text('Adaptive Red-Team Mutator'));
+    final label = tester.widget<Text>(find.text('Red-Team Testing'));
     expect(label.maxLines, 2);
     expect(label.overflow, isNot(TextOverflow.ellipsis));
     expect(
       // Inside ExcludeSemantics, hence skipOffstage: false.
       find.byWidgetPredicate(
           (w) =>
-              w is Tooltip && w.message == 'Adaptive Red-Team Mutator (Alt+6)',
+              w is Tooltip && w.message == 'Red-Team Testing — Adaptive adversarial prompt testing (Alt+6)',
           skipOffstage: false),
       findsOneWidget,
     );
@@ -342,12 +342,12 @@ void main() {
           of: find.byType(DesktopSidebar),
           matching: find.text(label),
         );
-    await tester.tap(sidebarText('About the Research'));
+    await tester.tap(sidebarText('Methodology & About'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(labels.last, 'Parallax-Eval | About the Research');
+    expect(labels.last, 'Parallax-Eval | Methodology & About the Research');
 
-    await tester.tap(sidebarText('Safety Dashboard'));
+    await tester.tap(sidebarText('Overview'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(

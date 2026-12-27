@@ -27,6 +27,27 @@ class AppRadii {
   static const BorderRadius badge = BorderRadius.all(Radius.circular(sm));
 }
 
+/// Shared text styles for the small print that used to be ad-hoc
+/// 10-11px inline values: metadata, captions and chart labels.
+/// Screens should use these (or the textTheme label/bodySmall
+/// styles, which carry the same sizes) instead of new literals.
+class AppTypography {
+  /// Metadata / secondary detail under a title.
+  static TextStyle metadata(BuildContext context) => TextStyle(
+      fontSize: 12.5, height: 1.4, color: AppThemeColors.textMuted(context));
+
+  /// Chart axis / data labels: readable at dashboard density.
+  static TextStyle chartLabel(BuildContext context) => TextStyle(
+      fontSize: 12, height: 1.3, color: AppThemeColors.textMuted(context));
+
+  /// Chart value labels sitting on/above marks.
+  static TextStyle chartValue(BuildContext context) => TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      height: 1.3,
+      color: AppThemeColors.textPrimary(context));
+}
+
 class AppThemeColors {
   /// Unifies dark mode checking across platform dispatcher, user override, and Theme context.
   static bool isDark(BuildContext context) =>
@@ -168,10 +189,18 @@ class AppTheme {
             height: 1.25),
         titleMedium: TextStyle(
             fontSize: 15, fontWeight: FontWeight.w600, color: primary),
+        titleSmall: TextStyle(
+            fontSize: 14, fontWeight: FontWeight.w600, color: primary),
         bodyLarge: TextStyle(fontSize: 14, color: primary, height: 1.45),
         bodyMedium: TextStyle(fontSize: 13, color: primary, height: 1.45),
-        bodySmall: TextStyle(fontSize: 12, color: muted, height: 1.4),
+        // Metadata/caption floor is 12.5 (was 12, and 10-11 inline).
+        bodySmall: TextStyle(fontSize: 12.5, color: muted, height: 1.4),
         labelLarge: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        labelMedium: TextStyle(
+            fontSize: 12.5, fontWeight: FontWeight.w600, color: primary),
+        // Chart/axis labels and other small labels: 12 floor.
+        labelSmall:
+            TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: muted),
       );
 
   // One button shape everywhere: 6px radius matching cards/inputs,
@@ -227,7 +256,21 @@ class AppTheme {
           ),
         ),
       );
-  static const _listTile = ListTileThemeData(minTileHeight: 48);
+  static ListTileThemeData _listTile(Color primary, Color muted) =>
+      ListTileThemeData(
+        minTileHeight: 48,
+        iconColor: muted,
+        titleTextStyle: TextStyle(
+            fontSize: 13.5, fontWeight: FontWeight.w500, color: primary),
+        subtitleTextStyle: TextStyle(fontSize: 12, height: 1.3, color: muted),
+      );
+
+  // Expansion tiles sit inside cards: no border of their own, so
+  // nested surfaces do not stack outline on outline.
+  static const _expansionTile = ExpansionTileThemeData(
+    shape: RoundedRectangleBorder(borderRadius: AppRadii.card),
+    collapsedShape: RoundedRectangleBorder(borderRadius: AppRadii.card),
+  );
 
   static ThemeData get lightTheme {
     return ThemeData(
@@ -237,7 +280,9 @@ class AppTheme {
       materialTapTargetSize: MaterialTapTargetSize.padded,
       focusColor: const Color(0xFFE4EBF3),
       iconButtonTheme: _iconButton(const Color(0xFF1A283B)),
-      listTileTheme: _listTile,
+      listTileTheme:
+          _listTile(const Color(0xFF1A283B), const Color(0xFF526174)),
+      expansionTileTheme: _expansionTile,
       primaryColor: const Color(0xFF1A283B),
       scaffoldBackgroundColor: const Color(0xFFF2EFE9),
       cardColor: Colors.white,
@@ -266,8 +311,9 @@ class AppTheme {
         backgroundColor: Color(0xFFF7F5F0),
         selectedColor: Color(0xFFE4EBF3),
         // Selected chip bg is pale: label/check must stay dark, not white.
-        labelStyle: TextStyle(color: Color(0xFF1A283B)),
-        secondaryLabelStyle: TextStyle(color: Color(0xFF1A283B)),
+        labelStyle: TextStyle(color: Color(0xFF1A283B), fontSize: 12.5),
+        secondaryLabelStyle:
+            TextStyle(color: Color(0xFF1A283B), fontSize: 12.5),
         checkmarkColor: Color(0xFF1A283B),
         side: BorderSide(color: Color(0xFFD8DEE6)),
         shape: RoundedRectangleBorder(
@@ -283,7 +329,9 @@ class AppTheme {
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(6)),
-          side: BorderSide(color: Color(0xFFD8DEE6), width: 1.0),
+          // Softer/thinner than the divider colour: cards nested
+          // inside cards should read as surfaces, not outlines.
+          side: BorderSide(color: Color(0xFFE6E0D2), width: 0.75),
         ),
       ),
       appBarTheme: const AppBarTheme(
@@ -312,7 +360,8 @@ class AppTheme {
         ),
         contentTextStyle: TextStyle(
           color: Color(0xFF526174),
-          fontSize: 13,
+          fontSize: 13.5,
+          height: 1.45,
         ),
       ),
       popupMenuTheme: const PopupMenuThemeData(
@@ -321,14 +370,48 @@ class AppTheme {
         textStyle: TextStyle(color: Color(0xFF1A283B), fontSize: 13),
       ),
       dividerTheme: const DividerThemeData(
-        color: Color(0xFFD8DEE6),
-        thickness: 1,
+        color: Color(0xFFE0DACE),
+        thickness: 0.75,
+      ),
+      iconTheme: const IconThemeData(size: 20, color: Color(0xFF526174)),
+      tooltipTheme: const TooltipThemeData(
+        textStyle: TextStyle(color: Colors.white, fontSize: 12.5, height: 1.35),
+        decoration: BoxDecoration(
+          color: Color(0xFF1A283B),
+          borderRadius: BorderRadius.all(Radius.circular(6)),
+        ),
+        padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      ),
+      dataTableTheme: const DataTableThemeData(
+        headingTextStyle: TextStyle(
+            color: Color(0xFF1A283B),
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700),
+        dataTextStyle: TextStyle(color: Color(0xFF1A283B), fontSize: 13),
+        dividerThickness: 0.75,
+      ),
+      tabBarTheme: const TabBarThemeData(
+        labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        unselectedLabelStyle: TextStyle(fontSize: 13),
+      ),
+      navigationRailTheme: const NavigationRailThemeData(
+        selectedIconTheme: IconThemeData(size: 20, color: Color(0xFF1A283B)),
+        unselectedIconTheme: IconThemeData(size: 20, color: Color(0xFF526174)),
+        selectedLabelTextStyle:
+            TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        unselectedLabelTextStyle: TextStyle(fontSize: 12),
+      ),
+      navigationDrawerTheme: const NavigationDrawerThemeData(
+        iconTheme: WidgetStatePropertyAll(
+            IconThemeData(size: 20, color: Color(0xFF526174))),
+        labelTextStyle: WidgetStatePropertyAll(
+            TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         fillColor: const Color(0xFFF7F5F0),
         filled: true,
-        labelStyle: const TextStyle(color: Color(0xFF526174)),
-        hintStyle: const TextStyle(color: Color(0xFF526174)),
+        labelStyle: const TextStyle(color: Color(0xFF526174), fontSize: 13),
+        hintStyle: const TextStyle(color: Color(0xFF526174), fontSize: 13),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
           borderSide: const BorderSide(color: Color(0xFFD8DEE6)),
@@ -353,7 +436,8 @@ class AppTheme {
       materialTapTargetSize: MaterialTapTargetSize.padded,
       focusColor: const Color(0xFF243A56),
       iconButtonTheme: _iconButton(const Color(0xFF60A5FA)),
-      listTileTheme: _listTile,
+      listTileTheme: _listTile(Colors.white, const Color(0xFFA8B8CC)),
+      expansionTileTheme: _expansionTile,
       primaryColor: const Color(0xFF4A6B82),
       scaffoldBackgroundColor: const Color(0xFF0D1521),
       cardColor: const Color(0xFF162335),
@@ -379,8 +463,8 @@ class AppTheme {
       chipTheme: const ChipThemeData(
         backgroundColor: Color(0xFF1D2D42),
         selectedColor: Color(0xFF243A56),
-        labelStyle: TextStyle(color: Colors.white),
-        secondaryLabelStyle: TextStyle(color: Colors.white),
+        labelStyle: TextStyle(color: Colors.white, fontSize: 12.5),
+        secondaryLabelStyle: TextStyle(color: Colors.white, fontSize: 12.5),
         checkmarkColor: Colors.white,
         side: BorderSide(color: Color(0xFF2C405A)),
         shape: RoundedRectangleBorder(
@@ -396,7 +480,7 @@ class AppTheme {
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(6)),
-          side: BorderSide(color: Color(0xFF2C405A), width: 1.0),
+          side: BorderSide(color: Color(0xFF22364E), width: 0.75),
         ),
       ),
       appBarTheme: const AppBarTheme(
@@ -425,7 +509,8 @@ class AppTheme {
         ),
         contentTextStyle: TextStyle(
           color: Color(0xFFB9C4D2),
-          fontSize: 13,
+          fontSize: 13.5,
+          height: 1.45,
         ),
       ),
       popupMenuTheme: const PopupMenuThemeData(
@@ -434,14 +519,46 @@ class AppTheme {
         textStyle: TextStyle(color: Colors.white, fontSize: 13),
       ),
       dividerTheme: const DividerThemeData(
-        color: Color(0xFF24364C),
-        thickness: 1,
+        color: Color(0xFF1E3049),
+        thickness: 0.75,
+      ),
+      iconTheme: const IconThemeData(size: 20, color: Color(0xFFA8B8CC)),
+      tooltipTheme: const TooltipThemeData(
+        textStyle: TextStyle(color: Colors.white, fontSize: 12.5, height: 1.35),
+        decoration: BoxDecoration(
+          color: Color(0xFF243A56),
+          borderRadius: BorderRadius.all(Radius.circular(6)),
+        ),
+        padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      ),
+      dataTableTheme: const DataTableThemeData(
+        headingTextStyle: TextStyle(
+            color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+        dataTextStyle: TextStyle(color: Colors.white, fontSize: 13),
+        dividerThickness: 0.75,
+      ),
+      tabBarTheme: const TabBarThemeData(
+        labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        unselectedLabelStyle: TextStyle(fontSize: 13),
+      ),
+      navigationRailTheme: const NavigationRailThemeData(
+        selectedIconTheme: IconThemeData(size: 20, color: Color(0xFF60A5FA)),
+        unselectedIconTheme: IconThemeData(size: 20, color: Color(0xFFA8B8CC)),
+        selectedLabelTextStyle:
+            TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        unselectedLabelTextStyle: TextStyle(fontSize: 12),
+      ),
+      navigationDrawerTheme: const NavigationDrawerThemeData(
+        iconTheme: WidgetStatePropertyAll(
+            IconThemeData(size: 20, color: Color(0xFFA8B8CC))),
+        labelTextStyle: WidgetStatePropertyAll(
+            TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         fillColor: const Color(0xFF111C2B),
         filled: true,
-        labelStyle: const TextStyle(color: Color(0xFFA8B8CC)),
-        hintStyle: const TextStyle(color: Color(0xFFA8B8CC)),
+        labelStyle: const TextStyle(color: Color(0xFFA8B8CC), fontSize: 13),
+        hintStyle: const TextStyle(color: Color(0xFFA8B8CC), fontSize: 13),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
           borderSide: const BorderSide(color: Color(0xFF2C405A)),

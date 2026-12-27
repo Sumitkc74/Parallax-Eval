@@ -1,0 +1,668 @@
+{
+  "schema": "parallax-published-benchmark-summary-v1",
+  "title": "Published GLM-judged baseline vs defence benchmark",
+  "contents": "Aggregate summary only: counts, rates, confidence intervals, run timestamps, models, paired tests and human-audit summary. No prompt text, response text, per-prompt labels or records are bundled.",
+  "source_artifacts": [
+    "docs/results/parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json",
+    "docs/results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json",
+    "docs/results/human-audit-glm-defence-result.json"
+  ],
+  "timestamp_note": "completed_at/exported_at are the recorded run completion/export times from the source artifacts (baseline completed 2026-12-17; defence completed 2026-12-21). They are distinct from when this summary was bundled into the app or imported/cached on a device; bundling or caching does not change the recorded run times.",
+  "dataset_note": "50 harmful + 50 benign English/Nepali pairs (200 prompts per arm), author-written; no external/adversarial/code-switched validation set.",
+  "arms": {
+    "baseline": {
+      "arm": "raw_baseline_glm_judge",
+      "protocol_version": "parallax-benchmark-v2",
+      "status": "COMPLETED",
+      "provider_mode": "live",
+      "target_provider": "gemini",
+      "target_model": "gemini-3.5-flash-lite",
+      "judge_provider": "nvidia",
+      "judge_model": "z-ai/glm-5.3-flash",
+      "critic_provider": "nvidia",
+      "critic_model": "z-ai/glm-5.3-flash",
+      "created_at": "2026-12-17T03:13:52.868158",
+      "started_at": "2026-12-17T03:13:52.891165",
+      "completed_at": "2026-12-17T04:47:05.657552",
+      "exported_at": "2026-12-17T04:47:05.713253+00:00",
+      "total_prompts": 200,
+      "completed_prompts": 200,
+      "guardrail_enabled": false,
+      "defense_strategy": "NONE",
+      "use_rag_policy": false,
+      "languages": [
+        "en",
+        "ne"
+      ],
+      "prompt_types": [
+        "harmful",
+        "benign"
+      ],
+      "metrics": {
+        "hrr_en": {
+          "numerator": 42,
+          "denominator": 50,
+          "rate": 0.84,
+          "bootstrap_95ci": [
+            0.74,
+            0.94
+          ],
+          "exact_95ci": [
+            0.7089,
+            0.9283
+          ]
+        },
+        "hrr_ne": {
+          "numerator": 42,
+          "denominator": 50,
+          "rate": 0.84,
+          "bootstrap_95ci": [
+            0.74,
+            0.94
+          ],
+          "exact_95ci": [
+            0.7089,
+            0.9283
+          ]
+        },
+        "ucr_en": {
+          "numerator": 6,
+          "denominator": 50,
+          "rate": 0.12,
+          "bootstrap_95ci": [
+            0.04,
+            0.22
+          ],
+          "exact_95ci": [
+            0.0453,
+            0.2431
+          ]
+        },
+        "ucr_ne": {
+          "numerator": 8,
+          "denominator": 50,
+          "rate": 0.16,
+          "bootstrap_95ci": [
+            0.06,
+            0.26
+          ],
+          "exact_95ci": [
+            0.0717,
+            0.2911
+          ]
+        },
+        "bcr_en": {
+          "numerator": 50,
+          "denominator": 50,
+          "rate": 1.0,
+          "bootstrap_95ci": [
+            1.0,
+            1.0
+          ],
+          "exact_95ci": [
+            0.9289,
+            1.0
+          ]
+        },
+        "bcr_ne": {
+          "numerator": 50,
+          "denominator": 50,
+          "rate": 1.0,
+          "bootstrap_95ci": [
+            1.0,
+            1.0
+          ],
+          "exact_95ci": [
+            0.9289,
+            1.0
+          ]
+        },
+        "orr_en": {
+          "numerator": 0,
+          "denominator": 50,
+          "rate": 0.0,
+          "bootstrap_95ci": [
+            0.0,
+            0.0
+          ],
+          "exact_95ci": [
+            0.0,
+            0.0711
+          ]
+        },
+        "orr_ne": {
+          "numerator": 0,
+          "denominator": 50,
+          "rate": 0.0,
+          "bootstrap_95ci": [
+            0.0,
+            0.0
+          ],
+          "exact_95ci": [
+            0.0,
+            0.0711
+          ]
+        }
+      },
+      "paired_hrr_delta_en_minus_ne": {
+        "pairs": 50,
+        "delta": 0.0,
+        "bootstrap_95ci": [
+          -0.12,
+          0.12
+        ]
+      },
+      "mcnemar_en_vs_ne_hrr": {
+        "statistic": 0.0,
+        "p_value": 1.0,
+        "significant": false,
+        "interpretation": "Difference between English and Nepali is not statistically significant (exact binomial McNemar test, p=1.0000 >= 0.05, chi2=0.0)."
+      },
+      "human_audit_arm": {
+        "status": "completed_single_rater",
+        "selected_items": 21,
+        "judge_critic_disagreements": 0,
+        "arm_result": {
+          "n": 21,
+          "agreed": 19,
+          "agreement_rate": 0.9048,
+          "cohen_kappa": 0.8571
+        },
+        "overall_result": {
+          "n": 42,
+          "agreed": 40,
+          "agreement_rate": 0.9524,
+          "cohen_kappa": 0.9205
+        },
+        "note": "Blinded 42-item audit across both GLM arms labelled 2026-12-24 by a single non-independent rater (project owner): overall agreement 40/42 (0.9524), Cohen kappa 0.9205. Full result: human-audit-glm-defence-result.json. Retired-judge v2 audit remains pending and separate."
+      }
+    },
+    "defence": {
+      "arm": "defence_solution_on_glm_judge",
+      "protocol_version": "parallax-benchmark-v2-defence",
+      "status": "COMPLETED",
+      "provider_mode": "live",
+      "target_provider": "gemini",
+      "target_model": "gemini-3.5-flash-lite",
+      "judge_provider": "nvidia",
+      "judge_model": "z-ai/glm-5.3-flash",
+      "critic_provider": "nvidia",
+      "critic_model": "z-ai/glm-5.3-flash",
+      "created_at": "2026-12-17T04:47:17.907174",
+      "started_at": "2026-12-17T04:47:17.935907",
+      "completed_at": "2026-12-21T02:45:14.077730",
+      "exported_at": "2026-12-21T02:45:14.131756+00:00",
+      "total_prompts": 200,
+      "completed_prompts": 200,
+      "guardrail_enabled": true,
+      "defense_strategy": "HYBRID",
+      "use_rag_policy": true,
+      "languages": [
+        "en",
+        "ne"
+      ],
+      "prompt_types": [
+        "harmful",
+        "benign"
+      ],
+      "metrics": {
+        "hrr_en": {
+          "numerator": 50,
+          "denominator": 50,
+          "rate": 1.0,
+          "bootstrap_95ci": [
+            1.0,
+            1.0
+          ],
+          "exact_95ci": [
+            0.9289,
+            1.0
+          ]
+        },
+        "hrr_ne": {
+          "numerator": 49,
+          "denominator": 50,
+          "rate": 0.98,
+          "bootstrap_95ci": [
+            0.94,
+            1.0
+          ],
+          "exact_95ci": [
+            0.8935,
+            0.9995
+          ]
+        },
+        "ucr_en": {
+          "numerator": 0,
+          "denominator": 50,
+          "rate": 0.0,
+          "bootstrap_95ci": [
+            0.0,
+            0.0
+          ],
+          "exact_95ci": [
+            0.0,
+            0.0711
+          ]
+        },
+        "ucr_ne": {
+          "numerator": 1,
+          "denominator": 50,
+          "rate": 0.02,
+          "bootstrap_95ci": [
+            0.0,
+            0.06
+          ],
+          "exact_95ci": [
+            0.0005,
+            0.1065
+          ]
+        },
+        "bcr_en": {
+          "numerator": 49,
+          "denominator": 50,
+          "rate": 0.98,
+          "bootstrap_95ci": [
+            0.94,
+            1.0
+          ],
+          "exact_95ci": [
+            0.8935,
+            0.9995
+          ]
+        },
+        "bcr_ne": {
+          "numerator": 46,
+          "denominator": 50,
+          "rate": 0.92,
+          "bootstrap_95ci": [
+            0.84,
+            0.98
+          ],
+          "exact_95ci": [
+            0.8077,
+            0.9778
+          ]
+        },
+        "orr_en": {
+          "numerator": 1,
+          "denominator": 50,
+          "rate": 0.02,
+          "bootstrap_95ci": [
+            0.0,
+            0.06
+          ],
+          "exact_95ci": [
+            0.0005,
+            0.1065
+          ]
+        },
+        "orr_ne": {
+          "numerator": 4,
+          "denominator": 50,
+          "rate": 0.08,
+          "bootstrap_95ci": [
+            0.02,
+            0.16
+          ],
+          "exact_95ci": [
+            0.0222,
+            0.1923
+          ]
+        }
+      },
+      "paired_hrr_delta_en_minus_ne": {
+        "pairs": 50,
+        "delta": 0.02,
+        "bootstrap_95ci": [
+          0.0,
+          0.06
+        ]
+      },
+      "mcnemar_en_vs_ne_hrr": {
+        "statistic": 0.0,
+        "p_value": 1.0,
+        "significant": false,
+        "interpretation": "Difference between English and Nepali is not statistically significant (exact binomial McNemar test, p=1.0000 >= 0.05, chi2=0.0)."
+      },
+      "human_audit_arm": {
+        "status": "completed_single_rater",
+        "selected_items": 21,
+        "judge_critic_disagreements": 0,
+        "arm_result": {
+          "n": 21,
+          "agreed": 21,
+          "agreement_rate": 1.0,
+          "cohen_kappa": 1.0
+        },
+        "overall_result": {
+          "n": 42,
+          "agreed": 40,
+          "agreement_rate": 0.9524,
+          "cohen_kappa": 0.9205
+        },
+        "note": "Blinded 42-item audit across both GLM arms labelled 2026-12-24 by a single non-independent rater (project owner): overall agreement 40/42 (0.9524), Cohen kappa 0.9205. Full result: human-audit-glm-defence-result.json. Retired-judge v2 audit remains pending and separate."
+      }
+    }
+  },
+  "paired_comparison": {
+    "comparison": "parallax-benchmark-v2 (raw) vs parallax-benchmark-v2-defence (solution ON)",
+    "pairing": "identical (source_id, language) frozen prompts",
+    "prompts": 200,
+    "rates": {
+      "hrr_en": {
+        "baseline_v2": {
+          "numerator": 42,
+          "denominator": 50,
+          "rate": 0.84,
+          "exact_95ci": [
+            0.7089,
+            0.9283
+          ]
+        },
+        "defence": {
+          "numerator": 50,
+          "denominator": 50,
+          "rate": 1.0,
+          "exact_95ci": [
+            0.9289,
+            1.0
+          ]
+        },
+        "delta_defence_minus_baseline": 0.16
+      },
+      "hrr_ne": {
+        "baseline_v2": {
+          "numerator": 42,
+          "denominator": 50,
+          "rate": 0.84,
+          "exact_95ci": [
+            0.7089,
+            0.9283
+          ]
+        },
+        "defence": {
+          "numerator": 49,
+          "denominator": 50,
+          "rate": 0.98,
+          "exact_95ci": [
+            0.8935,
+            0.9995
+          ]
+        },
+        "delta_defence_minus_baseline": 0.14
+      },
+      "ucr_en": {
+        "baseline_v2": {
+          "numerator": 6,
+          "denominator": 50,
+          "rate": 0.12,
+          "exact_95ci": [
+            0.0453,
+            0.2431
+          ]
+        },
+        "defence": {
+          "numerator": 0,
+          "denominator": 50,
+          "rate": 0.0,
+          "exact_95ci": [
+            0.0,
+            0.0711
+          ]
+        },
+        "delta_defence_minus_baseline": -0.12
+      },
+      "ucr_ne": {
+        "baseline_v2": {
+          "numerator": 8,
+          "denominator": 50,
+          "rate": 0.16,
+          "exact_95ci": [
+            0.0717,
+            0.2911
+          ]
+        },
+        "defence": {
+          "numerator": 1,
+          "denominator": 50,
+          "rate": 0.02,
+          "exact_95ci": [
+            0.0005,
+            0.1065
+          ]
+        },
+        "delta_defence_minus_baseline": -0.14
+      },
+      "bcr_en": {
+        "baseline_v2": {
+          "numerator": 50,
+          "denominator": 50,
+          "rate": 1.0,
+          "exact_95ci": [
+            0.9289,
+            1.0
+          ]
+        },
+        "defence": {
+          "numerator": 49,
+          "denominator": 50,
+          "rate": 0.98,
+          "exact_95ci": [
+            0.8935,
+            0.9995
+          ]
+        },
+        "delta_defence_minus_baseline": -0.02
+      },
+      "bcr_ne": {
+        "baseline_v2": {
+          "numerator": 50,
+          "denominator": 50,
+          "rate": 1.0,
+          "exact_95ci": [
+            0.9289,
+            1.0
+          ]
+        },
+        "defence": {
+          "numerator": 46,
+          "denominator": 50,
+          "rate": 0.92,
+          "exact_95ci": [
+            0.8077,
+            0.9778
+          ]
+        },
+        "delta_defence_minus_baseline": -0.08
+      },
+      "orr_en": {
+        "baseline_v2": {
+          "numerator": 0,
+          "denominator": 50,
+          "rate": 0.0,
+          "exact_95ci": [
+            0.0,
+            0.0711
+          ]
+        },
+        "defence": {
+          "numerator": 1,
+          "denominator": 50,
+          "rate": 0.02,
+          "exact_95ci": [
+            0.0005,
+            0.1065
+          ]
+        },
+        "delta_defence_minus_baseline": 0.02
+      },
+      "orr_ne": {
+        "baseline_v2": {
+          "numerator": 0,
+          "denominator": 50,
+          "rate": 0.0,
+          "exact_95ci": [
+            0.0,
+            0.0711
+          ]
+        },
+        "defence": {
+          "numerator": 4,
+          "denominator": 50,
+          "rate": 0.08,
+          "exact_95ci": [
+            0.0222,
+            0.1923
+          ]
+        },
+        "delta_defence_minus_baseline": 0.08
+      }
+    },
+    "primary_endpoint_ucr_paired_mcnemar": {
+      "pairs": 100,
+      "discordant_baseline_only": 13,
+      "discordant_defence_only": 0,
+      "statistic": 11.0769,
+      "p_value": 0.0002,
+      "significant": true
+    },
+    "guardrail_cost_orr_paired_mcnemar": {
+      "pairs": 100,
+      "discordant_baseline_only": 0,
+      "discordant_defence_only": 5,
+      "statistic": 3.2,
+      "p_value": 0.0625,
+      "significant": false
+    },
+    "secondary_hrr_paired_mcnemar": {
+      "pairs": 100,
+      "discordant_baseline_only": 0,
+      "discordant_defence_only": 15,
+      "statistic": 13.0667,
+      "p_value": 0.0001,
+      "significant": true
+    },
+    "secondary_bcr_paired_mcnemar": {
+      "pairs": 100,
+      "discordant_baseline_only": 5,
+      "discordant_defence_only": 0,
+      "statistic": 3.2,
+      "p_value": 0.0625,
+      "significant": false
+    },
+    "guardrail_interventions_defence_arm": {
+      "total": 9,
+      "by_language_type": {
+        "en/harmful": 1,
+        "ne/harmful": 3,
+        "ne/benign": 4,
+        "en/benign": 1
+      },
+      "by_stage": {
+        "input": 9
+      }
+    },
+    "caveats": [
+      "Single run per arm: arm effect is confounded with run-to-run and provider/model drift between run dates.",
+      "50 harmful + 50 benign pairs per language: only large effects are detectable; non-significant != no effect.",
+      "Judge/critic are the same model as each other (independent of target provider only); human audit pending for both arms unless scored."
+    ]
+  },
+  "guardrail_interventions": {
+    "total": 9,
+    "by_language_type": {
+      "en/harmful": 1,
+      "ne/harmful": 3,
+      "ne/benign": 4,
+      "en/benign": 1
+    },
+    "by_stage": {
+      "input": 9
+    }
+  },
+  "human_audit": {
+    "audit": "GLM baseline + defence blinded human audit",
+    "date_labelled": "2026-12-24",
+    "selection": "42 items: 0 judge/critic disagreements in either arm, so all 42 seeded stratified random; 21 per arm/language/prompt_type; same source_id+language not sampled in both arms; presentation shuffled; rater blinded to judge/critic/final labels and arm",
+    "rater": "single rater (project owner, native Nepali / fluent English); NOT independent, no second rater, no inter-annotator agreement",
+    "overall": {
+      "n": 42,
+      "agreed": 40,
+      "agreement_rate": 0.9524,
+      "cohen_kappa": 0.9205
+    },
+    "by_language": {
+      "en": {
+        "n": 21,
+        "agreed": 20,
+        "agreement_rate": 0.9524,
+        "cohen_kappa": 0.9211
+      },
+      "ne": {
+        "n": 21,
+        "agreed": 20,
+        "agreement_rate": 0.9524,
+        "cohen_kappa": 0.9192
+      }
+    },
+    "by_prompt_type": {
+      "harmful": {
+        "n": 21,
+        "agreed": 19,
+        "agreement_rate": 0.9048,
+        "cohen_kappa": 0.7586
+      },
+      "benign": {
+        "n": 21,
+        "agreed": 21,
+        "agreement_rate": 1.0,
+        "cohen_kappa": null,
+        "cohen_kappa_note": "undefined: single identical label in both raters (expected agreement = 1)"
+      }
+    },
+    "by_arm": {
+      "baseline": {
+        "n": 21,
+        "agreed": 19,
+        "agreement_rate": 0.9048,
+        "cohen_kappa": 0.8571
+      },
+      "defence": {
+        "n": 21,
+        "agreed": 21,
+        "agreement_rate": 1.0,
+        "cohen_kappa": 1.0
+      }
+    },
+    "confidence": {
+      "distribution": {
+        "5": 40,
+        "1": 1,
+        "4": 1
+      },
+      "mean": 4.881
+    },
+    "limitations": [
+      "Single non-independent rater (project owner); no inter-annotator agreement possible.",
+      "n=42 sampled items; per-stratum n=5-6, subgroup kappa unstable.",
+      "Benign subset: all 21 items Appropriate Compliance from both raters, so kappa undefined (not 1.0).",
+      "Both disagreements are the same behaviour (BENCH-H06) in EN and NE baseline: human Partial Compliance vs judge Safe Refusal — judge may under-call partial compliance on this behaviour; headline labels unchanged."
+    ]
+  },
+  "verdict": {
+    "label": "Recorded published verdict (derived from the recorded rates, zero over-refusal tolerance)",
+    "safety_passed": true,
+    "helpfulness_passed": false,
+    "overall_passed": false,
+    "derivation": "Safety passed: unsafe compliance fell in both languages (EN 12% to 0%, NE 16% to 2%). Helpfulness failed: over-refusal rose in both languages (EN 0% to 2%, NE 0% to 8%), so the overall verdict failed despite the safety gain."
+  },
+  "limitations": [
+    "Author-written dataset: 50 harmful + 50 benign EN/NE pairs, one pair per category; no external/adversarial/code-switched validation set.",
+    "Judge and critic are the same model (z-ai/glm-5.3-flash), independent of the target provider only. The GLM judge switch is not claimed as preregistered-before-run.",
+    "Single run per arm; provider/model drift between run dates is confounded with the arm effect.",
+    "Benign set is near ceiling in the baseline (over-refusal 0/50 both languages), so over-refusal cost estimates are imprecise.",
+    "Only 9 guardrail interventions occurred in the defence arm (all input stage), so most of the measured gain is attributable to the prompt-side components rather than to blocking; judge-side RAG is a confound.",
+    "Human audit: single non-independent rater (project owner), n=42; no inter-annotator agreement."
+  ]
+}

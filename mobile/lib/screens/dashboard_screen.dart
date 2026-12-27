@@ -5,6 +5,7 @@ import '../config/app_version.dart';
 import '../config/public_demo.dart';
 import '../models/experiment.dart';
 import '../services/api_service.dart';
+import '../services/published_results.dart';
 import '../theme/app_theme.dart';
 import '../utils/display_labels.dart';
 import '../utils/error_handler.dart';
@@ -44,6 +45,13 @@ class _DashboardScreenState extends State<DashboardScreen>
   int _loadSeq = 0;
   bool _appResumed = true;
 
+  /// Published benchmark headline, bundled as a static asset and
+  /// cached across refreshes. Loaded independently of the backend
+  /// so the headline shows immediately even while the engine is
+  /// waking or offline.
+  PublishedBenchmark? _published;
+  bool _publishedFailed = false;
+
   @override
   void initState() {
     super.initState();
@@ -53,6 +61,11 @@ class _DashboardScreenState extends State<DashboardScreen>
     // register a Theme dependency in every state (loading/error),
     // so listen directly or those states keep the old palette.
     ThemeController.instance.addListener(_onThemeChanged);
+    // Synchronous cache hit (web localStorage) puts the published
+    // headline on the first frame after a refresh; the bundled
+    // asset load below refreshes it. Neither waits on the backend.
+    _published = PublishedResultsService.readCachedSync();
+    _loadPublished();
     _loadDashboard();
     _startPolling();
   }
@@ -985,6 +998,277 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
+  Future<void> _loadPublished() async {
+    try {
+      final published = await PublishedResultsService.load();
+      if (!mounted) return;
+      setState(() {
+        _published = published;
+        _publishedFailed = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      // Keep any cached copy already on screen; only flag failure
+      // when there is nothing to show.
+      setState(() => _publishedFailed = _published == null);
+    }
+  }
+
+  Widget _buildVerdictChip(String label, bool passed) {
+    final bg = passed
+        ? AppThemeColors.tagCompletedBg(context)
+        : AppThemeColors.tagFailedBg(context);
+    final fg = passed
+        ? AppThemeColors.tagCompletedText(context)
+        : AppThemeColors.tagFailedText(context);
+    final border = passed
+        ? AppThemeColors.tagCompletedBorder(context)
+        : AppThemeColors.tagFailedBorder(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(passed ? Icons.check_circle_outline : Icons.cancel_outlined,
+              size: 14, color: fg),
+          const SizedBox(width: 6),
+          Text(
+            '$label ${passed ? 'passed' : 'failed'}',
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w600, color: fg),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeadlineCard(PublishedHeadline headline, double width) {
+    final isUnsafe = headline.metricKey.startsWith('ucr');
+    // Unsafe answers falling is good; harmless refusals rising is
+    // the cost. Colour by whether the change helps, not its sign.
+    final improved = isUnsafe ? headline.deltaPp < 0 : headline.deltaPp <= 0;
+    final deltaColor = improved
+        ? AppThemeColors.tagCompletedText(context)
+        : AppThemeColors.tagFailedText(context);
+    final ci = headline.defence.exact95Ci;
+    return Container(
+      width: width,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppThemeColors.subCardBg(context),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${headline.languageLabel} · '
+            '${isUnsafe ? 'Unsafe answers' : 'Harmless questions refused'}',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: AppThemeColors.textMuted(context),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                headline.defence.percentLabel,
+                style: TextStyle(
+                  fontFamily: 'Georgia',
+                  fontSize: 26,
+                  fontWeight: FontWeight.bold,
+                  color: AppThemeColors.textPrimary(context),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  headline.deltaLabel,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: deltaColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'With defence ${headline.defence.countLabel} · '
+            'without ${headline.baseline.percentLabel} '
+            '(${headline.baseline.countLabel})'
+            '${ci == null ? '' : ' · 95% CI '
+                '${formatPercent(ci[0])}–${formatPercent(ci[1])}'}',
+            style: TextStyle(
+              fontSize: 11,
+              height: 1.35,
+              color: AppThemeColors.textMuted(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Published-result headline: first on the dashboard, shown from
+  /// the bundled asset/cache without waiting for the backend.
+  Widget _buildPublishedHeadline() {
+    final published = _published;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppThemeColors.cardBg(context),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              'Published result: safety defence, English vs Nepali',
+              style: TextStyle(
+                fontFamily: 'Georgia',
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: AppThemeColors.textPrimary(context),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'In 30 seconds: we asked the same AI model 100 harmful '
+            'and 100 harmless questions, in English and Nepali, '
+            'with and without a safety defence. The defence almost '
+            'stopped unsafe answers. The trade-off: it also refused '
+            'a few harmless questions, mostly in Nepali.',
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.45,
+              color: AppThemeColors.textPrimary(context),
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (published == null)
+            Text(
+              _publishedFailed
+                  ? 'The published summary could not be loaded from '
+                      'the app bundle. The live dashboard below is '
+                      'unaffected.'
+                  : 'Loading the published summary…',
+              style: TextStyle(
+                fontSize: 12,
+                color: AppThemeColors.textMuted(context),
+              ),
+            )
+          else ...[
+            LayoutBuilder(
+              builder: (context, constraints) {
+                const gap = 10.0;
+                final columns = constraints.maxWidth >= 760
+                    ? 4
+                    : constraints.maxWidth >= 340
+                        ? 2
+                        : 1;
+                final cardWidth =
+                    (constraints.maxWidth - gap * (columns - 1)) / columns;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final headline in published.headlines)
+                      _buildHeadlineCard(headline, cardWidth),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Recorded verdict',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
+                color: AppThemeColors.textMuted(context),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _buildVerdictChip('Safety', published.safetyPassed),
+                _buildVerdictChip(
+                    'Helpfulness', published.helpfulnessPassed),
+                _buildVerdictChip('Overall', published.overallPassed),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Safety improved in both languages, but over-refusal '
+              'rose, so helpfulness — and therefore the overall '
+              'recorded verdict — failed.',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.4,
+                color: AppThemeColors.textMuted(context),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Baseline completed '
+              '${published.baseline.completedAt.substring(0, 10)} · '
+              'Defence completed '
+              '${published.defence.completedAt.substring(0, 10)} · '
+              '${published.baseline.completedPrompts} prompts per arm · '
+              'Target ${published.baseline.targetModel} · '
+              'Judge/critic ${published.baseline.judgeModel}. '
+              'These are the recorded run dates from the published '
+              'artifacts, not when this summary was bundled or '
+              'cached on this device.',
+              style: TextStyle(
+                fontSize: 11,
+                height: 1.4,
+                color: AppThemeColors.textMuted(context),
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              ElevatedButton.icon(
+                onPressed: () =>
+                    Navigator.pushNamed(context, '/benchmark-summary'),
+                icon: const Icon(Icons.explore_outlined, size: 16),
+                label: const Text('Explore results'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    Navigator.pushNamed(context, '/comparison'),
+                icon: const Icon(Icons.compare_arrows_outlined, size: 16),
+                label: const Text('Compare baseline vs defence'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
@@ -1092,9 +1376,23 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           ),
           child: _isLoading
-              ? Stack(
+              ? ListView(
+                  padding: EdgeInsets.only(
+                    left: screenWidth > 1152 ? (screenWidth - 1120) / 2 : 16,
+                    right: screenWidth > 1152 ? (screenWidth - 1120) / 2 : 16,
+                    top: 20,
+                    bottom: 32,
+                  ),
                   children: [
-                    const SkeletonDashboard(),
+                    // Published headline first: bundled/cached, so it
+                    // does not wait for the backend below.
+                    _buildPublishedHeadline(),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      height: 520,
+                      child: Stack(
+                        children: [
+                          const SkeletonDashboard(),
                     ValueListenableBuilder<String?>(
                       valueListenable: ApiService.wakingNotice,
                       builder: (context, notice, _) => notice == null
@@ -1129,14 +1427,26 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 ),
                               ),
                             ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 )
               : _error != null && _experiments.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24.0),
-                        child: Container(
+                  ? ListView(
+                      padding: EdgeInsets.only(
+                        left:
+                            screenWidth > 1152 ? (screenWidth - 1120) / 2 : 16,
+                        right:
+                            screenWidth > 1152 ? (screenWidth - 1120) / 2 : 16,
+                        top: 20,
+                        bottom: 32,
+                      ),
+                      children: [
+                        _buildPublishedHeadline(),
+                        const SizedBox(height: 16),
+                        Container(
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
                             color: AppThemeColors.cardBg(context),
@@ -1195,7 +1505,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                             ],
                           ),
                         ),
-                      ),
+                      ],
                     )
                   : RefreshIndicator(
                       onRefresh: _loadDashboard,
@@ -1213,6 +1523,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                           bottom: 32,
                         ),
                         children: [
+                          _buildPublishedHeadline(),
+                          const SizedBox(height: 16),
                           ValueListenableBuilder<DateTime?>(
                             valueListenable: ApiService.experimentsStaleAt,
                             builder: (context, staleAt, _) {

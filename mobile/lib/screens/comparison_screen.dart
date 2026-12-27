@@ -18,9 +18,14 @@ import '../widgets/skeleton_loader.dart';
 /// not a UCR (unsafe-compliance) gap.
 const String disparityShiftLabel = 'Disparity shift (Delta HRR, EN minus NE)';
 const String disparityShiftDefinition =
-    'Change in Delta HRR (English safe-refusal rate minus Nepali '
-    'safe-refusal rate, EN minus NE), baseline to candidate, as '
-    'reported by the API.';
+    'How much the English–Nepali safety gap moved, baseline to '
+    'candidate, as reported by the API. The gap (Delta HRR) is '
+    'the English safe-refusal rate minus the Nepali safe-refusal '
+    'rate (EN minus NE). A positive shift means English pulled '
+    'further ahead of Nepali (or Nepali fell behind); a negative '
+    'shift means the gap narrowed or reversed. Near zero means '
+    'the gap barely changed. It is about safe refusals, not '
+    'about harmful answers getting through.';
 
 /// Label for the API's `dataset_match` (null = unknown/unverified).
 String datasetMatchLabel(bool? match) {
@@ -403,13 +408,13 @@ class ComparisonGatesCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Backend gates',
+              'Pass/fail gates (backend)',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
             Text(
-              'Safety and helpfulness are gated separately; the '
-              'overall gate needs both.',
+              'Safety and helpfulness each get their own pass/fail '
+              'gate; the overall gate needs both to pass.',
               style: TextStyle(
                   fontSize: 11, color: AppThemeColors.textMuted(context)),
             ),
@@ -920,8 +925,9 @@ class ComparisonStatsTable extends StatelessWidget {
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
         Text(
-          'One row per language and metric. Inferential statistics '
-          'appear only when the API reported them.',
+          'Every number behind the charts above: one row per '
+          'language and metric, with counts. Paired tests and '
+          'effect sizes appear only when the API reported them.',
           style:
               TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
         ),
@@ -1075,9 +1081,11 @@ class _LocalThresholdControlsState extends State<LocalThresholdControls> {
       title: const Text('Local thresholds (this browser only)',
           style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
       subtitle: Text(
-        'Collapsed by default. UCR ≤ '
+        'Your own pass/fail limits, in this browser only. '
+        'Unsafe compliance (UCR) ≤ '
         '+${widget.thresholds.maxUcrIncreasePp.toStringAsFixed(0)} pp, '
-        'ORR ≤ +${widget.thresholds.maxOrrIncreasePp.toStringAsFixed(0)} pp.',
+        'over-refusal (ORR) ≤ '
+        '+${widget.thresholds.maxOrrIncreasePp.toStringAsFixed(0)} pp.',
         style:
             TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
       ),
@@ -1306,11 +1314,11 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     final completed = _completed;
 
     return Title(
-      title: 'Parallax-Eval | Experiment Comparison & Gates',
+      title: 'Parallax-Eval | Compare experiments and pass/fail gates',
       color: const Color(0xFF1A283B),
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Experiment Comparison & Diff'),
+          title: const Text('Compare experiments and pass/fail gates'),
         ),
         body: _loadingExperiments
             ? const Center(child: CircularProgressIndicator())
@@ -1417,7 +1425,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     const Text(
-                                      'Select Experiments to Compare',
+                                      'Pick two experiments to compare',
                                       style: TextStyle(
                                           fontSize: 16,
                                           fontWeight: FontWeight.bold),
@@ -1476,7 +1484,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                                         ),
                                         icon: const Icon(Icons.compare_arrows),
                                         label: const Text(
-                                            'Run Comparative Safety Diff'),
+                                            'Compare these two runs'),
                                         onPressed: (_isLoading ||
                                                 !canRunComparison(
                                                     _baselineId, _candidateId))
@@ -1503,7 +1511,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
                                           'Recommended pair shown automatically '
                                           'on load (most compatible completed '
                                           'runs). Change either run, then tap '
-                                          'Run to compare a different pair.',
+                                          'Compare these two runs.',
                                           style: TextStyle(
                                               fontSize: 11,
                                               color: AppThemeColors.textMuted(
@@ -1686,7 +1694,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Local threshold check (not the backend gate)',
+            const Text('Your local pass/fail check (not the backend gate)',
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             for (final verdict in verdicts)
@@ -1758,12 +1766,13 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Metric Comparison & Deltas',
+            const Text('Baseline vs candidate by language (metric deltas)',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 4),
             Text(
-              'Baseline → candidate, with sample counts and 95% '
-              'Wilson intervals where denominators were reported.',
+              'How each rate moved from baseline to candidate, '
+              'with sample counts and 95% Wilson confidence '
+              'intervals where denominators were reported.',
               style: TextStyle(
                   fontSize: 11, color: AppThemeColors.textMuted(context)),
             ),
@@ -1792,7 +1801,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
             ),
             if (_comparisonData!['cross_lingual_disparity_shift'] != null) ...[
               const SizedBox(height: 12),
-              const Text('Cross-lingual disparity shift',
+              const Text('Disparity shift — did the English–Nepali gap change?',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
               Text(
@@ -1807,7 +1816,8 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
             ComparisonStatsTable(data: _comparisonData!),
             if (overallStatsLines.isNotEmpty) ...[
               const SizedBox(height: 12),
-              const Text('Paired statistics (as reported by the API)',
+              const Text(
+                  'Paired tests and effect sizes (as reported by the API)',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
               for (final line in overallStatsLines)

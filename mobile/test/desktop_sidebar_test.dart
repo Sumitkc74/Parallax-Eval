@@ -136,19 +136,19 @@ void main() {
       await pumpShell(tester,
           width: 1023, tracker: tracker, onSelected: (_) {});
       expect(find.byType(DesktopSidebar), findsNothing);
-      expect(find.text('Safety Dashboard'), findsNothing);
+      expect(find.text('Overview'), findsNothing);
       expect(find.text('page content'), findsOneWidget);
 
       await pumpShell(tester,
           width: 1024, tracker: tracker, onSelected: (_) {});
       expect(find.byType(DesktopSidebar), findsOneWidget);
       for (final label in [
-        'Safety Dashboard',
-        'Real Benchmark Results',
-        'About the Research',
-        'Live Safety Inspector',
-        'Experiment Diff & Gates',
-        'Adaptive Red-Team Mutator',
+        'Overview',
+        'Benchmark Results',
+        'Methodology & About',
+        'Live Prompt Inspector',
+        'Compare Experiments',
+        'Red-Team Testing',
         'Governance & Ethics',
       ]) {
         expect(find.text(label), findsOneWidget, reason: label);
@@ -156,7 +156,7 @@ void main() {
       // Current destination is the selected tile.
       final dashboardTile = tester.widget<ListTile>(
         find.ancestor(
-          of: find.text('Safety Dashboard'),
+          of: find.text('Overview'),
           matching: find.byType(ListTile),
         ),
       );
@@ -173,7 +173,7 @@ void main() {
           width: 1280,
           tracker: tracker,
           onSelected: (route) => selected = route);
-      await tester.tap(find.text('Live Safety Inspector'));
+      await tester.tap(find.text('Live Prompt Inspector'));
       await tester.pump();
       expect(selected, '/inspector');
     });
@@ -206,7 +206,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Scope label finders to the sidebar: 'About the Research'
+      // Scope label finders to the sidebar: 'Methodology & About'
       // also appears as the pushed screen's AppBar title (and on
       // the dashboard itself), so unscoped text counts vary with
       // which route is in the tree.
@@ -216,28 +216,28 @@ void main() {
           );
 
       expect(find.byType(DesktopSidebar), findsOneWidget);
-      expect(sidebarText('Safety Dashboard'), findsOneWidget);
-      expect(sidebarText('About the Research'), findsOneWidget);
+      expect(sidebarText('Overview'), findsOneWidget);
+      expect(sidebarText('Methodology & About'), findsOneWidget);
 
-      await tester.tap(sidebarText('About the Research'));
+      await tester.tap(sidebarText('Methodology & About'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       // Sidebar is still there beside the pushed screen.
       expect(find.byType(DesktopSidebar), findsOneWidget);
       expect(find.byType(AboutResearchScreen), findsOneWidget);
-      expect(sidebarText('About the Research'), findsOneWidget);
-      expect(sidebarText('Safety Dashboard'), findsOneWidget);
+      expect(sidebarText('Methodology & About'), findsOneWidget);
+      expect(sidebarText('Overview'), findsOneWidget);
 
       // Selecting the dashboard pops back to the existing dashboard
       // route instead of stacking a second one.
-      await tester.tap(sidebarText('Safety Dashboard'));
+      await tester.tap(sidebarText('Overview'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(sidebarText('About the Research'), findsOneWidget);
+      expect(sidebarText('Methodology & About'), findsOneWidget);
       expect(find.byType(DesktopSidebar), findsOneWidget);
       final dashboardTile = tester.widget<ListTile>(
         find.ancestor(
-          of: sidebarText('Safety Dashboard'),
+          of: sidebarText('Overview'),
           matching: find.byType(ListTile),
         ),
       );
@@ -253,7 +253,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.byType(DesktopSidebar), findsNothing);
-      expect(find.text('Safety Dashboard'), findsNothing);
+      expect(find.text('Overview'), findsNothing);
       // Dashboard drawer affordance is still the mobile navigation.
       expect(find.byIcon(Icons.menu), findsOneWidget);
     });

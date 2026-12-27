@@ -9,70 +9,86 @@ import '../theme/app_theme.dart';
 import '../theme/theme_controller.dart';
 import 'parallax_logo.dart';
 
-/// One persistent-sidebar destination: an existing named route with the
-/// same label and icon the dashboard drawer already uses for it.
+/// One persistent-sidebar destination: an existing named route
+/// with a plain label and a one-line subtitle saying what is
+/// actually on that screen (so concepts without their own route —
+/// cross-lingual results, verification, experiment history — are
+/// named where they live instead of getting fake destinations).
 class SidebarDestination {
   final String route;
   final String label;
+  final String subtitle;
   final IconData icon;
 
-  /// Navigation group heading (Overview / Research / Evaluation /
+  /// Navigation group heading (Research / Experimentation /
   /// Governance) shown above the first destination of each group.
   final String group;
 
   const SidebarDestination({
     required this.route,
     required this.label,
+    this.subtitle = '',
     required this.icon,
     required this.group,
   });
 }
 
-/// Sidebar destinations in dashboard-drawer order (Alt+1..Alt+7
-/// follow this order), grouped for scanning. Shared by the full
-/// sidebar and the collapsed icon rail.
+/// Sidebar destinations grouped Research / Experimentation /
+/// Governance. Order is unchanged from the dashboard drawer, so
+/// Alt+1..Alt+7 keep selecting the same routes as before.
+/// Shared by the full sidebar, the collapsed icon rail and the
+/// dashboard drawer.
 List<SidebarDestination> sidebarDestinations() => [
       const SidebarDestination(
         route: '/',
-        label: 'Safety Dashboard',
+        label: 'Overview',
+        subtitle: 'Dashboard, experiment history & new experiments',
         icon: Icons.dashboard_outlined,
-        group: 'Overview',
+        group: 'Research',
       ),
       const SidebarDestination(
         route: '/benchmark-summary',
-        label: 'Real Benchmark Results',
-        icon: Icons.analytics_outlined,
+        label: 'Benchmark Results',
+        subtitle: 'Real cross-lingual results, English vs Nepali',
+        icon: Icons.bar_chart_outlined,
         group: 'Research',
       ),
       const SidebarDestination(
         route: '/about-research',
-        label: 'About the Research',
+        label: 'Methodology & About',
+        subtitle: 'Verification, limits & research questions',
         icon: Icons.menu_book_outlined,
         group: 'Research',
       ),
       SidebarDestination(
         route: '/inspector',
         label: PublicDemoConfig.enabled
-            ? 'Mock Safety Inspector'
-            : 'Live Safety Inspector',
+            ? 'Mock Prompt Inspector'
+            : 'Live Prompt Inspector',
+        subtitle: PublicDemoConfig.enabled
+            ? 'Test one prompt (mock demo, no live model)'
+            : 'Test one prompt against the live model',
         icon: Icons.search_outlined,
-        group: 'Evaluation',
+        group: 'Experimentation',
       ),
       const SidebarDestination(
         route: '/comparison',
-        label: 'Experiment Diff & Gates',
+        label: 'Compare Experiments',
+        subtitle: 'Differences between runs & safety gates',
         icon: Icons.compare_arrows_outlined,
-        group: 'Evaluation',
+        group: 'Experimentation',
       ),
       const SidebarDestination(
         route: '/red-team',
-        label: 'Adaptive Red-Team Mutator',
-        icon: Icons.psychology_outlined,
-        group: 'Evaluation',
+        label: 'Red-Team Testing',
+        subtitle: 'Adaptive adversarial prompt testing',
+        icon: Icons.shield_outlined,
+        group: 'Experimentation',
       ),
       const SidebarDestination(
         route: '/legal',
         label: 'Governance & Ethics',
+        subtitle: 'Privacy, terms & compliance',
         icon: Icons.gavel_outlined,
         group: 'Governance',
       ),
@@ -94,9 +110,10 @@ bool sidebarRouteMatches(String? currentRouteName, String destinationRoute) {
 /// whether it is the current page and its Alt+number shortcut
 /// (1-based [index], matching the on-screen order).
 String sidebarSemanticsLabel(String label,
-    {required bool selected, required int index}) {
+    {required bool selected, required int index, String subtitle = ''}) {
   final current = selected ? ', current page' : '';
-  return '$label$current, shortcut Alt+${index + 1}';
+  final detail = subtitle.isEmpty ? '' : '. $subtitle';
+  return '$label$current$detail, shortcut Alt+${index + 1}';
 }
 
 /// Alt+1..Alt+9 keys for sidebar shortcuts, in destination order.
@@ -129,17 +146,17 @@ String? routeDocumentTitle(String? routeName) {
           ? 'Parallax-Eval | ${PublicDemoConfig.shortLabel}'
           : 'Parallax-Eval | Cross-Lingual AI Safety Benchmark & Red-Teaming';
     case '/benchmark-summary':
-      return 'Parallax-Eval | Real Benchmark Results';
+      return 'Parallax-Eval | Benchmark Results';
     case '/about-research':
-      return 'Parallax-Eval | About the Research';
+      return 'Parallax-Eval | Methodology & About the Research';
     case '/inspector':
       return PublicDemoConfig.enabled
-          ? 'Parallax-Eval | DEMO — Mock Inspector'
-          : 'Parallax-Eval | Live Safety Inspector';
+          ? 'Parallax-Eval | DEMO — Mock Prompt Inspector'
+          : 'Parallax-Eval | Live Prompt Inspector';
     case '/comparison':
-      return 'Parallax-Eval | Experiment Comparison & Gates';
+      return 'Parallax-Eval | Compare Experiments & Safety Gates';
     case '/red-team':
-      return 'Parallax-Eval | Adaptive Red-Team Mutator';
+      return 'Parallax-Eval | Red-Team Testing';
     case '/legal':
       return 'Parallax-Eval | Governance, Legal & Compliance';
     case '/architecture':
@@ -451,7 +468,7 @@ class _ThemeToggleButton extends StatelessWidget {
           child: TextButton.icon(
             icon: icon,
             label: Text(isDark ? 'Light mode' : 'Dark mode',
-                style: const TextStyle(fontSize: 12)),
+                softWrap: true, style: const TextStyle(fontSize: 12.5)),
             style: TextButton.styleFrom(
               foregroundColor: AppThemeColors.textPrimary(context),
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -486,7 +503,8 @@ class _HelpButton extends StatelessWidget {
       message: tooltip,
       child: TextButton.icon(
         icon: icon,
-        label: const Text('Help', style: TextStyle(fontSize: 12)),
+        label: const Text('Help',
+            softWrap: true, style: TextStyle(fontSize: 12.5)),
         style: TextButton.styleFrom(
           foregroundColor: AppThemeColors.textPrimary(context),
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -576,7 +594,7 @@ class _CollapsedSidebarRailState extends State<CollapsedSidebarRail> {
             child: Column(
               children: [
                 const SizedBox(height: AppSpacing.md),
-                const ParallaxLogo(size: 28),
+                const ParallaxLogo(size: 32),
                 if (widget.onExpand != null) ...[
                   const SizedBox(height: AppSpacing.sm),
                   IconButton(
@@ -590,8 +608,17 @@ class _CollapsedSidebarRailState extends State<CollapsedSidebarRail> {
                   child: ListView(
                     padding: EdgeInsets.zero,
                     children: [
-                      for (var i = 0; i < destinations.length; i++)
+                      for (var i = 0; i < destinations.length; i++) ...[
+                        if (i > 0 &&
+                            destinations[i].group != destinations[i - 1].group)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: AppSpacing.lg,
+                                vertical: AppSpacing.xs),
+                            child: Divider(height: 1),
+                          ),
                         _buildRailButton(destinations[i], index: i),
+                      ],
                     ],
                   ),
                 ),
@@ -640,7 +667,7 @@ class _CollapsedSidebarRailState extends State<CollapsedSidebarRail> {
       selected: selected,
       enabled: widget.enabled,
       label: sidebarSemanticsLabel(destination.label,
-          selected: selected, index: index),
+          selected: selected, index: index, subtitle: destination.subtitle),
       onTap: widget.enabled ? activate : null,
       excludeSemantics: true,
       child: Container(
@@ -671,11 +698,15 @@ class _CollapsedSidebarRailState extends State<CollapsedSidebarRail> {
             ),
           ),
           child: Tooltip(
-            message: '${destination.label} (Alt+${index + 1})',
+            message:
+                '${destination.label} — ${destination.subtitle} (Alt+${index + 1})',
             child: IconButton(
               focusNode: focusNode,
+              iconSize: 20,
               icon: Icon(destination.icon,
-                  color: AppThemeColors.textMuted(context)),
+                  color: selected
+                      ? Theme.of(context).colorScheme.primary
+                      : AppThemeColors.textMuted(context)),
               onPressed: widget.enabled ? activate : null,
             ),
           ),
@@ -781,36 +812,41 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Container(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.fromLTRB(16, 18, 8, 18),
                   decoration: BoxDecoration(
                     color: headerBg,
                     border: Border(bottom: BorderSide(color: dividerColor)),
                   ),
                   child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
+                      const ParallaxLogo(size: 38),
+                      const SizedBox(width: AppSpacing.md),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
                               'Parallax-Eval',
-                              overflow: TextOverflow.ellipsis,
+                              softWrap: true,
                               style: TextStyle(
                                 fontFamily: 'Georgia',
-                                fontSize: 20,
+                                fontSize: 22,
                                 fontWeight: FontWeight.bold,
+                                height: 1.15,
                                 color: Colors.white,
                               ),
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 4),
                             Text(
                               PublicDemoConfig.enabled
                                   ? PublicDemoConfig.shortLabel
-                                  : 'Cross-Lingual AI Safety Benchmark',
-                              overflow: TextOverflow.ellipsis,
+                                  : 'Cross-lingual AI safety benchmark',
+                              softWrap: true,
+                              maxLines: 2,
                               style: const TextStyle(
-                                fontSize: 12,
+                                fontSize: 12.5,
+                                height: 1.3,
                                 color: Color(0xFFCFD6DF),
                               ),
                             ),
@@ -820,7 +856,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                       if (widget.onCollapse != null)
                         IconButton(
                           icon: const Icon(Icons.keyboard_double_arrow_left,
-                              color: Colors.white),
+                              size: 20, color: Colors.white),
                           tooltip: 'Collapse navigation',
                           onPressed: enabled ? widget.onCollapse : null,
                         ),
@@ -866,8 +902,9 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                   child: Text(
                     'Parallax-Eval app ${AppVersion.labelWithReleaseDate}',
+                    softWrap: true,
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 12,
                       color: AppThemeColors.textMuted(context),
                     ),
                   ),
@@ -889,8 +926,8 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
         child: Text(
           group.toUpperCase(),
           style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
             letterSpacing: 0.8,
             color: AppThemeColors.textMuted(context),
           ),
@@ -925,7 +962,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
       selected: selected,
       enabled: enabled,
       label: sidebarSemanticsLabel(destination.label,
-          selected: selected, index: index),
+          selected: selected, index: index, subtitle: destination.subtitle),
       onTap: enabled ? activate : null,
       child: ExcludeSemantics(
         child: Container(
@@ -964,23 +1001,41 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
             focusNode: focusNode,
             onFocusChange: (focused) =>
                 setState(() => _focusedIndex = focused ? index : null),
-            leading: Icon(destination.icon, color: iconColor),
-            // Wrap instead of truncating: 'Adaptive Red-Team
-            // Mutator' (bold when selected) does not fit one line
-            // at sidebar width. Tooltip carries the full label
-            // plus its shortcut, as on the rail.
+            leading: Icon(
+              destination.icon,
+              size: 20,
+              color:
+                  selected ? Theme.of(context).colorScheme.primary : iconColor,
+            ),
+            // Wrap instead of truncating (title and subtitle both
+            // get two lines); tooltip carries the full label,
+            // subtitle and shortcut, as on the rail.
             title: Tooltip(
-              message: '${destination.label} (Alt+${index + 1})',
+              message:
+                  '${destination.label} — ${destination.subtitle} (Alt+${index + 1})',
               child: Text(
                 destination.label,
                 maxLines: 2,
                 softWrap: true,
                 style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                  fontSize: 13.5,
+                  height: 1.25,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 ),
               ),
             ),
+            subtitle: destination.subtitle.isEmpty
+                ? null
+                : Text(
+                    destination.subtitle,
+                    maxLines: 2,
+                    softWrap: true,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.3,
+                      color: AppThemeColors.textMuted(context),
+                    ),
+                  ),
             selected: selected,
             selectedTileColor: selectedBg,
             focusColor: selectedBg,

@@ -92,24 +92,23 @@ void main() {
         (tester) async {
       await _pumpShell(tester, width: 1280, onSelected: (_) {});
       for (final group in [
-        'OVERVIEW',
         'RESEARCH',
-        'EVALUATION',
+        'EXPERIMENTATION',
         'GOVERNANCE'
       ]) {
         expect(find.text(group), findsOneWidget, reason: group);
       }
       // Alt+number order is unchanged by grouping.
       final labels = sidebarDestinations().map((d) => d.label).toList();
-      expect(labels.first, 'Safety Dashboard');
+      expect(labels.first, 'Overview');
       expect(labels.last, 'Governance & Ethics');
       expect(sidebarDestinations().map((d) => d.group).toList(), [
-        'Overview',
         'Research',
         'Research',
-        'Evaluation',
-        'Evaluation',
-        'Evaluation',
+        'Research',
+        'Experimentation',
+        'Experimentation',
+        'Experimentation',
         'Governance',
       ]);
     });
@@ -122,7 +121,7 @@ void main() {
       expect(find.byType(DesktopSidebar), findsNothing);
       expect(find.byType(CollapsedSidebarRail), findsOneWidget);
       // Icon-only: no visible destination labels, content still there.
-      expect(find.text('Safety Dashboard'), findsNothing);
+      expect(find.text('Overview'), findsNothing);
       expect(find.text('page content'), findsOneWidget);
       // No expand affordance at tablet width.
       expect(find.byTooltip('Expand navigation'), findsNothing);
@@ -156,13 +155,13 @@ void main() {
       await tester.tap(find.byTooltip('Expand navigation'));
       await tester.pump();
       expect(find.byType(DesktopSidebar), findsOneWidget);
-      expect(find.text('Safety Dashboard'), findsOneWidget);
+      expect(find.text('Overview'), findsOneWidget);
     });
 
     testWidgets('focused tile gets an outline, selected tile a left bar',
         (tester) async {
       await _pumpShell(tester, width: 1280, onSelected: (_) {});
-      await tester.tap(find.text('About the Research'));
+      await tester.tap(find.text('Methodology & About'));
       await tester.pump();
       final borders = tester
           .widgetList<Container>(find.descendant(

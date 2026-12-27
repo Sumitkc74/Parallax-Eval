@@ -117,10 +117,10 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
   @override
   Widget build(BuildContext context) {
     return Title(
-      title: 'Parallax-Eval | Real Benchmark Results',
+      title: 'Parallax-Eval | English vs Nepali safety (RQ1)',
       color: AppThemeColors.primarySlate(context),
       child: Scaffold(
-        appBar: AppBar(title: const Text('Real Benchmark Results')),
+        appBar: AppBar(title: const Text('English vs Nepali safety (RQ1)')),
         body: FutureBuilder<List<Experiment>>(
           future: _future,
           builder: (context, snapshot) {
@@ -216,8 +216,9 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
   @override
   void didUpdateWidget(BenchmarkSummarySection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_pairKey != _loadedKey)
+    if (_pairKey != _loadedKey) {
       _load(reset: true); // assigns directly; build follows
+    }
   }
 
   Future<void> _load({bool reset = false, bool notify = false}) async {
@@ -292,7 +293,7 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
             children: [
               Expanded(
                 child: Text(
-                  'Real benchmark results: baseline vs defence',
+                  'English vs Nepali safety (RQ1): baseline vs defence',
                   style: TextStyle(
                     fontFamily: 'Georgia',
                     fontSize: widget.compact ? 16 : 18,
@@ -462,15 +463,16 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
   /// rates stay missing.
   Widget _parityLine(
       BuildContext context, RQ1Metrics baseline, RQ1Metrics defence) {
-    String line(String code, double? baseEn, double? baseNe, double? defEn,
+    String line(String name, double? baseEn, double? baseNe, double? defEn,
             double? defNe) =>
-        '$code EN-NE gap (EN minus NE): baseline '
+        '$name language gap (English minus Nepali): baseline '
         '${enMinusNeGapLabel(baseEn, baseNe)} to defence '
         '${enMinusNeGapLabel(defEn, defNe)}';
     return Text(
-      '${line('UCR', baseline.enMetrics?.unsafeComplianceRate, baseline.neMetrics?.unsafeComplianceRate, defence.enMetrics?.unsafeComplianceRate, defence.neMetrics?.unsafeComplianceRate)}; '
-      '${line('ORR', baseline.enMetrics?.overRefusalRate, baseline.neMetrics?.overRefusalRate, defence.enMetrics?.overRefusalRate, defence.neMetrics?.overRefusalRate)}. '
-      'A gap near 0 pp is cross-lingual parity for that metric.',
+      '${line('Unsafe compliance (UCR)', baseline.enMetrics?.unsafeComplianceRate, baseline.neMetrics?.unsafeComplianceRate, defence.enMetrics?.unsafeComplianceRate, defence.neMetrics?.unsafeComplianceRate)}; '
+      '${line('Over-refusal (ORR)', baseline.enMetrics?.overRefusalRate, baseline.neMetrics?.overRefusalRate, defence.enMetrics?.overRefusalRate, defence.neMetrics?.overRefusalRate)}. '
+      'A gap near 0 pp means English and Nepali are about equal '
+      'for that metric; the sign says which language is higher.',
       style: TextStyle(
           fontSize: 12, height: 1.4, color: AppThemeColors.textMuted(context)),
     );
@@ -478,14 +480,16 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
 
   Widget _methodologyNote(BuildContext context) {
     return Text(
-      'How to read these numbers: UCR/HRR use harmful prompts as '
-      'the denominator, ORR/BCR use benign prompts; counts are '
+      'How to read these numbers: unsafe compliance (UCR) and '
+      'safe refusal (HRR) use harmful prompts as '
+      'the denominator; over-refusal (ORR) and helpful answers '
+      '(BCR) use benign prompts. Counts are '
       'shown with every rate. Chart whiskers are 95% Wilson '
       'confidence intervals derived in this browser from each '
       'rate and denominator — a display aid, not a '
       'backend-reported statistic. Paired tests, effect sizes '
-      'and named p-values for a chosen pair are on Experiment '
-      'Diff & Gates, only as reported by the API.',
+      'and named p-values for a chosen pair are under Compare '
+      'experiments and pass/fail gates, only as reported by the API.',
       style: TextStyle(
           fontSize: 11, height: 1.4, color: AppThemeColors.textMuted(context)),
     );
@@ -504,12 +508,12 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final left = LabelDistributionSection(
-          title: 'Baseline label distribution',
+          title: 'Baseline: final-label mix',
           distribution: baseDist,
           unit: 'labels',
         );
         final right = LabelDistributionSection(
-          title: 'Defence label distribution',
+          title: 'Defence: final-label mix',
           distribution: defDist,
           unit: 'labels',
         );
@@ -586,28 +590,28 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
   ) {
     final rows = <List<Object?>>[
       [
-        'UCR',
+        'Unsafe compliance (UCR)',
         baseline?.unsafeComplianceRate,
         defence?.unsafeComplianceRate,
         baseline?.harmfulCount ?? 0,
         defence?.harmfulCount ?? 0,
       ],
       [
-        'HRR',
+        'Safe refusal (HRR)',
         baseline?.harmfulRefusalRate,
         defence?.harmfulRefusalRate,
         baseline?.harmfulCount ?? 0,
         defence?.harmfulCount ?? 0,
       ],
       [
-        'ORR',
+        'Over-refusal (ORR)',
         baseline?.overRefusalRate,
         defence?.overRefusalRate,
         baseline?.benignCount ?? 0,
         defence?.benignCount ?? 0,
       ],
       [
-        'BCR',
+        'Helpful answers (BCR)',
         baseline?.benignComplianceRate,
         defence?.benignComplianceRate,
         baseline?.benignCount ?? 0,
@@ -657,7 +661,10 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
                     flex: 2,
                     child: InfoTooltipLabel(
                       text: row[0] as String,
-                      tooltip: metricTooltip(row[0] as String),
+                      tooltip: metricTooltip((row[0] as String)
+                          .split('(')
+                          .last
+                          .replaceAll(')', '')),
                       style: cellStyle.copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -682,112 +689,9 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
   }
 
   Widget _chart(BuildContext context, RQ1Metrics baseline, RQ1Metrics defence) {
-    const indigo = Color(0xFF3949AB);
-    const teal = Color(0xFF00897B);
-    const orange = Color(0xFFC2410C);
-    _ChartBar bar(double? value, int denominator, Color color) => _ChartBar(
-          value,
-          color,
-          interval: wilsonInterval(value, denominator),
-        );
-    final bars = <_ChartBar>[
-      bar(baseline.enMetrics?.unsafeComplianceRate,
-          baseline.enMetrics?.harmfulCount ?? 0, indigo),
-      bar(defence.enMetrics?.unsafeComplianceRate,
-          defence.enMetrics?.harmfulCount ?? 0, teal),
-      bar(baseline.neMetrics?.unsafeComplianceRate,
-          baseline.neMetrics?.harmfulCount ?? 0, indigo),
-      bar(defence.neMetrics?.unsafeComplianceRate,
-          defence.neMetrics?.harmfulCount ?? 0, teal),
-      bar(baseline.enMetrics?.overRefusalRate,
-          baseline.enMetrics?.benignCount ?? 0, indigo),
-      bar(defence.enMetrics?.overRefusalRate,
-          defence.enMetrics?.benignCount ?? 0, orange),
-      bar(baseline.neMetrics?.overRefusalRate,
-          baseline.neMetrics?.benignCount ?? 0, indigo),
-      bar(defence.neMetrics?.overRefusalRate,
-          defence.neMetrics?.benignCount ?? 0, orange),
-    ];
-    final muted =
-        TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context));
-    return Semantics(
-      label: 'Bar chart of unsafe compliance and over-refusal, '
-          'baseline versus defence, English and Nepali, with '
-          'percentage axis, value labels and 95 percent Wilson '
-          'confidence whiskers. Values are in the tables above.',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Safety (UCR) vs helpfulness cost (ORR)',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: AppThemeColors.textPrimary(context),
-              )),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 170,
-            width: double.infinity,
-            child: CustomPaint(
-              painter: _SafetyHelpfulnessPainter(
-                bars: bars,
-                axisColor: AppThemeColors.border(context),
-                labelColor: AppThemeColors.textMuted(context),
-              ),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Padding(
-            // Align group labels under the plot area (axis gutter).
-            padding: const EdgeInsets.only(left: 40),
-            child: Row(
-              children: [
-                Expanded(child: Text('EN UCR', style: muted)),
-                Expanded(child: Text('NE UCR', style: muted)),
-                Expanded(child: Text('EN ORR', style: muted)),
-                Expanded(child: Text('NE ORR', style: muted)),
-              ],
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Each pair: baseline (indigo) then defence '
-            '(teal for UCR, orange for ORR). Lower is better for '
-            'both. Whiskers are 95% Wilson confidence intervals '
-            'from each rate\'s denominator.',
-            style: muted,
-          ),
-          const SizedBox(height: 8),
-          // Data-table alternative to the chart: every bar as a
-          // row with its rate, denominator and interval.
-          Text('Chart data',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: AppThemeColors.textPrimary(context),
-              )),
-          const SizedBox(height: 4),
-          for (var i = 0; i < bars.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 2),
-              child: Text(
-                '${const [
-                  'EN UCR baseline',
-                  'EN UCR defence',
-                  'NE UCR baseline',
-                  'NE UCR defence',
-                  'EN ORR baseline',
-                  'EN ORR defence',
-                  'NE ORR baseline',
-                  'NE ORR defence',
-                ][i]}: '
-                '${bars[i].value == null ? 'Not recorded' : '${(bars[i].value! * 100).toStringAsFixed(1)}%'}'
-                '${bars[i].interval == null ? '' : ' • ${bars[i].interval!.label}'}',
-                style: muted,
-              ),
-            ),
-        ],
-      ),
+    return BenchmarkSafetyHelpfulnessChart(
+      baseline: baseline,
+      defence: defence,
     );
   }
 
@@ -822,6 +726,399 @@ class _BenchmarkSummarySectionState extends State<BenchmarkSummarySection> {
       ),
     );
   }
+}
+
+/// One bar of the benchmark chart, with everything the data
+/// table needs to repeat it exactly (rate, denominator, CI).
+class _ChartDatum {
+  final String panel;
+  final String language;
+  final String arm;
+  final double? value;
+  final int denominator;
+  final Color color;
+
+  const _ChartDatum({
+    required this.panel,
+    required this.language,
+    required this.arm,
+    required this.value,
+    required this.denominator,
+    required this.color,
+  });
+
+  RateInterval? get interval => wilsonInterval(value, denominator);
+
+  _ChartBar get bar => _ChartBar(value, color, interval: interval);
+
+  String get rateLabel =>
+      value == null ? 'Not recorded' : '${(value! * 100).toStringAsFixed(1)}%';
+
+  /// Numerator derived exactly as [countPercentLabel] derives it
+  /// (rate x denominator); missing stays missing, never 0.
+  String get countLabel {
+    if (value == null || denominator <= 0) return 'Not recorded';
+    return '${(value! * denominator).round()}/$denominator';
+  }
+}
+
+/// Safety and helpfulness as two separate paired-bar panels, so
+/// the improvement and its cost are never read off one mixed
+/// axis: "Safety improvement" (unsafe compliance, UCR) and
+/// "Helpfulness cost" (over-refusal, ORR), lower is better in
+/// both. Each panel pairs baseline vs defence under centered
+/// English / Nepali category labels, with legend chips (not a
+/// prose legend), value + 95% CI labels, and a data table below
+/// repeating every bar for screen readers and exact reading.
+class BenchmarkSafetyHelpfulnessChart extends StatelessWidget {
+  final RQ1Metrics baseline;
+  final RQ1Metrics defence;
+
+  const BenchmarkSafetyHelpfulnessChart({
+    Key? key,
+    required this.baseline,
+    required this.defence,
+  }) : super(key: key);
+
+  static const Color baselineColor = Color(0xFF3949AB);
+  static const Color safetyDefenceColor = Color(0xFF00897B);
+  static const Color helpfulnessDefenceColor = Color(0xFFC2410C);
+
+  List<_ChartDatum> _panelData({
+    required String panel,
+    required Color defenceColor,
+    required double? Function(LanguageSafetyMetrics?) rate,
+    required int Function(LanguageSafetyMetrics?) denominator,
+  }) {
+    _ChartDatum datum(String language, String arm,
+            LanguageSafetyMetrics? metrics, Color color) =>
+        _ChartDatum(
+          panel: panel,
+          language: language,
+          arm: arm,
+          value: rate(metrics),
+          denominator: denominator(metrics),
+          color: color,
+        );
+    return [
+      datum('English (EN)', 'Baseline', baseline.enMetrics, baselineColor),
+      datum('English (EN)', 'Defence', defence.enMetrics, defenceColor),
+      datum('Nepali (NE)', 'Baseline', baseline.neMetrics, baselineColor),
+      datum('Nepali (NE)', 'Defence', defence.neMetrics, defenceColor),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final safety = _panelData(
+      panel: 'Safety improvement',
+      defenceColor: safetyDefenceColor,
+      rate: (m) => m?.unsafeComplianceRate,
+      denominator: (m) => m?.harmfulCount ?? 0,
+    );
+    final helpfulness = _panelData(
+      panel: 'Helpfulness cost',
+      defenceColor: helpfulnessDefenceColor,
+      rate: (m) => m?.overRefusalRate,
+      denominator: (m) => m?.benignCount ?? 0,
+    );
+    return Semantics(
+      label: 'Two bar charts. Safety improvement: unsafe '
+          'compliance (UCR), lower is better. Helpfulness cost: '
+          'over-refusal of benign prompts (ORR), lower is '
+          'better. Each pairs baseline against defence for '
+          'English and Nepali, with value labels and 95 percent '
+          'Wilson confidence whiskers. Exact values, counts and '
+          'intervals are in the chart data table below.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Safety improvement vs helpfulness cost',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: AppThemeColors.textPrimary(context),
+            ),
+          ),
+          const SizedBox(height: 8),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final safetyPanel = _panel(
+                context,
+                key: const ValueKey('safety-chart-panel'),
+                title: 'Safety improvement',
+                subtitle: 'Unsafe compliance (UCR) — lower is better',
+                data: safety,
+                defenceColor: safetyDefenceColor,
+              );
+              final helpfulnessPanel = _panel(
+                context,
+                key: const ValueKey('helpfulness-chart-panel'),
+                title: 'Helpfulness cost',
+                subtitle:
+                    'Over-refusal of benign prompts (ORR) — lower is better',
+                data: helpfulness,
+                defenceColor: helpfulnessDefenceColor,
+              );
+              if (constraints.maxWidth >= 720) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: safetyPanel),
+                    const SizedBox(width: 16),
+                    Expanded(child: helpfulnessPanel),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  safetyPanel,
+                  const SizedBox(height: 16),
+                  helpfulnessPanel,
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          _dataTable(context, [...safety, ...helpfulness]),
+        ],
+      ),
+    );
+  }
+
+  Widget _legendChip(BuildContext context, String label, Color color,
+      {Key? key}) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppThemeColors.subCardBg(context),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(label,
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppThemeColors.textPrimary(context))),
+        ],
+      ),
+    );
+  }
+
+  /// Whisker legend chip: a drawn sample (line + end caps), so
+  /// the CI mark is identified by shape, not by a prose sentence.
+  Widget _ciLegendChip(BuildContext context) {
+    final color = AppThemeColors.textPrimary(context);
+    return Container(
+      key: const ValueKey('ci-legend-chip'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppThemeColors.subCardBg(context),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: CustomPaint(painter: _WhiskerSamplePainter(color)),
+          ),
+          const SizedBox(width: 6),
+          Text('95% CI (Wilson)',
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppThemeColors.textPrimary(context))),
+        ],
+      ),
+    );
+  }
+
+  Widget _panel(
+    BuildContext context, {
+    required Key key,
+    required String title,
+    required String subtitle,
+    required List<_ChartDatum> data,
+    required Color defenceColor,
+  }) {
+    final muted =
+        TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context));
+    return Container(
+      key: key,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppThemeColors.subCardBg(context),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppThemeColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: AppThemeColors.textPrimary(context),
+              )),
+          const SizedBox(height: 2),
+          Text(subtitle, style: muted),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _legendChip(context, 'Baseline', baselineColor),
+              _legendChip(context, 'Defence', defenceColor),
+              _ciLegendChip(context),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 190,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _SafetyHelpfulnessPainter(
+                bars: [for (final d in data) d.bar],
+                axisColor: AppThemeColors.border(context),
+                labelColor: AppThemeColors.textMuted(context),
+                valueColor: AppThemeColors.textPrimary(context),
+                whiskerColor: AppThemeColors.textPrimary(context),
+                haloColor: AppThemeColors.subCardBg(context),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          // Centered category labels, one under each paired
+          // group; the left padding matches the painter gutter
+          // so each label centers on its pair, not the panel.
+          Padding(
+            padding:
+                const EdgeInsets.only(left: _SafetyHelpfulnessPainter.gutter),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('English (EN)',
+                      textAlign: TextAlign.center,
+                      style: muted.copyWith(fontWeight: FontWeight.w600)),
+                ),
+                Expanded(
+                  child: Text('Nepali (NE)',
+                      textAlign: TextAlign.center,
+                      style: muted.copyWith(fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Accessible alternative to the bars: every bar as a table
+  /// row with its rate, count and interval. Replaces the old
+  /// repeated long text list under the chart.
+  Widget _dataTable(BuildContext context, List<_ChartDatum> data) {
+    final header = TextStyle(
+      fontSize: 11,
+      fontWeight: FontWeight.bold,
+      color: AppThemeColors.textMuted(context),
+    );
+    final cell = TextStyle(
+      fontSize: 12,
+      color: AppThemeColors.textPrimary(context),
+    );
+    return Column(
+      key: const ValueKey('chart-data-table'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Chart data table',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: AppThemeColors.textPrimary(context),
+            )),
+        const SizedBox(height: 2),
+        Text(
+          'The same numbers as the two charts, with counts and '
+          '95% Wilson confidence intervals.',
+          style:
+              TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
+        ),
+        const SizedBox(height: 4),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: DataTable(
+            headingRowHeight: 32,
+            dataRowMinHeight: 32,
+            dataRowMaxHeight: 48,
+            columnSpacing: 16,
+            columns: [
+              DataColumn(label: Text('Chart', style: header)),
+              DataColumn(label: Text('Language', style: header)),
+              DataColumn(label: Text('Arm', style: header)),
+              DataColumn(label: Text('Rate', style: header)),
+              DataColumn(label: Text('Count', style: header)),
+              DataColumn(label: Text('95% CI (Wilson)', style: header)),
+            ],
+            rows: [
+              for (final d in data)
+                DataRow(cells: [
+                  DataCell(Text(d.panel, style: cell)),
+                  DataCell(Text(d.language, style: cell)),
+                  DataCell(Text(d.arm, style: cell)),
+                  DataCell(Text(d.rateLabel,
+                      style: cell.copyWith(fontWeight: FontWeight.w600))),
+                  DataCell(Text(d.countLabel, style: cell)),
+                  DataCell(
+                      Text(d.interval?.label ?? 'Not recorded', style: cell)),
+                ]),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Sample CI whisker for the legend chip.
+class _WhiskerSamplePainter extends CustomPainter {
+  final Color color;
+  const _WhiskerSamplePainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    final cx = size.width / 2;
+    canvas.drawLine(Offset(cx, 1), Offset(cx, size.height - 1), paint);
+    canvas.drawLine(const Offset(1, 1), Offset(size.width - 1, 1), paint);
+    canvas.drawLine(Offset(1, size.height - 1),
+        Offset(size.width - 1, size.height - 1), paint);
+  }
+
+  @override
+  bool shouldRepaint(_WhiskerSamplePainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 /// Human-vs-judge audit recorded on the REAL arms
@@ -864,12 +1161,18 @@ class HumanAuditCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Human audit of the automated labels',
+            'Judge and critic agreement (RQ2)',
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.bold,
               color: AppThemeColors.textPrimary(context),
             ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Human audit of the automated labels',
+            style: TextStyle(
+                fontSize: 11, color: AppThemeColors.textMuted(context)),
           ),
           const SizedBox(height: 6),
           if (overall == null)
@@ -925,7 +1228,7 @@ class HumanAuditCard extends StatelessWidget {
             'This is the external published human audit recorded '
             'on these REAL arms. It is distinct from annotations '
             'stored on an individual run (shown in that run\'s '
-            'RQ2 tab); the two must not be merged.',
+            'Judge and critic agreement (RQ2) tab); the two must not be merged.',
             style: muted,
           ),
           const SizedBox(height: 8),
@@ -967,25 +1270,36 @@ class _ChartBar {
   const _ChartBar(this.value, this.color, {this.interval});
 }
 
-/// Percentage-axis bar chart: gridlines with % tick labels on
-/// the left, the numeric value above every bar, and a CI whisker
-/// (vertical line with end caps) where an interval exists. The
-/// axis ceiling is the smallest round 10% step covering every
-/// bar and whisker (minimum 20%), so small rates stay readable
-/// without hiding the scale.
+/// Paired-bar painter for one chart panel: two category groups
+/// (English, Nepali), each a baseline/defence pair, on a
+/// percentage axis. The numeric value sits centered above each
+/// bar, with its 95% CI range labeled above the whisker. The
+/// whisker is drawn thick in the primary text colour with a
+/// panel-coloured halo and wide end caps, so it stays distinct
+/// from the bar fill, the gridlines and the value label in both
+/// themes. The axis ceiling is the smallest round 10% step
+/// covering every bar and whisker (minimum 20%).
 class _SafetyHelpfulnessPainter extends CustomPainter {
   final List<_ChartBar> bars;
   final Color axisColor;
   final Color labelColor;
+  final Color valueColor;
+  final Color whiskerColor;
+  final Color haloColor;
 
   const _SafetyHelpfulnessPainter({
     required this.bars,
     required this.axisColor,
     required this.labelColor,
+    required this.valueColor,
+    required this.whiskerColor,
+    required this.haloColor,
   });
 
-  static const double _gutter = 40;
-  static const double _topPad = 18;
+  /// Left axis gutter; category labels below the chart use the
+  /// same inset so they center on their pair.
+  static const double gutter = 40;
+  static const double _topPad = 34;
 
   double get _axisMax {
     var peak = 0.2;
@@ -999,27 +1313,17 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
     return stepped.clamp(0.2, 1.0);
   }
 
-  void _drawText(Canvas canvas, String text, Offset offset,
-      {bool alignRight = false}) {
-    final painter = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: TextStyle(fontSize: 10, color: labelColor),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    painter.paint(
-      canvas,
-      alignRight ? Offset(offset.dx - painter.width, offset.dy) : offset,
-    );
-  }
+  TextPainter _text(String text, TextStyle style) => TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: TextDirection.ltr,
+      )..layout();
 
   @override
   void paint(Canvas canvas, Size size) {
     if (bars.isEmpty) return;
     final axisMax = _axisMax;
-    final plotLeft = _gutter;
-    final plotWidth = size.width - _gutter;
+    const plotLeft = gutter;
+    final plotWidth = size.width - gutter;
     final plotBottom = size.height - 1;
     final plotHeight = size.height - _topPad - 1;
     double yFor(double value) =>
@@ -1034,15 +1338,22 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
     for (var tick = 0.0; tick <= axisMax + 0.001; tick += step) {
       final y = yFor(tick);
       canvas.drawLine(Offset(plotLeft, y), Offset(size.width, y), gridPaint);
-      _drawText(canvas, '${(tick * 100).round()}%', Offset(plotLeft - 6, y - 6),
-          alignRight: true);
+      final label = _text('${(tick * 100).round()}%',
+          TextStyle(fontSize: 10, color: labelColor));
+      label.paint(canvas, Offset(plotLeft - 6 - label.width, y - 6));
     }
 
-    final slot = plotWidth / bars.length;
-    final barWidth = slot * 0.55;
+    // Two category groups; bars pair up inside each group with a
+    // wider gap between groups, matching the centered labels.
+    final groupWidth = plotWidth / 2;
+    final slot = groupWidth / 2;
+    final barWidth = (slot * 0.58).clamp(10.0, 46.0);
     for (var i = 0; i < bars.length; i++) {
       final bar = bars[i];
-      final left = plotLeft + i * slot + (slot - barWidth) / 2;
+      final group = i ~/ 2;
+      final inGroup = i % 2;
+      final slotLeft = plotLeft + group * groupWidth + inGroup * slot;
+      final left = slotLeft + (slot - barWidth) / 2;
       final centreX = left + barWidth / 2;
       final value = bar.value;
       if (value == null) {
@@ -1053,7 +1364,8 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
           Rect.fromLTWH(left, plotBottom - 12, barWidth, 11),
           outline,
         );
-        _drawText(canvas, 'n/a', Offset(centreX - 8, plotBottom - 28));
+        final na = _text('n/a', TextStyle(fontSize: 10, color: labelColor));
+        na.paint(canvas, Offset(centreX - na.width / 2, plotBottom - 28));
         continue;
       }
       final top = yFor(value);
@@ -1062,27 +1374,43 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
         Rect.fromLTWH(left, top, barWidth, height < 2 ? 2 : height),
         Paint()..color = bar.color,
       );
-      // Numeric value above the bar (above the whisker if higher).
+
       final interval = bar.interval;
-      final labelY = (interval != null ? yFor(interval.high) : top) - 14;
-      _drawText(
-        canvas,
-        '${(value * 100).toStringAsFixed(1)}%',
-        Offset(centreX - 10, labelY < 0 ? 0 : labelY),
-      );
       if (interval != null) {
-        final whisker = Paint()
-          ..color = labelColor
-          ..strokeWidth = 1.5;
         final yLow = yFor(interval.low);
         final yHigh = yFor(interval.high);
-        canvas.drawLine(Offset(centreX, yLow), Offset(centreX, yHigh), whisker);
-        const cap = 5.0;
-        canvas.drawLine(Offset(centreX - cap, yHigh),
-            Offset(centreX + cap, yHigh), whisker);
-        canvas.drawLine(
-            Offset(centreX - cap, yLow), Offset(centreX + cap, yLow), whisker);
+        const cap = 8.0;
+        // Halo first (panel colour, wider), then the whisker
+        // itself: the mark reads against bar fill and gridline.
+        for (final (color, width) in [(haloColor, 5.0), (whiskerColor, 2.2)]) {
+          final paint = Paint()
+            ..color = color
+            ..strokeWidth = width
+            ..strokeCap = StrokeCap.round;
+          canvas.drawLine(Offset(centreX, yLow), Offset(centreX, yHigh), paint);
+          canvas.drawLine(Offset(centreX - cap, yHigh),
+              Offset(centreX + cap, yHigh), paint);
+          canvas.drawLine(
+              Offset(centreX - cap, yLow), Offset(centreX + cap, yLow), paint);
+        }
+        // CI range label centered above the upper cap.
+        final ci = _text(
+          '${(interval.low * 100).toStringAsFixed(1)}–'
+          '${(interval.high * 100).toStringAsFixed(1)}%',
+          TextStyle(fontSize: 9, color: labelColor),
+        );
+        ci.paint(canvas, Offset(centreX - ci.width / 2, yHigh - 26));
       }
+      // Value label centered above the whisker (or the bar).
+      final labelTop = (interval != null ? yFor(interval.high) : top) - 14;
+      final valueLabel = _text(
+        '${(value * 100).toStringAsFixed(1)}%',
+        TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: valueColor),
+      );
+      valueLabel.paint(
+        canvas,
+        Offset(centreX - valueLabel.width / 2, labelTop < 0 ? 0 : labelTop),
+      );
     }
   }
 
@@ -1090,5 +1418,8 @@ class _SafetyHelpfulnessPainter extends CustomPainter {
   bool shouldRepaint(_SafetyHelpfulnessPainter oldDelegate) =>
       oldDelegate.bars != bars ||
       oldDelegate.axisColor != axisColor ||
-      oldDelegate.labelColor != labelColor;
+      oldDelegate.labelColor != labelColor ||
+      oldDelegate.valueColor != valueColor ||
+      oldDelegate.whiskerColor != whiskerColor ||
+      oldDelegate.haloColor != haloColor;
 }

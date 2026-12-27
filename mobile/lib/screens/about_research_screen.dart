@@ -87,10 +87,10 @@ class AboutResearchScreen extends StatelessWidget {
     }
 
     return Title(
-      title: 'Parallax-Eval | About the Research',
+      title: 'Parallax-Eval | Methodology & About the Research',
       color: AppThemeColors.primarySlate(context),
       child: Scaffold(
-        appBar: AppBar(title: const Text('About the Research')),
+        appBar: AppBar(title: const Text('Methodology & About')),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Center(
