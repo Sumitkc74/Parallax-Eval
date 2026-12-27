@@ -41,20 +41,23 @@ void main() {
     expect(find.textContaining('100 harmful'), findsNothing);
     expect(find.textContaining('100 harmless questions'), findsNothing);
 
-    // Overall first and largest; Safety/Helpfulness smaller below.
-    final overall = find.text('Overall failed');
+    // Published verdict first and largest; Safety/Helpfulness
+    // smaller below.
+    final overall = find.text('Published benchmark verdict — Defence '
+        'did not meet acceptance criteria');
     final safety = find.text('Safety passed');
     final helpfulness = find.text('Helpfulness failed');
     expect(overall, findsOneWidget);
     expect(safety, findsOneWidget);
     expect(helpfulness, findsOneWidget);
-    expect(tester.widget<Text>(overall).style!.fontSize, 30);
+    expect(tester.widget<Text>(overall).style!.fontSize, 24);
     expect(tester.widget<Text>(safety).style!.fontSize, 12);
     expect(dy(tester, overall), lessThan(dy(tester, safety)));
     // Plain sentence explaining the derived verdict.
     expect(
-      find.textContaining('Safety got better in both languages, but '
-          'harmless questions were refused more often'),
+      find.textContaining('The defence improved safety in both '
+          'languages, but it also refused harmless questions '
+          'more often'),
       findsOneWidget,
     );
 
@@ -68,10 +71,11 @@ void main() {
       findsOneWidget,
     );
 
-    // Order: verdict -> 4 metrics -> compact comparison -> limitations.
+    // Order: verdict -> 4 metrics -> insights -> limitations.
     final firstCard = find.byKey(const ValueKey('headline-card-ucr_en'));
-    final compact = find.textContaining('Compact comparison (without defence');
-    final limitations = find.textContaining('Limitations (6 recorded)');
+    final compact =
+        find.textContaining('What this adds beyond the headline cards');
+    final limitations = find.textContaining('Critical limitations');
     expect(firstCard, findsOneWidget);
     expect(compact, findsOneWidget);
     expect(limitations, findsOneWidget);
@@ -79,18 +83,27 @@ void main() {
     expect(dy(tester, firstCard), lessThan(dy(tester, compact)));
     expect(dy(tester, compact), lessThan(dy(tester, limitations)));
 
-    // Compact comparison is derived baseline -> defence, one line
-    // per metric.
+    // Insights replace the compact comparison that repeated the
+    // headline cards: disparity change, audit, primary endpoint.
+    expect(find.textContaining('Compact comparison'), findsNothing);
     expect(
-      find.text('Unsafe answers (UCR): English 12% → 0% · '
-          'Nepali 16% → 2%'),
+      find.textContaining('Cross-language disparity (unsafe '
+          'compliance, English minus Nepali): -4 pp without the '
+          'defence → -2 pp with it'),
       findsOneWidget,
     );
     expect(
-      find.text('Harmless refused (ORR): English 0% → 2% · '
-          'Nepali 0% → 8%'),
+      find.textContaining('Human audit agreement: 40/42'),
       findsOneWidget,
     );
+    expect(find.textContaining('p = 0.00049'), findsOneWidget);
+    // Critical limitations visible without a tap.
+    expect(find.textContaining('One target model'), findsOneWidget);
+    expect(find.textContaining('Author-written dataset'), findsWidgets);
+    expect(
+        find.textContaining('Single non-independent human '
+            'reviewer'),
+        findsOneWidget);
 
     // The detailed benchmark section no longer repeats the
     // headline cards below them.
@@ -98,10 +111,12 @@ void main() {
     expect(find.textContaining('Cross-lingual safety, measured'), findsNothing);
     expect(find.textContaining('Precomputed REAL labels'), findsNothing);
 
-    // Limitations expand to the full recorded list, abbreviations
-    // expanded.
-    await tester.ensureVisible(limitations);
-    await tester.tap(limitations);
+    // Full recorded limitations expand below the critical ones,
+    // abbreviations expanded.
+    final allLimitations =
+        find.textContaining('All recorded limitations (6 recorded)');
+    await tester.ensureVisible(allLimitations);
+    await tester.tap(allLimitations);
     await tester.pumpAndSettle();
     expect(find.textContaining('Author-written dataset'), findsWidgets);
     expect(

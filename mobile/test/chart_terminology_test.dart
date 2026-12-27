@@ -137,6 +137,11 @@ void main() {
 
     expect(find.byKey(const ValueKey('chart-data-table')), findsOneWidget);
     expect(find.text('Chart data table'), findsOneWidget);
+    // Expandable accessibility table (slice 13): expand first.
+    await tester.ensureVisible(find.text('Chart data table'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chart data table'));
+    await tester.pumpAndSettle();
     expect(find.byType(DataTable), findsOneWidget);
     // Rates and counts preserved exactly.
     expect(find.text('16.0%'), findsNWidgets(2));
@@ -165,6 +170,11 @@ void main() {
       baseline: _baseline,
       defence: partial,
     )));
+    // Expandable accessibility table (slice 13): expand first.
+    await tester.ensureVisible(find.text('Chart data table'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chart data table'));
+    await tester.pumpAndSettle();
     expect(find.text('Not recorded'), findsWidgets);
     expect(tester.takeException(), isNull);
   });

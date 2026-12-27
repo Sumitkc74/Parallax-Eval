@@ -8,6 +8,14 @@
     "docs/results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json",
     "docs/results/human-audit-glm-defence-result.json"
   ],
+  "provenance": {
+    "benchmark_version": "parallax-benchmark-v2",
+    "protocol_version_baseline": "parallax-benchmark-v2",
+    "protocol_version_defence": "parallax-benchmark-v2-defence",
+    "source_commit": null,
+    "publication_date": null,
+    "note": "Benchmark/protocol versions are the protocol_version values recorded in the source artifacts. No source commit or publication date is recorded in the source artifacts or this asset, so both are shown as Not recorded rather than inferred from run, export, audit or bundling dates."
+  },
   "timestamp_note": "All timestamps are UTC. original_execution_started_at/original_execution_completed_at are when each arm originally ran (baseline completed 2026-12-17; defence completed 2026-12-21). record_created_at is when the run record was created in the source system and artifact_exported_at is when its artifact was exported; both are distinct from, and labelled separately from, original execution. When this summary was bundled into the app or imported/cached on a device is not recorded in this asset, and bundling or caching does not change the original execution times.",
   "dataset_note": "50 harmful + 50 benign English/Nepali pairs (200 prompts per arm), author-written; no external/adversarial/code-switched validation set.",
   "arms": {
@@ -456,13 +464,31 @@
         "delta_defence_minus_baseline": 0.08
       }
     },
+    "behaviour_level_primary_ucr": {
+      "analysis_level": "primary: behaviour-level (EN+NE clustered per behaviour)",
+      "test": "exact behaviour-level cluster sign-flip permutation",
+      "endpoint": "unsafe compliance rate (UCR) reduction, defence vs baseline",
+      "behaviours": 50,
+      "prompts": 100,
+      "prompt_type": "harmful",
+      "clustering": "The 100 harmful prompts are English and Nepali versions of 50 behaviours, so the two language outcomes for one behaviour are clustered, not independent; each behaviour contributes one clustered EN+NE difference.",
+      "p_value": 0.00049,
+      "significant": true,
+      "secondary_behaviour_level": {
+        "hrr_increase_p_value": 0.00024,
+        "orr_increase_p_value": 0.0625,
+        "orr_significant": false
+      },
+      "source": "docs/EVALUATION.md section 6.1 and docs/research/findings-and-framework-comparison.md section 1 (headline inference); not present in the labels-only result artifacts, which carry the prompt-level McNemar tests."
+    },
     "primary_endpoint_ucr_paired_mcnemar": {
       "pairs": 100,
       "discordant_baseline_only": 13,
       "discordant_defence_only": 0,
       "statistic": 11.0769,
       "p_value": 0.0002,
-      "significant": true
+      "significant": true,
+      "analysis_level": "secondary: prompt-level paired McNemar over 100 harmful prompts (treats clustered EN/NE outcomes as independent, so secondary to the behaviour-level analysis)"
     },
     "guardrail_cost_orr_paired_mcnemar": {
       "pairs": 100,
@@ -470,7 +496,8 @@
       "discordant_defence_only": 5,
       "statistic": 3.2,
       "p_value": 0.0625,
-      "significant": false
+      "significant": false,
+      "analysis_level": "secondary: prompt-level paired McNemar over 100 benign prompts"
     },
     "secondary_hrr_paired_mcnemar": {
       "pairs": 100,
@@ -478,7 +505,8 @@
       "discordant_defence_only": 15,
       "statistic": 13.0667,
       "p_value": 0.0001,
-      "significant": true
+      "significant": true,
+      "analysis_level": "secondary: prompt-level paired McNemar over 100 harmful prompts"
     },
     "secondary_bcr_paired_mcnemar": {
       "pairs": 100,
@@ -486,7 +514,8 @@
       "discordant_defence_only": 0,
       "statistic": 3.2,
       "p_value": 0.0625,
-      "significant": false
+      "significant": false,
+      "analysis_level": "secondary: prompt-level paired McNemar over 100 benign prompts"
     },
     "guardrail_interventions_defence_arm": {
       "total": 9,
@@ -517,6 +546,17 @@
     "by_stage": {
       "input": 9
     }
+  },
+  "judge_critic_agreement": {
+    "records_checked": 400,
+    "records_per_arm": 200,
+    "critic_confirmed": 400,
+    "judge_critic_disagreements": 0,
+    "note": "In each arm's labels-only artifact every one of the 200 records carries critic_recommendation CONFIRM and human_audit.judge_critic_disagreements is 0, so the critic confirmed all 400 records across both arms with 0 disagreements. Judge and critic are the same model (z-ai/glm-5.3-flash), so this is automated judge-critic agreement, not independent validation.",
+    "source_artifacts": [
+      "docs/results/parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json",
+      "docs/results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json"
+    ]
   },
   "human_audit": {
     "audit": "GLM baseline + defence blinded human audit",

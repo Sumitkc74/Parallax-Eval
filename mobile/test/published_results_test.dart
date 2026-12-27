@@ -138,11 +138,16 @@ void main() {
     expect(find.text('up 8 pp'), findsOneWidget);
     expect(find.text('Safety passed'), findsOneWidget);
     expect(find.text('Helpfulness failed'), findsOneWidget);
-    expect(find.text('Overall failed'), findsOneWidget);
+    expect(
+        find.text('Published benchmark verdict — Defence did not '
+            'meet acceptance criteria'),
+        findsOneWidget);
     expect(
         find.textContaining('Baseline completed 2026-12-17'), findsOneWidget);
     expect(find.textContaining('Defence completed 2026-12-21'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Explore results'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Explore results'));
     await tester.pumpAndSettle();
     expect(find.text('benchmark summary stub'), findsOneWidget);

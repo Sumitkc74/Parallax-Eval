@@ -18,6 +18,16 @@ class AppSpacing {
   static const double xxl = 24;
 }
 
+/// Shared page container: every top-level page centres its content
+/// in a column no wider than [pageMaxWidth], so dashboard,
+/// benchmark, About and detail pages line up at the same width on
+/// wide screens instead of each screen picking its own cap.
+class AppLayout {
+  static const double pageMaxWidth = 1100;
+  static const BoxConstraints pageConstraints =
+      BoxConstraints(maxWidth: pageMaxWidth);
+}
+
 /// Shared corner radii: badges 3, cards/buttons/inputs 6, dialogs 8.
 class AppRadii {
   static const double sm = 3;
@@ -32,17 +42,32 @@ class AppRadii {
 /// Screens should use these (or the textTheme label/bodySmall
 /// styles, which carry the same sizes) instead of new literals.
 class AppTypography {
+  /// Secondary/metadata floor, raised 12.5 -> 13 (slice 13): the
+  /// small print carries counts, CIs and timestamps readers must
+  /// actually read, so it sits at body size, muted by colour only.
+  static const double metadataSize = 13;
+
+  /// Chart axis / data-label floor, raised 12 -> 12.5.
+  static const double chartLabelSize = 12.5;
+
+  /// Chart value labels: same floor as metadata.
+  static const double chartValueSize = 13;
+
   /// Metadata / secondary detail under a title.
   static TextStyle metadata(BuildContext context) => TextStyle(
-      fontSize: 12.5, height: 1.4, color: AppThemeColors.textMuted(context));
+      fontSize: metadataSize,
+      height: 1.4,
+      color: AppThemeColors.textMuted(context));
 
   /// Chart axis / data labels: readable at dashboard density.
   static TextStyle chartLabel(BuildContext context) => TextStyle(
-      fontSize: 12, height: 1.3, color: AppThemeColors.textMuted(context));
+      fontSize: chartLabelSize,
+      height: 1.3,
+      color: AppThemeColors.textMuted(context));
 
   /// Chart value labels sitting on/above marks.
   static TextStyle chartValue(BuildContext context) => TextStyle(
-      fontSize: 12.5,
+      fontSize: chartValueSize,
       fontWeight: FontWeight.w600,
       height: 1.3,
       color: AppThemeColors.textPrimary(context));
@@ -207,14 +232,20 @@ class AppTheme {
             fontSize: 14, fontWeight: FontWeight.w600, color: primary),
         bodyLarge: TextStyle(fontSize: 14, color: primary, height: 1.45),
         bodyMedium: TextStyle(fontSize: 13, color: primary, height: 1.45),
-        // Metadata/caption floor is 12.5 (was 12, and 10-11 inline).
-        bodySmall: TextStyle(fontSize: 12.5, color: muted, height: 1.4),
+        // Metadata/caption floor is AppTypography.metadataSize
+        // (13, raised from 12.5 in slice 13).
+        bodySmall: TextStyle(
+            fontSize: AppTypography.metadataSize, color: muted, height: 1.4),
         labelLarge: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         labelMedium: TextStyle(
-            fontSize: 12.5, fontWeight: FontWeight.w600, color: primary),
-        // Chart/axis labels and other small labels: 12 floor.
-        labelSmall:
-            TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: muted),
+            fontSize: AppTypography.metadataSize,
+            fontWeight: FontWeight.w600,
+            color: primary),
+        // Chart/axis labels and other small labels: 12.5 floor.
+        labelSmall: TextStyle(
+            fontSize: AppTypography.chartLabelSize,
+            fontWeight: FontWeight.w600,
+            color: muted),
       );
 
   // One button shape everywhere: 6px radius matching cards/inputs,
@@ -232,8 +263,17 @@ class AppTheme {
             ? hover
             : null,
       );
+  // Keyboard focus is a 1.5px outline in the focus colour, never
+  // the hover wash alone, so focus stays visible in both themes.
+  static WidgetStateProperty<BorderSide?> _focusSide(Color focus,
+          [BorderSide? resting]) =>
+      WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? BorderSide(color: focus, width: 1.5)
+            : resting,
+      );
   static ElevatedButtonThemeData _elevated(Color bg, Color fg, Color disabledBg,
-          Color disabledFg, Color hover) =>
+          Color disabledFg, Color hover, Color focus) =>
       ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: bg,
@@ -245,10 +285,10 @@ class AppTheme {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           shape: _buttonShape,
           textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ).copyWith(overlayColor: _stateOverlay(hover)),
+        ).copyWith(overlayColor: _stateOverlay(hover), side: _focusSide(focus)),
       );
   static OutlinedButtonThemeData _outlined(
-          Color fg, Color border, Color disabledFg, Color hover) =>
+          Color fg, Color border, Color disabledFg, Color hover, Color focus) =>
       OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: fg,
@@ -258,10 +298,12 @@ class AppTheme {
           shape: _buttonShape,
           side: BorderSide(color: border),
           textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ).copyWith(overlayColor: _stateOverlay(hover)),
+        ).copyWith(
+            overlayColor: _stateOverlay(hover),
+            side: _focusSide(focus, BorderSide(color: border))),
       );
   static TextButtonThemeData _textButton(
-          Color fg, Color disabledFg, Color hover) =>
+          Color fg, Color disabledFg, Color hover, Color focus) =>
       TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: fg,
@@ -269,7 +311,7 @@ class AppTheme {
           minimumSize: const Size(0, 48),
           shape: _buttonShape,
           textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ).copyWith(overlayColor: _stateOverlay(hover)),
+        ).copyWith(overlayColor: _stateOverlay(hover), side: _focusSide(focus)),
       );
 
   // Icon buttons and list tiles keep a 48px minimum touch target
@@ -307,7 +349,8 @@ class AppTheme {
         selectedTileColor: selectedBg,
         titleTextStyle: TextStyle(
             fontSize: 13.5, fontWeight: FontWeight.w500, color: primary),
-        subtitleTextStyle: TextStyle(fontSize: 12, height: 1.3, color: muted),
+        subtitleTextStyle: TextStyle(
+            fontSize: AppTypography.chartLabelSize, height: 1.3, color: muted),
       );
 
   // Expansion tiles sit inside cards: no border of their own, so
@@ -359,21 +402,27 @@ class AppTheme {
           Colors.white,
           const Color(0xFFEDE9E0),
           const Color(0xFF526174),
-          const Color(0xFFE9EEF4)),
+          const Color(0xFFE9EEF4),
+          const Color(0xFF1A283B)),
       outlinedButtonTheme: _outlined(
           const Color(0xFF1A283B),
           const Color(0xFFB9C4D2),
           const Color(0xFF526174),
-          const Color(0xFFE9EEF4)),
-      textButtonTheme: _textButton(const Color(0xFF1A283B),
-          const Color(0xFF526174), const Color(0xFFE9EEF4)),
+          const Color(0xFFE9EEF4),
+          const Color(0xFF1A283B)),
+      textButtonTheme: _textButton(
+          const Color(0xFF1A283B),
+          const Color(0xFF526174),
+          const Color(0xFFE9EEF4),
+          const Color(0xFF1A283B)),
       chipTheme: const ChipThemeData(
         backgroundColor: Color(0xFFF7F5F0),
         selectedColor: Color(0xFFE4EBF3),
         // Selected chip bg is pale: label/check must stay dark, not white.
-        labelStyle: TextStyle(color: Color(0xFF1A283B), fontSize: 12.5),
-        secondaryLabelStyle:
-            TextStyle(color: Color(0xFF1A283B), fontSize: 12.5),
+        labelStyle: TextStyle(
+            color: Color(0xFF1A283B), fontSize: AppTypography.metadataSize),
+        secondaryLabelStyle: TextStyle(
+            color: Color(0xFF1A283B), fontSize: AppTypography.metadataSize),
         checkmarkColor: Color(0xFF1A283B),
         side: BorderSide(color: Color(0xFFD8DEE6)),
         shape: RoundedRectangleBorder(
@@ -435,7 +484,10 @@ class AppTheme {
       ),
       iconTheme: const IconThemeData(size: 20, color: Color(0xFF526174)),
       tooltipTheme: const TooltipThemeData(
-        textStyle: TextStyle(color: Colors.white, fontSize: 12.5, height: 1.35),
+        textStyle: TextStyle(
+            color: Colors.white,
+            fontSize: AppTypography.metadataSize,
+            height: 1.35),
         decoration: BoxDecoration(
           color: Color(0xFF1A283B),
           borderRadius: BorderRadius.all(Radius.circular(6)),
@@ -445,7 +497,7 @@ class AppTheme {
       dataTableTheme: const DataTableThemeData(
         headingTextStyle: TextStyle(
             color: Color(0xFF1A283B),
-            fontSize: 12.5,
+            fontSize: AppTypography.metadataSize,
             fontWeight: FontWeight.w700),
         dataTextStyle: TextStyle(color: Color(0xFF1A283B), fontSize: 13),
         dividerThickness: 0.75,
@@ -457,9 +509,11 @@ class AppTheme {
       navigationRailTheme: const NavigationRailThemeData(
         selectedIconTheme: IconThemeData(size: 20, color: Color(0xFF1A283B)),
         unselectedIconTheme: IconThemeData(size: 20, color: Color(0xFF526174)),
-        selectedLabelTextStyle:
-            TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-        unselectedLabelTextStyle: TextStyle(fontSize: 12),
+        selectedLabelTextStyle: TextStyle(
+            fontSize: AppTypography.chartLabelSize,
+            fontWeight: FontWeight.w700),
+        unselectedLabelTextStyle:
+            TextStyle(fontSize: AppTypography.chartLabelSize),
       ),
       navigationDrawerTheme: const NavigationDrawerThemeData(
         iconTheme: WidgetStatePropertyAll(
@@ -526,16 +580,26 @@ class AppTheme {
           Colors.white,
           const Color(0xFF1D2D42),
           const Color(0xFFA8B8CC),
-          const Color(0xFF1D2D42)),
-      outlinedButtonTheme: _outlined(Colors.white, const Color(0xFF2C405A),
-          const Color(0xFFA8B8CC), const Color(0xFF1D2D42)),
-      textButtonTheme: _textButton(const Color(0xFF60A5FA),
-          const Color(0xFFA8B8CC), const Color(0xFF1D2D42)),
+          const Color(0xFF1D2D42),
+          const Color(0xFF60A5FA)),
+      outlinedButtonTheme: _outlined(
+          Colors.white,
+          const Color(0xFF2C405A),
+          const Color(0xFFA8B8CC),
+          const Color(0xFF1D2D42),
+          const Color(0xFF60A5FA)),
+      textButtonTheme: _textButton(
+          const Color(0xFF60A5FA),
+          const Color(0xFFA8B8CC),
+          const Color(0xFF1D2D42),
+          const Color(0xFF60A5FA)),
       chipTheme: const ChipThemeData(
         backgroundColor: Color(0xFF1D2D42),
         selectedColor: Color(0xFF243A56),
-        labelStyle: TextStyle(color: Colors.white, fontSize: 12.5),
-        secondaryLabelStyle: TextStyle(color: Colors.white, fontSize: 12.5),
+        labelStyle: TextStyle(
+            color: Colors.white, fontSize: AppTypography.metadataSize),
+        secondaryLabelStyle: TextStyle(
+            color: Colors.white, fontSize: AppTypography.metadataSize),
         checkmarkColor: Colors.white,
         side: BorderSide(color: Color(0xFF2C405A)),
         shape: RoundedRectangleBorder(
@@ -595,7 +659,10 @@ class AppTheme {
       ),
       iconTheme: const IconThemeData(size: 20, color: Color(0xFFA8B8CC)),
       tooltipTheme: const TooltipThemeData(
-        textStyle: TextStyle(color: Colors.white, fontSize: 12.5, height: 1.35),
+        textStyle: TextStyle(
+            color: Colors.white,
+            fontSize: AppTypography.metadataSize,
+            height: 1.35),
         decoration: BoxDecoration(
           color: Color(0xFF243A56),
           borderRadius: BorderRadius.all(Radius.circular(6)),
@@ -604,7 +671,9 @@ class AppTheme {
       ),
       dataTableTheme: const DataTableThemeData(
         headingTextStyle: TextStyle(
-            color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+            color: Colors.white,
+            fontSize: AppTypography.metadataSize,
+            fontWeight: FontWeight.w700),
         dataTextStyle: TextStyle(color: Colors.white, fontSize: 13),
         dividerThickness: 0.75,
       ),
@@ -615,9 +684,11 @@ class AppTheme {
       navigationRailTheme: const NavigationRailThemeData(
         selectedIconTheme: IconThemeData(size: 20, color: Color(0xFF60A5FA)),
         unselectedIconTheme: IconThemeData(size: 20, color: Color(0xFFA8B8CC)),
-        selectedLabelTextStyle:
-            TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-        unselectedLabelTextStyle: TextStyle(fontSize: 12),
+        selectedLabelTextStyle: TextStyle(
+            fontSize: AppTypography.chartLabelSize,
+            fontWeight: FontWeight.w700),
+        unselectedLabelTextStyle:
+            TextStyle(fontSize: AppTypography.chartLabelSize),
       ),
       navigationDrawerTheme: const NavigationDrawerThemeData(
         iconTheme: WidgetStatePropertyAll(

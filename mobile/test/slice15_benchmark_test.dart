@@ -184,9 +184,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('terminology expands before first abbreviation use',
+    testWidgets('terminology after findings, before chart abbreviations',
         (tester) async {
-      tester.view.physicalSize = const Size(1000, 3000);
+      tester.view.physicalSize = const Size(1000, 6000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final published = await tester
@@ -207,10 +207,20 @@ void main() {
       ]) {
         expect(text, contains(expansion));
       }
-      // Terms sit above the tradeoff banner that first uses UCR/ORR.
-      final banner = find.textContaining('Safety vs helpfulness');
+      // Slice 13 order: findings/verdict first (terms spelled
+      // out there), terminology next, then the chart that
+      // abbreviates them; metadata last and expandable.
+      expect(tester.getTopLeft(find.text('Published benchmark verdict')).dy,
+          lessThan(tester.getTopLeft(terms).dy));
       expect(
-          tester.getTopLeft(terms).dy, lessThan(tester.getTopLeft(banner).dy));
+          tester.getTopLeft(terms).dy,
+          lessThan(tester
+              .getTopLeft(find.byKey(const ValueKey('safety-chart-panel')))
+              .dy));
+      await tester.ensureVisible(find.text('Technical metadata'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Technical metadata'));
+      await tester.pumpAndSettle();
       // Structured metadata rows.
       for (final label in [
         'Target model',
@@ -269,6 +279,11 @@ void main() {
       expect(
           find.textContaining('same vertical scale (0–30%)'), findsOneWidget);
       expect(find.text('95% CI (Clopper–Pearson exact)'), findsWidgets);
+      // Chart data table is expandable (slice 13).
+      await tester.ensureVisible(find.text('Chart data table'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Chart data table'));
+      await tester.pumpAndSettle();
       expect(
           find.textContaining('Clopper–Pearson exact, n=50'), findsNWidgets(8));
       expect(find.textContaining('Wilson'), findsNothing);

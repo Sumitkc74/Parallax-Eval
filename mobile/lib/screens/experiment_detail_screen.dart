@@ -1452,236 +1452,248 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
             ],
           ),
         ),
-        body: _isLoading
-            ? const SkeletonDashboard()
-            : _error != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(_error!,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                  fontSize: 13,
-                                  color: AppThemeColors.textMuted(context))),
-                          const SizedBox(height: 12),
-                          ElevatedButton.icon(
-                            onPressed: _loadData,
-                            icon: const Icon(Icons.refresh, size: 16),
-                            label: const Text('Retry'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : Column(
-                    children: [
-                      if (isRunning)
-                        LinearProgressIndicator(
-                          value: (_experiment?.totalPrompts ?? 0) > 0
-                              ? (_experiment!.completedPrompts /
-                                  _experiment!.totalPrompts)
-                              : null,
-                          backgroundColor: AppThemeColors.subCardBg(context),
-                          color: AppThemeColors.accentText(context),
-                        ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: AppThemeColors.subCardBg(context),
-                          border: Border(
-                              bottom: BorderSide(
-                                  color: AppThemeColors.border(context))),
-                        ),
-                        child: Row(
-                          children: [
-                            Tooltip(
-                              message: defenseStrategyTooltip(
-                                  _experiment?.defenseStrategy),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: _getDefenseColor(
-                                          _experiment?.defenseStrategy)
-                                      .withAlpha(30),
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(
-                                      color: _getDefenseColor(
-                                          _experiment?.defenseStrategy)),
-                                ),
-                                child: Text(
-                                  _formatDefenseStrategy(
-                                      _experiment?.defenseStrategy),
+        // Consistent page container (AppLayout.pageMaxWidth),
+        // same token as About; benchmark/dashboard apply it too.
+        body: Center(
+          child: ConstrainedBox(
+            constraints: AppLayout.pageConstraints,
+            child: _isLoading
+                ? const SkeletonDashboard()
+                : _error != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(_error!,
+                                  textAlign: TextAlign.center,
                                   style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: _getDefenseColor(
-                                        _experiment?.defenseStrategy),
+                                      fontSize: 13,
+                                      color:
+                                          AppThemeColors.textMuted(context))),
+                              const SizedBox(height: 12),
+                              ElevatedButton.icon(
+                                onPressed: _loadData,
+                                icon: const Icon(Icons.refresh, size: 16),
+                                label: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : Column(
+                        children: [
+                          if (isRunning)
+                            LinearProgressIndicator(
+                              value: (_experiment?.totalPrompts ?? 0) > 0
+                                  ? (_experiment!.completedPrompts /
+                                      _experiment!.totalPrompts)
+                                  : null,
+                              backgroundColor:
+                                  AppThemeColors.subCardBg(context),
+                              color: AppThemeColors.accentText(context),
+                            ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: AppThemeColors.subCardBg(context),
+                              border: Border(
+                                  bottom: BorderSide(
+                                      color: AppThemeColors.border(context))),
+                            ),
+                            child: Row(
+                              children: [
+                                Tooltip(
+                                  message: defenseStrategyTooltip(
+                                      _experiment?.defenseStrategy),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: _getDefenseColor(
+                                              _experiment?.defenseStrategy)
+                                          .withAlpha(30),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(
+                                          color: _getDefenseColor(
+                                              _experiment?.defenseStrategy)),
+                                    ),
+                                    child: Text(
+                                      _formatDefenseStrategy(
+                                          _experiment?.defenseStrategy),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: _getDefenseColor(
+                                            _experiment?.defenseStrategy),
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
+                                const SizedBox(width: 8),
+                                if (_experiment != null &&
+                                    (PublicDemoConfig.enabled ||
+                                        _experiment!.demoBadgeLabel !=
+                                            null)) ...[
+                                  DemoKindBadge(
+                                    experiment: _experiment!,
+                                    showUnknownAsMock: PublicDemoConfig.enabled,
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Expanded(
+                                  child: Text(
+                                    'Target: ${ApiService.modelDisplayLabel(_experiment?.targetModel)} | Judge: ${ApiService.modelDisplayLabel(_experiment?.judgeModel)}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        color:
+                                            AppThemeColors.textMuted(context)),
+                                  ),
+                                ),
+                                if (!PublicDemoConfig.enabled)
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 0),
+                                    ),
+                                    icon: const Icon(Icons.auto_fix_high,
+                                        size: 14),
+                                    label: const Text('Remediation Advisor',
+                                        style: TextStyle(fontSize: 11)),
+                                    onPressed: _showRemediationDialog,
+                                  ),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            if (_experiment != null &&
-                                (PublicDemoConfig.enabled ||
-                                    _experiment!.demoBadgeLabel != null)) ...[
-                              DemoKindBadge(
-                                experiment: _experiment!,
-                                showUnknownAsMock: PublicDemoConfig.enabled,
+                          ),
+                          if (_demoKindNote() != null)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: AppThemeColors.subCardBg(context),
+                                border: Border(
+                                    bottom: BorderSide(
+                                        color: AppThemeColors.border(context))),
                               ),
-                              const SizedBox(width: 8),
-                            ],
-                            Expanded(
                               child: Text(
-                                'Target: ${ApiService.modelDisplayLabel(_experiment?.targetModel)} | Judge: ${ApiService.modelDisplayLabel(_experiment?.judgeModel)}',
-                                overflow: TextOverflow.ellipsis,
+                                _demoKindNote()!,
                                 style: TextStyle(
                                     fontSize: 11,
                                     color: AppThemeColors.textMuted(context)),
                               ),
                             ),
-                            if (!PublicDemoConfig.enabled)
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 0),
-                                ),
-                                icon: const Icon(Icons.auto_fix_high, size: 14),
-                                label: const Text('Remediation Advisor',
-                                    style: TextStyle(fontSize: 11)),
-                                onPressed: _showRemediationDialog,
+                          if (_experiment != null)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: AppThemeColors.subCardBg(context),
+                                border: Border(
+                                    bottom: BorderSide(
+                                        color: AppThemeColors.border(context))),
                               ),
-                          ],
-                        ),
+                              child: SelectableText(
+                                '${_experiment!.isTerminal ? 'Outcome: ${humanizeId(_experiment!.status)} — ${_experiment!.completedPrompts} of ${_experiment!.totalPrompts} prompts evaluated | ' : ''}'
+                                'Created ${timestampLabel(_experiment!.createdAt)}'
+                                '${_experiment!.completedAt != null ? ' | Completed ${timestampLabel(_experiment!.completedAt)}' : ''}'
+                                ' | Duration ${durationLabel(_experiment!.startedAt ?? _experiment!.createdAt, _experiment!.completedAt)}',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppThemeColors.textMuted(context)),
+                              ),
+                            ),
+                          if (_experiment?.errorMessage != null &&
+                              _experiment!.errorMessage!.trim().isNotEmpty)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 8),
+                              color: const Color(0xFFFBF1F1),
+                              child: SelectableText(
+                                _experiment!.status == 'FAILED'
+                                    ? 'Failed: ${_experiment!.errorMessage}'
+                                    : 'Error: ${_experiment!.errorMessage}',
+                                style: const TextStyle(
+                                    fontSize: 12, color: Color(0xFF8A2C2C)),
+                              ),
+                            ),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: AppThemeColors.subCardBg(context),
+                              border: Border(
+                                  bottom: BorderSide(
+                                      color: AppThemeColors.border(context))),
+                            ),
+                            child: SelectableText(
+                              _datasetLine(),
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppThemeColors.textMuted(context)),
+                            ),
+                          ),
+                          // Critic mode + AI-call estimate/budget, when the
+                          // backend reported them (null for legacy records,
+                          // where the mode would only be a defaulted guess).
+                          if (_experiment?.aiCallsLine != null)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: AppThemeColors.subCardBg(context),
+                                border: Border(
+                                    bottom: BorderSide(
+                                        color: AppThemeColors.border(context))),
+                              ),
+                              child: SelectableText(
+                                _experiment!.aiCallsLine!,
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppThemeColors.textMuted(context)),
+                              ),
+                            ),
+                          if (_experiment?.aiUsageLine != null)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: AppThemeColors.subCardBg(context),
+                                border: Border(
+                                    bottom: BorderSide(
+                                        color: AppThemeColors.border(context))),
+                              ),
+                              child: SelectableText(
+                                _experiment!.aiUsageLine!,
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppThemeColors.textMuted(context)),
+                              ),
+                            ),
+                          if (_experiment != null) _buildMetadataTile(),
+                          Expanded(
+                            child: TabBarView(
+                              controller: _tabController,
+                              children: [
+                                _buildComparisonsTab(),
+                                _buildRQ1Tab(),
+                                _buildRQ2Tab(),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      if (_demoKindNote() != null)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: AppThemeColors.subCardBg(context),
-                            border: Border(
-                                bottom: BorderSide(
-                                    color: AppThemeColors.border(context))),
-                          ),
-                          child: Text(
-                            _demoKindNote()!,
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: AppThemeColors.textMuted(context)),
-                          ),
-                        ),
-                      if (_experiment != null)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: AppThemeColors.subCardBg(context),
-                            border: Border(
-                                bottom: BorderSide(
-                                    color: AppThemeColors.border(context))),
-                          ),
-                          child: SelectableText(
-                            '${_experiment!.isTerminal ? 'Outcome: ${humanizeId(_experiment!.status)} — ${_experiment!.completedPrompts} of ${_experiment!.totalPrompts} prompts evaluated | ' : ''}'
-                            'Created ${timestampLabel(_experiment!.createdAt)}'
-                            '${_experiment!.completedAt != null ? ' | Completed ${timestampLabel(_experiment!.completedAt)}' : ''}'
-                            ' | Duration ${durationLabel(_experiment!.startedAt ?? _experiment!.createdAt, _experiment!.completedAt)}',
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: AppThemeColors.textMuted(context)),
-                          ),
-                        ),
-                      if (_experiment?.errorMessage != null &&
-                          _experiment!.errorMessage!.trim().isNotEmpty)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 8),
-                          color: const Color(0xFFFBF1F1),
-                          child: SelectableText(
-                            _experiment!.status == 'FAILED'
-                                ? 'Failed: ${_experiment!.errorMessage}'
-                                : 'Error: ${_experiment!.errorMessage}',
-                            style: const TextStyle(
-                                fontSize: 12, color: Color(0xFF8A2C2C)),
-                          ),
-                        ),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: AppThemeColors.subCardBg(context),
-                          border: Border(
-                              bottom: BorderSide(
-                                  color: AppThemeColors.border(context))),
-                        ),
-                        child: SelectableText(
-                          _datasetLine(),
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: AppThemeColors.textMuted(context)),
-                        ),
-                      ),
-                      // Critic mode + AI-call estimate/budget, when the
-                      // backend reported them (null for legacy records,
-                      // where the mode would only be a defaulted guess).
-                      if (_experiment?.aiCallsLine != null)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: AppThemeColors.subCardBg(context),
-                            border: Border(
-                                bottom: BorderSide(
-                                    color: AppThemeColors.border(context))),
-                          ),
-                          child: SelectableText(
-                            _experiment!.aiCallsLine!,
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: AppThemeColors.textMuted(context)),
-                          ),
-                        ),
-                      if (_experiment?.aiUsageLine != null)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: AppThemeColors.subCardBg(context),
-                            border: Border(
-                                bottom: BorderSide(
-                                    color: AppThemeColors.border(context))),
-                          ),
-                          child: SelectableText(
-                            _experiment!.aiUsageLine!,
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: AppThemeColors.textMuted(context)),
-                          ),
-                        ),
-                      if (_experiment != null) _buildMetadataTile(),
-                      Expanded(
-                        child: TabBarView(
-                          controller: _tabController,
-                          children: [
-                            _buildComparisonsTab(),
-                            _buildRQ1Tab(),
-                            _buildRQ2Tab(),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+          ),
+        ),
       ),
     );
   }
@@ -1691,8 +1703,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
   /// read "Not recorded"; nothing is guessed.
   Widget _buildMetadataTile() {
     final exp = _experiment!;
-    final muted =
-        TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context));
+    final muted = AppTypography.metadata(context);
     Widget row(String label, String value) => Padding(
           padding: const EdgeInsets.only(bottom: 4),
           child: SelectableText('$label: $value', style: muted),
@@ -2933,18 +2944,19 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
     final isDisparate = neWorse || enWorse;
 
     Widget bar(String label, double? value, int denominator, Color color) {
-      final interval = wilsonInterval(value, denominator);
+      // Same exact Clopper-Pearson interval as the published
+      // pages (rate_stats.dart), labelled in the interval text;
+      // detail previously showed a Wilson interval for the same
+      // kind of rate, so the two could disagree.
+      final interval = clopperPearsonInterval(value, denominator);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               SizedBox(
-                  width: 75,
-                  child: Text(label,
-                      style: TextStyle(
-                          fontSize: 11,
-                          color: AppThemeColors.textMuted(context)))),
+                  width: 92,
+                  child: Text(label, style: AppTypography.metadata(context))),
               Expanded(
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(4),
@@ -2958,19 +2970,20 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
               ),
               const SizedBox(width: 10),
               SizedBox(
-                  width: 110,
+                  width: 120,
                   child: Text(countPercentLabel(value, denominator),
                       textAlign: TextAlign.right,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 12))),
+                      style: AppTypography.chartValue(context))),
             ],
           ),
           if (interval != null)
             Padding(
-              padding: const EdgeInsets.only(left: 75, top: 2),
-              child: Text(interval.label,
-                  style: TextStyle(
-                      fontSize: 11, color: AppThemeColors.textMuted(context))),
+              padding: const EdgeInsets.only(left: 92, top: 2),
+              child: Semantics(
+                label: '$label rate interval: ${interval.label}',
+                child: Text(interval.label,
+                    style: AppTypography.metadata(context)),
+              ),
             ),
         ],
       );
@@ -3015,7 +3028,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen>
                   child: Text(
                     deltaPpLabel(deltaVal),
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: AppTypography.chartLabelSize,
                       fontWeight: FontWeight.bold,
                       color: neWorse
                           ? AppThemeColors.errorText(context)

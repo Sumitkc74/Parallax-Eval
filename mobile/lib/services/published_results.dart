@@ -256,6 +256,8 @@ class PublishedBenchmark {
     this.pairedComparison = const {},
     this.guardrailInterventions = const {},
     this.verdict = const {},
+    this.provenance = const {},
+    this.judgeCriticAgreement = const {},
   });
 
   final String title;
@@ -277,6 +279,17 @@ class PublishedBenchmark {
   final Map<String, dynamic> pairedComparison;
   final Map<String, dynamic> guardrailInterventions;
   final Map<String, dynamic> verdict;
+
+  /// Benchmark/protocol versions and recorded provenance.
+  /// `source_commit` / `publication_date` are null in the asset
+  /// (not recorded in the source artifacts) and must be shown as
+  /// "Not recorded", never inferred from run/export dates.
+  final Map<String, dynamic> provenance;
+
+  /// Automated judge-critic agreement as recorded (critic
+  /// confirmed all 400 records, 0 disagreements); distinct from
+  /// the human-audit agreement in [humanAudit].
+  final Map<String, dynamic> judgeCriticAgreement;
   final List<String> limitations;
 
   /// The exact bundled JSON this was parsed from (for caching).
@@ -335,6 +348,9 @@ class PublishedBenchmark {
       guardrailInterventions:
           json['guardrail_interventions'] as Map<String, dynamic>? ?? const {},
       verdict: json['verdict'] as Map<String, dynamic>? ?? const {},
+      provenance: json['provenance'] as Map<String, dynamic>? ?? const {},
+      judgeCriticAgreement:
+          json['judge_critic_agreement'] as Map<String, dynamic>? ?? const {},
       limitations: (json['limitations'] as List)
           .map((e) => e as String)
           .toList(growable: false),
@@ -361,7 +377,9 @@ class PublishedResultsService {
   // v2: exact Clopper–Pearson intervals at full precision and
   // explicit original-execution timestamps; a v1 cached copy must
   // not be shown beside the standardized chart intervals.
-  static const String cacheKey = 'parallax.published_benchmark.v2';
+  // v3: provenance, judge-critic agreement and the primary
+  // behaviour-level analysis added; a v2 cached copy lacks them.
+  static const String cacheKey = 'parallax.published_benchmark.v3';
 
   /// Synchronous cache read for first-frame display on refresh
   /// (web localStorage). Returns null on a miss or a corrupt /

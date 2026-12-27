@@ -235,9 +235,9 @@ void main() {
           return const SizedBox.shrink();
         }),
       ));
-      expect(AppTypography.metadata(ctx).fontSize, 12.5);
-      expect(AppTypography.chartLabel(ctx).fontSize, 12);
-      expect(AppTypography.chartValue(ctx).fontSize, 12.5);
+      expect(AppTypography.metadata(ctx).fontSize, 13);
+      expect(AppTypography.chartLabel(ctx).fontSize, 12.5);
+      expect(AppTypography.chartValue(ctx).fontSize, 13);
     });
   });
 }

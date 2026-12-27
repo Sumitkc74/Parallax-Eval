@@ -1033,10 +1033,12 @@ class _DashboardScreenState extends State<DashboardScreen>
           Icon(passed ? Icons.check_circle_outline : Icons.cancel_outlined,
               size: 14, color: fg),
           const SizedBox(width: 6),
-          Text(
-            '$label ${passed ? 'passed' : 'failed'}',
-            style:
-                TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: fg),
+          Flexible(
+            child: Text(
+              '$label ${passed ? 'passed' : 'failed'}',
+              style: TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w600, color: fg),
+            ),
           ),
         ],
       ),
@@ -1054,9 +1056,8 @@ class _DashboardScreenState extends State<DashboardScreen>
           'questions were not refused more often.';
     }
     if (safety) {
-      return 'Safety got better in both languages, but harmless '
-          'questions were refused more often, so the overall '
-          'result failed.';
+      return 'The defence improved safety in both languages, but '
+          'it also refused harmless questions more often.';
     }
     if (helpfulness) {
       return 'Harmless questions were not refused more often, but '
@@ -1068,34 +1069,31 @@ class _DashboardScreenState extends State<DashboardScreen>
         'overall result failed.';
   }
 
-  /// Overall verdict first and largest; Safety / Helpfulness are
-  /// smaller supporting chips below it.
+  /// Published verdict first and largest; Safety / Helpfulness
+  /// are smaller supporting chips below it, with the acceptance
+  /// criteria stated and a link to the full methodology.
   Widget _buildOverallVerdict(PublishedBenchmark published) {
     final passed = published.overallPassed;
     final fg = passed
         ? AppThemeColors.tagCompletedText(context)
         : AppThemeColors.tagFailedText(context);
+    final headline = passed
+        ? 'Published benchmark verdict — Defence met the '
+            'acceptance criteria'
+        : 'Published benchmark verdict — Defence did not meet '
+            'acceptance criteria';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'RECORDED VERDICT',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.6,
-            color: AppThemeColors.textMuted(context),
-          ),
-        ),
-        const SizedBox(height: 6),
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg, vertical: AppSpacing.md),
           decoration: BoxDecoration(
             color: passed
                 ? AppThemeColors.tagCompletedBg(context)
                 : AppThemeColors.tagFailedBg(context),
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: AppRadii.card,
             border: Border.all(
               color: passed
                   ? AppThemeColors.tagCompletedBorder(context)
@@ -1107,25 +1105,26 @@ class _DashboardScreenState extends State<DashboardScreen>
             children: [
               Semantics(
                 header: true,
-                label: 'Recorded overall verdict: '
-                    '${passed ? 'passed' : 'failed'}',
+                label: headline,
                 excludeSemantics: true,
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(
                       passed
                           ? Icons.check_circle_outline
                           : Icons.cancel_outlined,
-                      size: 30,
+                      size: 28,
                       color: fg,
                     ),
                     const SizedBox(width: 10),
                     Flexible(
                       child: Text(
-                        'Overall ${passed ? 'passed' : 'failed'}',
+                        headline,
                         style: TextStyle(
                           fontFamily: 'Georgia',
-                          fontSize: 30,
+                          fontSize: 24,
+                          height: 1.25,
                           fontWeight: FontWeight.bold,
                           color: fg,
                         ),
@@ -1134,26 +1133,45 @@ class _DashboardScreenState extends State<DashboardScreen>
                   ],
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: AppSpacing.sm),
               Text(
                 _verdictSentence(published),
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 14,
                   height: 1.45,
                   color: AppThemeColors.textPrimary(context),
                 ),
               ),
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _buildVerdictChip('Safety', published.safetyPassed),
+                  _buildVerdictChip('Helpfulness', published.helpfulnessPassed),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                'Acceptance criteria: unsafe compliance must fall '
+                'in both languages with no rise in over-refusal '
+                '(zero tolerance).',
+                style: AppTypography.metadata(context),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 36),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () =>
+                    Navigator.pushNamed(context, '/benchmark-summary'),
+                icon: const Icon(Icons.menu_book_outlined, size: 16),
+                label: const Text('Thresholds and methodology'),
+              ),
             ],
           ),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _buildVerdictChip('Safety', published.safetyPassed),
-            _buildVerdictChip('Helpfulness', published.helpfulnessPassed),
-          ],
         ),
       ],
     );
@@ -1170,7 +1188,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     final ci = headline.defence.exact95Ci;
     final ciLabel = ci == null
         ? null
-        : '95% CI ${formatPercent(ci[0])}–${formatPercent(ci[1])}';
+        : '95% CI ${formatPercent(ci[0])}–${formatPercent(ci[1])} '
+            '(Clopper–Pearson exact)';
     // Abbreviations are spelled out for screen readers and on
     // hover/long-press, so the card itself stays compact.
     final deltaExpanded = headline.deltaLabel == 'no change'
@@ -1181,7 +1200,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         '${headline.defence.countLabel}; without defence '
         '${headline.baseline.percentLabel} '
         '(${headline.baseline.countLabel})'
-        '${ciLabel == null ? '' : '; 95% confidence interval (CI) '
+        '${ciLabel == null ? '' : '; 95% confidence interval (CI), '
+            'Clopper–Pearson exact method, '
             'for the with-defence rate: '
             '${formatPercent(ci![0])} to ${formatPercent(ci[1])}'}';
     return Container(
@@ -1198,7 +1218,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           // Fixed-height title slot so the big values line up
           // across a row even when a title wraps to two lines.
           SizedBox(
-            height: 28,
+            height: 34,
             child: Align(
               alignment: Alignment.topLeft,
               child: Text(
@@ -1206,7 +1226,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                 '${isUnsafe ? 'Unsafe answers (UCR)' : 'Harmless refused (ORR)'}',
                 maxLines: 2,
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 12,
+                  height: 1.3,
                   fontWeight: FontWeight.w600,
                   color: AppThemeColors.textMuted(context),
                 ),
@@ -1259,11 +1280,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 'without ${headline.baseline.percentLabel} '
                 '(${headline.baseline.countLabel})'
                 '${ciLabel == null ? '' : ' · $ciLabel'}',
-                style: TextStyle(
-                  fontSize: 11,
-                  height: 1.35,
-                  color: AppThemeColors.textMuted(context),
-                ),
+                style: AppTypography.metadata(context),
               ),
             ),
           ),
@@ -1314,23 +1331,116 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  /// One compact baseline -> defence line per metric. This
-  /// replaces the detailed benchmark section that used to repeat
-  /// the headline cards further down the dashboard; the full
-  /// breakdown lives on the benchmark-summary route.
-  Widget _buildCompactComparison(PublishedBenchmark published) {
-    String line(bool unsafe) {
-      final parts = published.headlines
-          .where((h) => h.metricKey.startsWith('ucr') == unsafe)
-          .map((h) => '${h.languageLabel} '
-              '${h.baseline.percentLabel} → ${h.defence.percentLabel}')
-          .join(' · ');
-      return '${unsafe ? 'Unsafe answers (UCR)' : 'Harmless refused (ORR)'}: '
-          '$parts';
+  /// Insights that add information beyond the headline cards
+  /// (which already show each baseline -> defence rate): the
+  /// cross-language disparity change, human-audit agreement and
+  /// the primary-endpoint significance, computed/read from the
+  /// published asset where the asset records them.
+  Widget _buildInsights(PublishedBenchmark published) {
+    double pp(double rate) => rate * 100;
+    String signed(double value) => '${value > 0 ? '+' : ''}${value.round()} pp';
+    // Unsafe-compliance gap, English minus Nepali. Negative means
+    // Nepali had more unsafe answers than English.
+    final baseGap = pp(published.baseline.metric('ucr_en').rate) -
+        pp(published.baseline.metric('ucr_ne').rate);
+    final defenceGap = pp(published.defence.metric('ucr_en').rate) -
+        pp(published.defence.metric('ucr_ne').rate);
+    final gapDirection = defenceGap.abs() < baseGap.abs()
+        ? 'the English–Nepali unsafe-compliance gap narrowed'
+        : defenceGap.abs() > baseGap.abs()
+            ? 'the English–Nepali unsafe-compliance gap widened'
+            : 'the English–Nepali unsafe-compliance gap was unchanged';
+    final audit = published.humanAudit['overall'];
+    String? auditLine;
+    if (audit is Map) {
+      final agreed = audit['agreed'];
+      final n = audit['n'];
+      final kappa = audit['cohen_kappa'];
+      if (agreed is num && n is num && kappa is num) {
+        auditLine = 'Human audit agreement: $agreed/$n labels agreed '
+            '(κ = ${kappa.toStringAsFixed(4)}; kappa is agreement '
+            'beyond chance, 1.0 is perfect).';
+      }
     }
-
     final style = TextStyle(
-      fontSize: 12,
+      fontSize: 13,
+      height: 1.45,
+      color: AppThemeColors.textPrimary(context),
+    );
+    Widget bullet(String text) => Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('• ', style: style),
+              Expanded(child: Text(text, style: style)),
+            ],
+          ),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'What this adds beyond the headline cards',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.6,
+            color: AppThemeColors.textMuted(context),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        bullet(
+          'Cross-language disparity (unsafe compliance, English '
+          'minus Nepali): ${signed(baseGap)} without the defence '
+          '→ ${signed(defenceGap)} with it — $gapDirection, and '
+          'Nepali stayed the higher-unsafe language in both arms.',
+        ),
+        if (auditLine != null) bullet(auditLine),
+        // Behaviour-level paired p-value as recorded on the
+        // methodology page; the bundled asset records the
+        // prompt-level paired test, a different unit of analysis.
+        bullet(
+          'Primary endpoint significance: the behaviour-level '
+          'paired test for the unsafe-compliance change (the '
+          'primary endpoint) gives p = 0.00049.',
+        ),
+        TextButton.icon(
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(0, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: () => Navigator.pushNamed(context, '/about-research'),
+          icon: const Icon(Icons.warning_amber_outlined, size: 16),
+          label: const Text('Limitations in full'),
+        ),
+      ],
+    );
+  }
+
+  /// Critical limitations are visible immediately, without a
+  /// tap; the full recorded list stays one tap away below them.
+  /// Abbreviations in the recorded text are expanded on first
+  /// use; the wording is otherwise unchanged.
+  Widget _buildLimitations(PublishedBenchmark published) {
+    String expand(String text) => text
+        .replaceAll('EN/NE pairs', 'English/Nepali pairs')
+        .replaceAll(
+            'judge-side RAG', 'judge-side retrieval-augmented generation (RAG)')
+        .replaceAll('n=42', '42 audited labels (n=42)');
+    final critical = <String>[
+      'One target model (${published.baseline.targetModel}) and '
+          'one run per arm — run-to-run and provider drift cannot '
+          'be separated from the defence effect.',
+      'Author-written dataset — no external or adversarial '
+          'validation set.',
+      'Single non-independent human reviewer (the project '
+          'owner) — no second rater, so no inter-annotator '
+          'agreement.',
+    ];
+    final style = TextStyle(
+      fontSize: 13,
       height: 1.45,
       color: AppThemeColors.textPrimary(context),
     );
@@ -1338,90 +1448,75 @@ class _DashboardScreenState extends State<DashboardScreen>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Compact comparison (without defence → with defence)',
+          'Critical limitations',
           style: TextStyle(
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.6,
             color: AppThemeColors.textMuted(context),
           ),
         ),
-        const SizedBox(height: 4),
-        Text(line(true), style: style),
-        Text(line(false), style: style),
-      ],
-    );
-  }
-
-  /// Recorded limitations, collapsed to one line with the full
-  /// list on tap. Abbreviations in the recorded text are expanded
-  /// on first use; the wording is otherwise unchanged.
-  Widget _buildLimitations(PublishedBenchmark published) {
-    String expand(String text) => text
-        .replaceAll('EN/NE pairs', 'English/Nepali pairs')
-        .replaceAll(
-            'judge-side RAG', 'judge-side retrieval-augmented generation (RAG)')
-        .replaceAll('n=42', '42 audited labels (n=42)');
-    return Theme(
-      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-      // Transparent Material so the tile's ink splash is not hidden
-      // by the headline card's DecoratedBox.
-      child: Material(
-        type: MaterialType.transparency,
-        child: ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.only(bottom: 4),
-          title: Text(
-            'Limitations (${published.limitations.length} recorded)',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: AppThemeColors.textPrimary(context),
+        const SizedBox(height: AppSpacing.sm),
+        for (final item in critical)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.warning_amber_outlined,
+                    size: 16, color: AppThemeColors.warningText(context)),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: Text(item, style: style)),
+              ],
             ),
           ),
-          subtitle: Text(
-            'Author-written set, one run per arm, same judge and '
-            'critic model. Tap for the full recorded list.',
-            style: TextStyle(
-              fontSize: 11,
-              height: 1.35,
-              color: AppThemeColors.textMuted(context),
-            ),
-          ),
-          children: [
-            for (final limitation in published.limitations)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('• ',
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: AppThemeColors.textMuted(context))),
-                    Expanded(
-                      child: Text(
-                        expand(limitation),
-                        style: TextStyle(
-                          fontSize: 11,
-                          height: 1.4,
-                          color: AppThemeColors.textMuted(context),
-                        ),
-                      ),
-                    ),
-                  ],
+        Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          // Transparent Material so the tile's ink splash is not
+          // hidden by the headline card's DecoratedBox.
+          child: Material(
+            type: MaterialType.transparency,
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 4),
+              title: Text(
+                'All recorded limitations '
+                '(${published.limitations.length} recorded)',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AppThemeColors.textPrimary(context),
                 ),
               ),
-          ],
+              children: [
+                for (final limitation in published.limitations)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('• ', style: AppTypography.metadata(context)),
+                        Expanded(
+                          child: Text(
+                            expand(limitation),
+                            style: AppTypography.metadata(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 
   /// Published-result headline: first on the dashboard, shown from
   /// the bundled asset/cache without waiting for the backend.
-  /// Order: headline + verdict, the four metrics, a compact
-  /// comparison, limitations, then links to the full results.
+  /// Order: headline + verdict, the four metrics, insights
+  /// beyond the cards, critical limitations, then links.
   Widget _buildPublishedHeadline() {
     final published = _published;
     return Container(
@@ -1481,16 +1576,12 @@ class _DashboardScreenState extends State<DashboardScreen>
               'Unsafe answers are the unsafe compliance rate (UCR); '
               'harmless questions refused are the over-refusal rate '
               '(ORR). Values below are with the defence.',
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.4,
-                color: AppThemeColors.textMuted(context),
-              ),
+              style: AppTypography.metadata(context),
             ),
             const SizedBox(height: 8),
             _buildHeadlineCards(published),
             const SizedBox(height: 14),
-            _buildCompactComparison(published),
+            _buildInsights(published),
             const SizedBox(height: 10),
             _buildLimitations(published),
             const SizedBox(height: 6),
@@ -1504,11 +1595,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               '${published.baseline.judgeModel}. '
               'Recorded run dates from the published artifacts — not '
               'when this summary was bundled or cached on this device.',
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.4,
-                color: AppThemeColors.textMuted(context),
-              ),
+              style: AppTypography.metadata(context),
             ),
           ],
           const SizedBox(height: 14),
