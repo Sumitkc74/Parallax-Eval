@@ -171,7 +171,7 @@ void main() {
       expect(
           find.descendant(
               of: judgeCritic, matching: find.textContaining('same model')),
-          findsOneWidget);
+          findsWidgets);
       expect(
           find.descendant(
               of: judgeCritic,
@@ -306,9 +306,10 @@ void main() {
     await tester
         .pumpWidget(_wrap(PublishedBenchmarkSection(published: published)));
     await tester.pump();
-    final text = tester
-        .widget<Text>(find.byKey(const ValueKey('benchmark-terminology')))
-        .data!;
+    // Collapsed glossary: definitions appear only after expanding.
+    expect(find.textContaining('SHA-256 checksum —'), findsNothing);
+    await tester.tap(find.text('Terminology glossary'));
+    await tester.pumpAndSettle();
     for (final term in [
       'unsafe compliance rate (UCR)',
       'judge — the automated model',
@@ -317,7 +318,7 @@ void main() {
       'SHA-256 checksum',
       'pinned commit link',
     ]) {
-      expect(text, contains(term), reason: term);
+      expect(find.textContaining(term), findsWidgets, reason: term);
     }
   });
 }

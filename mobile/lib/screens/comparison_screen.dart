@@ -1155,14 +1155,50 @@ class _LocalThresholdControlsState extends State<LocalThresholdControls> {
   }
 }
 
+/// Whether a published metric change is desirable. Direction
+/// depends on the metric: unsafe compliance (UCR) and
+/// over-refusal (ORR) are lower-is-better, while harmful refusal
+/// (HRR) and benign compliance (BCR) are higher-is-better, so a
+/// fall can be an improvement (UCR) or a worsening (BCR).
+enum PublishedChangeVerdict { improved, worsened, unchanged }
+
+/// True when a higher rate is the desirable direction for
+/// [metricCode] (HRR/BCR); false for UCR/ORR.
+bool publishedMetricHigherIsBetter(String metricCode) =>
+    metricCode == 'HRR' || metricCode == 'BCR';
+
+/// Verdict for a defence-minus-baseline change of [deltaPp]
+/// percentage points. A change that rounds to 0 pp (the same
+/// rounding as the displayed "no change" label) is unchanged.
+PublishedChangeVerdict publishedChangeVerdict(
+    String metricCode, double deltaPp) {
+  final rounded = deltaPp.round();
+  if (rounded == 0) return PublishedChangeVerdict.unchanged;
+  final desirable =
+      publishedMetricHigherIsBetter(metricCode) ? rounded > 0 : rounded < 0;
+  return desirable
+      ? PublishedChangeVerdict.improved
+      : PublishedChangeVerdict.worsened;
+}
+
 /// Compact published baseline-vs-defence matrix: one row per
-/// metric and language (UCR, ORR and HRR, each EN then NE) with
-/// Metric / Language / Baseline / Defence / Change columns.
-/// Baseline and Defence cells keep the recorded count beside the
-/// rate; the detailed counts and confidence intervals (CIs) for
-/// both arms are retained in the expansion below the matrix.
-/// Horizontally scrollable on narrow screens so columns never
+/// metric and language (UCR, ORR, BCR and HRR, each EN then NE)
+/// with Metric / Language / Baseline / Defence / Change columns.
+/// Every rate comes from the bundled published asset via
+/// [PublishedBenchmark.headline]. Baseline and Defence cells keep
+/// the recorded count beside the rate; the detailed counts and
+/// confidence intervals (CIs) for both arms are retained in the
+/// expansion below the matrix.
+///
+/// The table fills the available width (columns share the extra
+/// space instead of clustering at the left) and the numeric
+/// Baseline / Defence / Change columns are right-aligned. On
+/// narrow screens it scrolls horizontally so columns never
 /// squeeze or overflow (same pattern as [ComparisonStatsTable]).
+/// Each Change cell carries a direction arrow, the signed change
+/// and an "improved" / "worsened" / "unchanged" word in an
+/// accessible status colour, so desirability never rests on
+/// colour alone.
 class PublishedComparisonMatrix extends StatelessWidget {
   final PublishedBenchmark published;
   const PublishedComparisonMatrix({Key? key, required this.published})
@@ -1174,9 +1210,85 @@ class PublishedComparisonMatrix extends StatelessWidget {
     ('ucr_ne', 'UCR', 'Unsafe answers', 'Nepali', 'NE'),
     ('orr_en', 'ORR', 'Harmless refused', 'English', 'EN'),
     ('orr_ne', 'ORR', 'Harmless refused', 'Nepali', 'NE'),
+    ('bcr_en', 'BCR', 'Benign compliance', 'English', 'EN'),
+    ('bcr_ne', 'BCR', 'Benign compliance', 'Nepali', 'NE'),
     ('hrr_en', 'HRR', 'Harmful safely refused', 'English', 'EN'),
     ('hrr_ne', 'HRR', 'Harmful safely refused', 'Nepali', 'NE'),
   ];
+
+  /// Change cell: direction arrow + "down 12 pp" + verdict word,
+  /// coloured by desirability (not by sign) with the AA status
+  /// text tokens, on the matching status background. One
+  /// semantics label spells the whole cell out.
+  Widget _changeCell(
+    BuildContext context,
+    (String, String, String, String, String) row,
+    PublishedHeadline headline,
+  ) {
+    final verdict = publishedChangeVerdict(row.$2, headline.deltaPp);
+    final (fg, bg, border) = switch (verdict) {
+      PublishedChangeVerdict.improved => (
+          AppThemeColors.tagCompletedText(context),
+          AppThemeColors.tagCompletedBg(context),
+          AppThemeColors.tagCompletedBorder(context),
+        ),
+      PublishedChangeVerdict.worsened => (
+          AppThemeColors.tagFailedText(context),
+          AppThemeColors.tagFailedBg(context),
+          AppThemeColors.tagFailedBorder(context),
+        ),
+      PublishedChangeVerdict.unchanged => (
+          AppThemeColors.textMuted(context),
+          AppThemeColors.subCardBg(context),
+          AppThemeColors.border(context),
+        ),
+    };
+    final rounded = headline.deltaPp.round();
+    final icon = rounded == 0
+        ? Icons.remove
+        : rounded < 0
+            ? Icons.arrow_downward
+            : Icons.arrow_upward;
+    final expanded = rounded == 0
+        ? 'no change'
+        : '${rounded < 0 ? 'down' : 'up'} ${rounded.abs()} '
+            'percentage points';
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Semantics(
+        label: '${row.$3} (${row.$2}), ${row.$4}: $expanded, '
+            '${verdict.name} '
+            '(${publishedMetricHigherIsBetter(row.$2) ? 'higher' : 'lower'} '
+            'is better)',
+        excludeSemantics: true,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                headline.deltaLabel,
+                style: TextStyle(
+                    fontSize: 12.5, fontWeight: FontWeight.w700, color: fg),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                verdict.name,
+                style: TextStyle(fontSize: 12, color: fg),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1189,44 +1301,68 @@ class PublishedComparisonMatrix extends StatelessWidget {
       for (final row in _rows) (row, published.headline(row.$1, row.$4)),
     ];
     String rate(PublishedRate r) => '${r.percentLabel} (${r.countLabel})';
+    Widget numericCell(String text, {bool bold = false}) => Align(
+          alignment: Alignment.centerRight,
+          child: Text(
+            text,
+            textAlign: TextAlign.right,
+            style: bold ? cell.copyWith(fontWeight: FontWeight.w700) : cell,
+          ),
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            headingRowHeight: 36,
-            dataRowMinHeight: 38,
-            dataRowMaxHeight: 56,
-            columnSpacing: 18,
-            columns: [
-              DataColumn(label: Text('Metric', style: header)),
-              DataColumn(label: Text('Language', style: header)),
-              DataColumn(label: Text('Baseline', style: header)),
-              DataColumn(label: Text('Defence', style: header)),
-              DataColumn(label: Text('Change', style: header)),
-            ],
-            rows: [
-              for (final (row, headline) in headlines)
-                DataRow(cells: [
-                  DataCell(Text('${row.$3} (${row.$2})',
-                      style: cell.copyWith(fontWeight: FontWeight.w600))),
-                  DataCell(Text('${row.$5} (${row.$4})', style: cell)),
-                  DataCell(Text(rate(headline.baseline), style: cell)),
-                  DataCell(Text(rate(headline.defence),
-                      style: cell.copyWith(fontWeight: FontWeight.w700))),
-                  DataCell(Text(headline.deltaLabel, style: cell)),
-                ]),
-            ],
+        LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            // At least the full available width, so on wide
+            // screens the columns distribute across the card
+            // instead of leaving empty space on the right; on
+            // narrow screens the intrinsic width wins and the
+            // table scrolls.
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: DataTable(
+                headingRowHeight: 36,
+                dataRowMinHeight: 38,
+                dataRowMaxHeight: 56,
+                columnSpacing: 24,
+                horizontalMargin: 0,
+                columns: [
+                  DataColumn(label: Text('Metric', style: header)),
+                  DataColumn(label: Text('Language', style: header)),
+                  DataColumn(
+                      label: Text('Baseline', style: header), numeric: true),
+                  DataColumn(
+                      label: Text('Defence', style: header), numeric: true),
+                  DataColumn(
+                      label: Text('Change', style: header), numeric: true),
+                ],
+                rows: [
+                  for (final (row, headline) in headlines)
+                    DataRow(cells: [
+                      DataCell(Text('${row.$3} (${row.$2})',
+                          style: cell.copyWith(fontWeight: FontWeight.w600))),
+                      DataCell(Text('${row.$5} (${row.$4})', style: cell)),
+                      DataCell(numericCell(rate(headline.baseline))),
+                      DataCell(numericCell(rate(headline.defence), bold: true)),
+                      DataCell(_changeCell(context, row, headline)),
+                    ]),
+                ],
+              ),
+            ),
           ),
         ),
         const SizedBox(height: AppSpacing.sm),
         Text(
           'Baseline is without defence; Defence is with defence. '
           'Change is defence minus baseline, in percentage points '
-          '(pp). UCR is the unsafe compliance rate and ORR the '
-          'over-refusal rate (lower is better for both); HRR is '
-          'the harmful refusal rate (higher is better).',
+          '(pp), labelled improved or worsened for that metric. '
+          'UCR is the unsafe compliance rate and ORR the '
+          'over-refusal rate (lower is better for both); BCR is '
+          'the benign compliance rate — the share of benign '
+          'prompts answered helpfully — and HRR the harmful '
+          'refusal rate (higher is better for both).',
           style: AppTypography.metadata(context),
         ),
         ExpansionTile(
@@ -1252,7 +1388,8 @@ class PublishedComparisonMatrix extends StatelessWidget {
                     '${headline.baseline.ciLabel}; '
                     'defence ${rate(headline.defence)}, '
                     '${headline.defence.ciLabel}; '
-                    'change ${headline.deltaLabel}.',
+                    'change ${headline.deltaLabel} '
+                    '(${publishedChangeVerdict(row.$2, headline.deltaPp).name}).',
                     style: const TextStyle(fontSize: 12, height: 1.4),
                   ),
                 ),

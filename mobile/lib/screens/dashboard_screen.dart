@@ -1160,8 +1160,11 @@ class _DashboardScreenState extends State<DashboardScreen>
                   minimumSize: const Size(0, 36),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                onPressed: () =>
-                    Navigator.pushNamed(context, '/benchmark-summary'),
+                // Deep-link straight to the Methodology section
+                // (same ?section= mechanism as the benchmark
+                // page's own section nav), not the page top.
+                onPressed: () => Navigator.pushNamed(
+                    context, '/benchmark-summary?section=methodology'),
                 icon: const Icon(Icons.menu_book_outlined, size: 16),
                 label: const Text('Thresholds and methodology'),
               ),

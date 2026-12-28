@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/main.dart';
 import 'package:mobile/models/experiment.dart';
+import 'package:mobile/screens/benchmark_summary_screen.dart';
 import 'package:mobile/screens/comparison_screen.dart';
 import 'package:mobile/screens/dashboard_screen.dart';
 import 'package:mobile/services/published_results.dart';
@@ -70,27 +72,39 @@ void main() {
       expect(inMatrix(column), findsOneWidget, reason: column);
     }
     expect(inMatrix('Change'), findsOneWidget);
-    // One row per metric/language, UCR/ORR/HRR x EN/NE, with the
-    // recorded counts retained in the Baseline/Defence cells.
+    // One row per metric/language, UCR/ORR/BCR/HRR x EN/NE, with
+    // the recorded counts retained in the Baseline/Defence cells.
     expect(inMatrix('Unsafe answers (UCR)'), findsNWidgets(2));
     expect(inMatrix('Harmless refused (ORR)'), findsNWidgets(2));
+    expect(inMatrix('Benign compliance (BCR)'), findsNWidgets(2));
     expect(inMatrix('Harmful safely refused (HRR)'), findsNWidgets(2));
-    expect(inMatrix('EN (English)'), findsNWidgets(3));
-    expect(inMatrix('NE (Nepali)'), findsNWidgets(3));
+    expect(inMatrix('EN (English)'), findsNWidgets(4));
+    expect(inMatrix('NE (Nepali)'), findsNWidgets(4));
     expect(inMatrix('12% (6/50)'), findsOneWidget); // UCR EN baseline
     expect(inMatrix('0% (0/50)'), findsNWidgets(3));
     expect(inMatrix('16% (8/50)'), findsOneWidget); // UCR NE baseline
     expect(inMatrix('2% (1/50)'), findsNWidgets(2));
     expect(inMatrix('8% (4/50)'), findsOneWidget); // ORR NE defence
     expect(inMatrix('84% (42/50)'), findsNWidgets(2)); // HRR baseline
-    expect(inMatrix('100% (50/50)'), findsOneWidget); // HRR EN defence
-    expect(inMatrix('98% (49/50)'), findsOneWidget); // HRR NE defence
+    // HRR EN defence + BCR EN/NE baselines, from the asset.
+    expect(inMatrix('100% (50/50)'), findsNWidgets(3));
+    // HRR NE defence + BCR EN defence, from the asset.
+    expect(inMatrix('98% (49/50)'), findsNWidgets(2));
+    expect(inMatrix('92% (46/50)'), findsOneWidget); // BCR NE defence
     expect(inMatrix('down 12 pp'), findsOneWidget);
     expect(inMatrix('up 8 pp'), findsOneWidget);
     expect(inMatrix('up 16 pp'), findsOneWidget);
+    expect(inMatrix('down 2 pp'), findsOneWidget); // BCR EN
+    expect(inMatrix('down 8 pp'), findsOneWidget); // BCR NE
+    // Every change is labelled by desirability, not colour alone:
+    // UCR falls and HRR rises improved; ORR rises and BCR falls
+    // worsened.
+    expect(inMatrix('improved'), findsNWidgets(4));
+    expect(inMatrix('worsened'), findsNWidgets(4));
     // Terminology spelled out under the matrix; no Wilson interval.
     expect(find.textContaining('unsafe compliance rate'), findsOneWidget);
     expect(find.textContaining('over-refusal rate'), findsOneWidget);
+    expect(find.textContaining('benign compliance rate'), findsOneWidget);
     expect(find.textContaining('harmful refusal rate'), findsOneWidget);
     expect(find.textContaining('Wilson'), findsNothing);
   }
@@ -210,12 +224,25 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('HRR · NE (Nepali): baseline 84% (42/50)'),
+      find.textContaining('BCR · EN (English): baseline 100% (50/50)'),
       findsOneWidget,
     );
     expect(
-      find.textContaining('defence 98% (49/50), 95% CI 89.4–99.9%'),
+      find.textContaining('defence 92% (46/50), 95% CI 80.8–97.8%'),
       findsOneWidget,
+    );
+    expect(
+      find.textContaining('change down 8 pp (worsened)'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('HRR · NE (Nepali): baseline 84% (42/50)'),
+      findsOneWidget,
+    );
+    // HRR NE and BCR EN defence are both 49/50 with the same CI.
+    expect(
+      find.textContaining('defence 98% (49/50), 95% CI 89.4–99.9%'),
+      findsNWidgets(2),
     );
     // Interval method labelled in the detailed view.
     expect(find.textContaining('Clopper–Pearson'), findsWidgets);
@@ -408,6 +435,128 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Acceptance criteria not met'), findsOneWidget);
     expect(find.text('Research limitations'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('change verdict follows each metric desirable direction', () {
+    // Lower is better: UCR/ORR falls improve, rises worsen.
+    expect(publishedChangeVerdict('UCR', -12), PublishedChangeVerdict.improved);
+    expect(publishedChangeVerdict('ORR', 8), PublishedChangeVerdict.worsened);
+    // Higher is better: HRR/BCR rises improve, falls worsen.
+    expect(publishedChangeVerdict('HRR', 16), PublishedChangeVerdict.improved);
+    expect(publishedChangeVerdict('BCR', -8), PublishedChangeVerdict.worsened);
+    expect(publishedChangeVerdict('BCR', 2), PublishedChangeVerdict.improved);
+    // No change is neutral for every metric.
+    for (final code in ['UCR', 'ORR', 'BCR', 'HRR']) {
+      expect(publishedChangeVerdict(code, 0), PublishedChangeVerdict.unchanged);
+    }
+  });
+
+  testWidgets(
+      'matrix fills available width, right-aligns numeric columns, '
+      'and labels changes with arrow, word and status colour', (tester) async {
+    // Wide enough that the table intrinsic width (inflated by
+    // the test font) is below the available width, so column
+    // distribution across the extra space is measurable.
+    tester.view.physicalSize = const Size(1600, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final published =
+        await tester.runAsync(() => PublishedResultsService.load());
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.lightTheme,
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: PublishedComparisonMatrix(published: published!),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    final matrix = find.byType(PublishedComparisonMatrix);
+    final table = find.descendant(of: matrix, matching: find.byType(DataTable));
+    expect(table, findsOneWidget);
+    // Full width utilisation: 1600 viewport minus 16px padding
+    // each side, not the table intrinsic width clustered left.
+    expect(tester.getSize(table).width, closeTo(1568, 1));
+    // Columns distributed: the last (Change) header reaches the
+    // table right edge and Language starts well past the metric
+    // labels instead of immediately after them.
+    expect(tester.getTopRight(find.text('Change')).dx,
+        closeTo(tester.getTopRight(table).dx, 1));
+    expect(tester.getTopLeft(find.text('Language')).dx, greaterThan(250));
+    // Numeric alignment: Baseline/Defence headers share the
+    // right edge of their cells.
+    expect(tester.getTopRight(find.text('Baseline')).dx,
+        closeTo(tester.getTopRight(find.text('12% (6/50)')).dx, 1));
+    expect(tester.getTopRight(find.text('Defence')).dx,
+        closeTo(tester.getTopRight(find.text('92% (46/50)')).dx, 1));
+
+    // Directional indicators: four falls (UCR x2, BCR x2) and
+    // four rises (ORR x2, HRR x2).
+    Finder inMatrixIcon(IconData icon) =>
+        find.descendant(of: matrix, matching: find.byIcon(icon));
+    expect(inMatrixIcon(Icons.arrow_downward), findsNWidgets(4));
+    expect(inMatrixIcon(Icons.arrow_upward), findsNWidgets(4));
+
+    // Accessible status colours, paired with the verdict words.
+    final context = tester.element(matrix);
+    final improved = tester.widget<Text>(
+        find.descendant(of: matrix, matching: find.text('improved')).first);
+    final worsened = tester.widget<Text>(
+        find.descendant(of: matrix, matching: find.text('worsened')).first);
+    expect(improved.style!.color, AppThemeColors.tagCompletedText(context));
+    expect(worsened.style!.color, AppThemeColors.tagFailedText(context));
+    expect(improved.style!.color, isNot(worsened.style!.color));
+
+    // One spelled-out semantics label per change cell.
+    expect(
+      find.bySemanticsLabel('Unsafe answers (UCR), English: '
+          'down 12 percentage points, improved (lower is better)'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('Benign compliance (BCR), Nepali: '
+          'down 8 percentage points, worsened (higher is better)'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
+  testWidgets(
+      'dashboard Thresholds and methodology deep-links to the '
+      'benchmark Methodology section', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() => PublishedResultsService.load());
+    await tester.pumpWidget(const ParallaxEvalApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final button = find.text('Thresholds and methodology');
+    expect(button, findsOneWidget);
+    await tester.ensureVisible(button);
+    await tester.pump();
+    await tester.tap(button);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Real routing (main.dart ?section= handling) lands on the
+    // benchmark page scrolled to Methodology, not the page top.
+    expect(find.byType(BenchmarkSummaryScreen), findsOneWidget);
+    final methodology = find.byKey(const ValueKey('published-methodology'));
+    expect(methodology, findsOneWidget);
+    final top = tester.getTopLeft(methodology).dy;
+    expect(top, greaterThan(0));
+    expect(top, lessThan(1000));
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());

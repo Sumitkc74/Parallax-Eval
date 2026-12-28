@@ -90,7 +90,7 @@ void main() {
       find.byKey(const ValueKey('safety-chart-panel')),
       find.text('Language results and disparity'),
       find.text('Statistical significance'),
-      find.text('Automated judge–critic agreement'),
+      find.text('Automated judge–critic agreement (same model)'),
       find.text('Acceptance thresholds'),
       find.textContaining('Benign set is near ceiling'),
       find.text('Source artifacts and provenance'),
@@ -155,10 +155,15 @@ void main() {
         .pumpWidget(_wrap(PublishedBenchmarkSection(published: published)));
     await tester.pump();
     expect(find.text('Primary analysis — behaviour level'), findsOneWidget);
-    expect(find.textContaining('p = 0.00049'), findsOneWidget);
+    // Primary p-values now sit in the structured table.
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('primary-analysis-table')),
+            matching: find.text('0.00049')),
+        findsOneWidget);
     expect(
         find.textContaining(
-            '50 behaviours, English + Nepali clustered per behaviour'),
+            '50 behaviours (100 harmful prompts, English + Nepali clustered per behaviour)'),
         findsOneWidget);
     expect(find.text('Secondary analysis — prompt level (McNemar)'),
         findsOneWidget);
@@ -186,7 +191,7 @@ void main() {
         .pumpWidget(_wrap(PublishedBenchmarkSection(published: published)));
     await tester.pump();
     for (final heading in [
-      'Automated judge–critic agreement',
+      'Automated judge–critic agreement (same model)',
       'Human–automated label agreement',
       'Audit sampling methodology',
       'Reviewer independence',
@@ -221,16 +226,17 @@ void main() {
     await tester
         .pumpWidget(_wrap(PublishedBenchmarkSection(published: published)));
     await tester.pump();
-    // One comprehensive table visible; chart table collapsed.
+    // Comprehensive rates table + primary-analysis table visible;
+    // chart table collapsed.
     expect(find.text('Comprehensive data table — all published rates'),
         findsOneWidget);
-    expect(find.byType(DataTable), findsOneWidget);
+    expect(find.byType(DataTable), findsNWidgets(2));
     expect(find.text('Chart data table'), findsOneWidget);
     await tester.ensureVisible(find.text('Chart data table'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Chart data table'));
     await tester.pumpAndSettle();
-    expect(find.byType(DataTable), findsNWidgets(2));
+    expect(find.byType(DataTable), findsNWidgets(3));
     expect(find.textContaining('Clopper–Pearson exact, n=50'), findsWidgets);
     expect(tester.takeException(), isNull);
   });

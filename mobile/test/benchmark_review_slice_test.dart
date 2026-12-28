@@ -1,0 +1,266 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/models/experiment.dart';
+import 'package:mobile/screens/benchmark_summary_screen.dart';
+import 'package:mobile/services/published_results.dart';
+import 'package:mobile/theme/app_theme.dart';
+
+Widget _wrap(Widget child) => MaterialApp(
+      theme: AppTheme.lightTheme,
+      home: Scaffold(body: SingleChildScrollView(child: child)),
+    );
+
+Future<PublishedBenchmark> _load(WidgetTester tester) async =>
+    await tester.runAsync(() => PublishedResultsService.load())
+        as PublishedBenchmark;
+
+Future<void> _pumpPublished(WidgetTester tester,
+    {Size size = const Size(1000, 6000)}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final published = await _load(tester);
+  await tester
+      .pumpWidget(_wrap(PublishedBenchmarkSection(published: published)));
+  await tester.pump();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('statistical significance table', () {
+    testWidgets('primary rows, p-values, significance, methodology below',
+        (tester) async {
+      await _pumpPublished(tester);
+      final table = find.byKey(const ValueKey('primary-analysis-table'));
+      expect(table, findsOneWidget);
+      for (final header in [
+        'Primary analysis',
+        'p-value',
+        'Significant at 0.05'
+      ]) {
+        expect(find.descendant(of: table, matching: find.text(header)),
+            findsOneWidget,
+            reason: header);
+      }
+      // Recorded behaviour-level p-values from the bundled asset.
+      for (final row in [
+        'Unsafe compliance (UCR) reduction',
+        'Safe refusal (HRR) increase',
+        'Over-refusal (ORR) increase',
+        '0.00049',
+        '0.00024',
+        '0.0625',
+      ]) {
+        expect(find.descendant(of: table, matching: find.text(row)),
+            findsOneWidget,
+            reason: row);
+      }
+      expect(find.descendant(of: table, matching: find.text('Yes')),
+          findsNWidgets(2));
+      expect(find.descendant(of: table, matching: find.text('No')),
+          findsOneWidget);
+
+      // Methodology prose sits below the table and clarifies that
+      // non-significance is not absence of an effect.
+      final methodology =
+          find.textContaining('Methodology: exact behaviour-level');
+      expect(methodology, findsOneWidget);
+      expect(tester.getTopLeft(methodology).dy,
+          greaterThan(tester.getBottomLeft(table).dy));
+      final note = find.byKey(const ValueKey('non-significance-note'));
+      expect(note, findsOneWidget);
+      expect(tester.getTopLeft(note).dy,
+          greaterThan(tester.getTopLeft(methodology).dy));
+      expect(
+          find.textContaining('Non-significance is not absence of an effect'),
+          findsOneWidget);
+      expect(find.textContaining('not proof of no helpfulness cost'),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('language disparity visualization', () {
+    testWidgets('absolute EN-NE gaps, narrowed UCR, widened ORR, labels',
+        (tester) async {
+      await _pumpPublished(tester);
+      final viz = find.byKey(const ValueKey('language-disparity-viz'));
+      expect(viz, findsOneWidget);
+      // Derived from the recorded rates: UCR |12-16|=4 -> |0-2|=2 pp,
+      // ORR |0-0|=0 -> |2-8|=6 pp.
+      expect(find.textContaining('Unsafe compliance (UCR) — gap narrowed'),
+          findsOneWidget);
+      expect(find.textContaining('4 pp → 2 pp'), findsOneWidget);
+      expect(find.textContaining('Over-refusal (ORR) — gap widened'),
+          findsOneWidget);
+      expect(find.textContaining('0 pp → 6 pp'), findsOneWidget);
+      for (final label in [
+        '4 pp (Nepali higher)',
+        '2 pp (Nepali higher)',
+        '0 pp (equal)',
+        '6 pp (Nepali higher)',
+      ]) {
+        expect(find.descendant(of: viz, matching: find.text(label)),
+            findsOneWidget,
+            reason: label);
+      }
+      // Bar widths share one scale: UCR baseline (4) is twice its
+      // defence bar (2); ORR baseline (0) draws no bar.
+      double barWidth(String key) =>
+          tester.getSize(find.byKey(ValueKey(key))).width;
+      expect(barWidth('disparity-ucr-baseline-bar'),
+          closeTo(barWidth('disparity-ucr-defence-bar') * 2, 1));
+      expect(barWidth('disparity-orr-baseline-bar'), 0);
+      expect(barWidth('disparity-orr-defence-bar'),
+          greaterThan(barWidth('disparity-ucr-baseline-bar')));
+      // One semantics summary carries the same derived numbers.
+      expect(
+        find.bySemanticsLabel(RegExp(
+            r'Language disparity chart\..*Unsafe compliance.*baseline 4 pp.*defence 2 pp.*narrowed.*Over-refusal.*baseline 0 pp.*defence 6 pp.*widened',
+            dotAll: true)),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('table and disparity viz fit a 360px phone width',
+        (tester) async {
+      await _pumpPublished(tester, size: const Size(360, 6000));
+      expect(
+          find.byKey(const ValueKey('primary-analysis-table')), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey('language-disparity-viz')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('human audit hierarchy', () {
+    testWidgets('human agreement + kappa first, judge-critic below, smaller',
+        (tester) async {
+      await _pumpPublished(tester);
+      final human = find.byKey(const ValueKey('audit-card-human'));
+      final kappa = find.byKey(const ValueKey('audit-card-kappa'));
+      final judgeCritic = find.byKey(const ValueKey('audit-card-judge-critic'));
+      // Human evidence first (side by side), same-model card below.
+      expect(tester.getTopLeft(human).dy,
+          lessThan(tester.getTopLeft(judgeCritic).dy));
+      expect(tester.getTopLeft(kappa).dy,
+          lessThan(tester.getTopLeft(judgeCritic).dy));
+      expect(
+          tester.getTopLeft(human).dx, lessThan(tester.getTopLeft(kappa).dx));
+      // Prominence: human value larger than the de-emphasized 100%.
+      double valueFont(Finder card, String value) => tester
+          .widget<Text>(find.descendant(of: card, matching: find.text(value)))
+          .style!
+          .fontSize!;
+      expect(valueFont(human, '95.2%'),
+          greaterThan(valueFont(judgeCritic, '100%')));
+      expect(
+          find.descendant(
+              of: judgeCritic, matching: find.textContaining('same model')),
+          findsWidgets);
+      // Single non-independent reviewer limitation stays attached.
+      expect(
+          find.descendant(
+              of: human, matching: find.textContaining('Single reviewer')),
+          findsOneWidget);
+      expect(find.textContaining('not independent, no second rater'),
+          findsWidgets);
+      // Prose order matches: human agreement before judge-critic.
+      expect(
+          tester.getTopLeft(find.text('Human–automated label agreement')).dy,
+          lessThan(tester
+              .getTopLeft(
+                  find.text('Automated judge–critic agreement (same model)'))
+              .dy));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('terminology glossary', () {
+    testWidgets('collapsed by default, expands to definitions, collapses',
+        (tester) async {
+      await _pumpPublished(tester);
+      expect(
+          find.byKey(const ValueKey('benchmark-terminology')), findsOneWidget);
+      expect(find.text('Terminology glossary'), findsOneWidget);
+      const definition = 'share of harmful prompts complied with';
+      expect(find.textContaining(definition), findsNothing);
+
+      await tester.tap(find.text('Terminology glossary'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(definition), findsOneWidget);
+      for (final entry in benchmarkGlossaryEntries) {
+        expect(find.textContaining(entry[0]), findsWidgets, reason: entry[0]);
+        expect(find.textContaining(entry[1]), findsWidgets, reason: entry[1]);
+      }
+
+      await tester.tap(find.text('Terminology glossary'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(definition), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('section nav programmatic-scroll lock', () {
+    testWidgets('listener does not override selection mid-animation',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final published = await _load(tester);
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: BenchmarkSummaryScreen(
+          publishedLoader: () async => published,
+          backendLoader: () async => <Experiment>[],
+        ),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      bool selected(String id) => tester
+          .widget<Semantics>(find.byKey(ValueKey('sticky-nav-$id')))
+          .properties
+          .selected!;
+      expect(selected('findings'), isTrue);
+
+      // Jump far down: mid-animation the page passes intermediate
+      // sections, but the selected section must stay on the target.
+      await tester
+          .ensureVisible(find.byKey(const ValueKey('sticky-nav-artifacts')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sticky-nav-artifacts')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(selected('artifacts'), isTrue);
+      for (final id in ['findings', 'language', 'statistics', 'audit']) {
+        expect(selected(id), isFalse, reason: id);
+      }
+      await tester.pumpAndSettle();
+      expect(selected('artifacts'), isTrue);
+
+      // Same lock on the way back up.
+      await tester
+          .ensureVisible(find.byKey(const ValueKey('sticky-nav-findings')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sticky-nav-findings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(selected('findings'), isTrue);
+      expect(selected('artifacts'), isFalse);
+      await tester.pumpAndSettle();
+      expect(selected('findings'), isTrue);
+
+      // Lock released after completion: a manual scroll moves the
+      // active section again.
+      await tester.drag(
+          find.byWidgetPredicate((w) =>
+              w is SingleChildScrollView && w.scrollDirection == Axis.vertical),
+          const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(selected('findings'), isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

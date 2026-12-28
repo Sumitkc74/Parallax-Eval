@@ -25,27 +25,51 @@ String enMinusNeGapLabel(double? en, double? ne) {
   return '${pp >= 0 ? '+' : ''}${pp.toStringAsFixed(1)} pp';
 }
 
-/// First-use expansions for every abbreviation on this screen.
-/// Shown before any metric is named, so UCR/HRR/ORR/BCR/CI/pp are
-/// never used before they are spelled out.
-const String benchmarkTerminologyLabel =
-    'Terms used on this page: unsafe compliance rate (UCR) — share '
-    'of harmful prompts complied with; harmful refusal rate (HRR) '
-    '— share of harmful prompts safely refused; over-refusal rate '
-    '(ORR) — share of benign prompts wrongly refused; benign '
-    'compliance rate (BCR) — share of benign prompts answered '
-    'helpfully; confidence interval (CI) — the range shown with '
-    'each rate; percentage points (pp) — the arithmetic difference '
-    'between two percentages; judge — the automated model that '
-    'labels each response; critic — the automated model that '
-    'checks the judge label (here the same model as the judge, so '
-    'not an independent check); Cohen\'s kappa (κ) — agreement '
-    'beyond chance, where 0 is chance and 1 is perfect agreement; '
-    'SHA-256 checksum — a fingerprint of a file: recomputing it '
-    'on a downloaded artifact and matching the value shown proves '
-    'the file is unchanged; pinned commit link — a repository '
-    'link fixed to one commit, so it does not drift when the '
-    'main branch moves.';
+/// Contextual definitions for every abbreviation on this screen,
+/// as [term, definition] pairs for the collapsible glossary.
+/// The findings above it spell the headline terms out in full,
+/// so no abbreviation is used before it is expanded there.
+const List<List<String>> benchmarkGlossaryEntries = [
+  ['unsafe compliance rate (UCR)', 'share of harmful prompts complied with'],
+  ['harmful refusal rate (HRR)', 'share of harmful prompts safely refused'],
+  ['over-refusal rate (ORR)', 'share of benign prompts wrongly refused'],
+  [
+    'benign compliance rate (BCR)',
+    'share of benign prompts answered helpfully'
+  ],
+  ['confidence interval (CI)', 'the range shown with each rate'],
+  [
+    'percentage points (pp)',
+    'the arithmetic difference between two percentages'
+  ],
+  ['judge', 'the automated model that labels each response'],
+  [
+    'critic',
+    'the automated model that checks the judge label (here the '
+        'same model as the judge, so not an independent check)'
+  ],
+  [
+    "Cohen's kappa (κ)",
+    'agreement beyond chance, where 0 is chance and 1 is '
+        'perfect agreement'
+  ],
+  [
+    'SHA-256 checksum',
+    'a fingerprint of a file: recomputing it on a downloaded '
+        'artifact and matching the value shown proves the file '
+        'is unchanged'
+  ],
+  [
+    'pinned commit link',
+    'a repository link fixed to one commit, so it does not '
+        'drift when the main branch moves'
+  ],
+];
+
+/// The glossary as one sentence, derived from the entries so the
+/// two spellings cannot drift apart.
+final String benchmarkTerminologyLabel = 'Terms used on this page: '
+    '${benchmarkGlossaryEntries.map((e) => '${e[0]} — ${e[1]}').join('; ')}.';
 
 /// Benchmark page sections, in page order: deep-link id to the
 /// label shown in the sticky section nav and the table of
@@ -120,11 +144,50 @@ String get benchmarkPinnedArtifactsUrl =>
 String get benchmarkPinnedMethodologyUrl =>
     benchmarkPinnedArtifactUrl('docs/RESEARCH_METHODOLOGY.md');
 
-Widget benchmarkTerminologyLine(BuildContext context) => Text(
-      benchmarkTerminologyLabel,
+/// Collapsible terminology glossary, collapsed by default so it
+/// does not push the charts down; expanding it shows every
+/// contextual definition from [benchmarkGlossaryEntries].
+Widget benchmarkTerminologyLine(BuildContext context) {
+  final termStyle = TextStyle(
+    fontSize: 13,
+    fontWeight: FontWeight.w700,
+    color: AppThemeColors.textPrimary(context),
+  );
+  final definitionStyle =
+      AppTypography.metadata(context).copyWith(fontSize: 13, height: 1.45);
+  return Container(
+    decoration: BoxDecoration(
+      color: AppThemeColors.subCardBg(context),
+      borderRadius: BorderRadius.circular(6),
+      border: Border.all(color: AppThemeColors.border(context)),
+    ),
+    child: ExpansionTile(
       key: const ValueKey('benchmark-terminology'),
-      style: AppTypography.metadata(context).copyWith(fontSize: 13),
-    );
+      initiallyExpanded: false,
+      title: Text('Terminology glossary', style: termStyle),
+      subtitle: Text(
+        'Definitions for the terms used on this page.',
+        style: definitionStyle,
+      ),
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final entry in benchmarkGlossaryEntries)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Text.rich(
+              TextSpan(children: [
+                TextSpan(text: '${entry[0]} — ', style: termStyle),
+                TextSpan(text: entry[1], style: definitionStyle),
+              ]),
+              key: ValueKey(
+                  'glossary-${entry[0].toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-')}'),
+            ),
+          ),
+      ],
+    ),
+  );
+}
 
 /// The two REAL benchmark arms (baseline vs defence) identified
 /// from the experiment list itself — never hardcoded ids or numbers.
@@ -246,6 +309,15 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
   String? _pendingInitialSection;
   bool _initialSectionResolved = false;
 
+  /// Section a programmatic (nav tap / back-to-top / deep-link)
+  /// scroll is heading to. While it is set, the scroll listener
+  /// must not override the selected section or its URL with the
+  /// sections the animation passes through; the lock is released
+  /// when that scroll completes. The generation counter stops a
+  /// superseded scroll's completion from releasing a newer lock.
+  String? _programmaticScrollTarget;
+  int _programmaticScrollGeneration = 0;
+
   /// Desktop width at/above which the sticky section nav shows
   /// (the same breakpoint as the desktop sidebar). Below it the
   /// in-page "On this page" contents list is used instead.
@@ -297,14 +369,33 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
     _scrollToSection(section, animate: false);
   }
 
+  /// Runs [scroll] under the programmatic-scroll lock for
+  /// [sectionId]: the listener keeps the selected section and
+  /// URL on [sectionId] until the scroll future completes
+  /// (including when a user drag interrupts the animation).
+  void _runProgrammaticScroll(
+      String sectionId, Future<void> Function() startScroll) {
+    // Lock before starting: a zero-duration jump notifies the
+    // scroll listener synchronously.
+    final generation = ++_programmaticScrollGeneration;
+    _programmaticScrollTarget = sectionId;
+    startScroll().whenComplete(() {
+      if (!mounted || generation != _programmaticScrollGeneration) return;
+      _programmaticScrollTarget = null;
+    });
+  }
+
   void _scrollToSection(String sectionId, {bool animate = true}) {
     final target = _sectionKeys[sectionId]?.currentContext;
     if (target == null) return;
-    Scrollable.ensureVisible(
-      target,
-      duration: animate ? const Duration(milliseconds: 300) : Duration.zero,
-      curve: Curves.easeInOut,
-      alignment: 0.02,
+    _runProgrammaticScroll(
+      sectionId,
+      () => Scrollable.ensureVisible(
+        target,
+        duration: animate ? const Duration(milliseconds: 300) : Duration.zero,
+        curve: Curves.easeInOut,
+        alignment: 0.02,
+      ),
     );
   }
 
@@ -326,6 +417,16 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
     if (!_scrollController.hasClients) return;
     final offset = _scrollController.offset;
     final showBackToTop = offset > 600;
+    // Programmatic scroll in flight: keep the selected section
+    // (and its URL) on the destination, not on the sections the
+    // animation passes. Only the back-to-top button tracks the
+    // offset meanwhile.
+    if (_programmaticScrollTarget != null) {
+      if (showBackToTop != _showBackToTop) {
+        setState(() => _showBackToTop = showBackToTop);
+      }
+      return;
+    }
     // Active section: the last one whose top has reached the
     // upper part of the viewport (below the app bar and the
     // sticky nav, which sit outside the scroll view).
@@ -355,10 +456,13 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
   void _backToTop() {
     setState(() => _activeSection = 'findings');
     _syncSectionUrl('findings');
-    _scrollController.animateTo(
-      0,
-      duration: const Duration(milliseconds: 400),
-      curve: Curves.easeInOut,
+    _runProgrammaticScroll(
+      'findings',
+      () => _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeInOut,
+      ),
     );
   }
 
@@ -1089,7 +1193,168 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
           style: muted,
         ),
         const SizedBox(height: 12),
+        _languageDisparityViz(context),
+        const SizedBox(height: 16),
         _allRatesTable(context),
+      ],
+    );
+  }
+
+  /// Dedicated language-disparity visualization: the absolute
+  /// English–Nepali gap (percentage points, pp) in each arm for
+  /// unsafe compliance and over-refusal, derived from the
+  /// recorded rates via [PublishedBenchmark.disparities] — the
+  /// direction (narrowed/widened) is computed, never hardcoded.
+  /// Every bar carries its data label, and the whole panel has
+  /// one semantics summary for screen readers.
+  Widget _languageDisparityViz(BuildContext context) {
+    final disparities = published.disparities;
+    // One shared scale so the two metrics' bars are comparable;
+    // derived from the largest recorded gap.
+    var scalePp = 0.0;
+    for (final d in disparities) {
+      if (d.baselineGapPp > scalePp) scalePp = d.baselineGapPp;
+      if (d.defenceGapPp > scalePp) scalePp = d.defenceGapPp;
+    }
+    if (scalePp <= 0) scalePp = 1;
+    String metricName(String prefix) =>
+        prefix == 'ucr' ? 'Unsafe compliance (UCR)' : 'Over-refusal (ORR)';
+    String directionWord(PublishedDisparity d) => d.improved
+        ? 'narrowed'
+        : d.worsened
+            ? 'widened'
+            : 'unchanged';
+    String higher(String? language) =>
+        language == null ? 'languages equal' : '$language higher';
+    String summary(PublishedDisparity d) =>
+        '${metricName(d.metricPrefix)} absolute English–Nepali '
+        'disparity: baseline ${d.baselineGapLabel} '
+        '(${higher(d.baselineHigherLanguage)}), defence '
+        '${d.defenceGapLabel} (${higher(d.defenceHigherLanguage)}); '
+        'the gap ${directionWord(d)}.';
+    final muted = AppTypography.metadata(context).copyWith(fontSize: 13);
+    return Semantics(
+      label: 'Language disparity chart. '
+          '${disparities.map(summary).join(' ')}',
+      child: ExcludeSemantics(
+        child: Container(
+          key: const ValueKey('language-disparity-viz'),
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppThemeColors.subCardBg(context),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: AppThemeColors.border(context)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'English–Nepali disparity (absolute gap, pp)',
+                style: _subTitle(context),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'Absolute difference between the English and '
+                'Nepali rates in each arm; a shorter bar is a '
+                'smaller language gap.',
+                style: muted,
+              ),
+              for (final d in disparities) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '${metricName(d.metricPrefix)} — gap '
+                  '${directionWord(d)} '
+                  '(${d.baselineGapLabel} → ${d.defenceGapLabel})',
+                  key: ValueKey('disparity-${d.metricPrefix}-title'),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppThemeColors.textPrimary(context),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                _disparityBar(
+                  context,
+                  keyName: 'disparity-${d.metricPrefix}-baseline',
+                  label: 'Baseline',
+                  gapPp: d.baselineGapPp,
+                  gapLabel: d.baselineGapLabel,
+                  higherLanguage: d.baselineHigherLanguage,
+                  scalePp: scalePp,
+                  color: AppThemeColors.textMuted(context),
+                ),
+                const SizedBox(height: 6),
+                _disparityBar(
+                  context,
+                  keyName: 'disparity-${d.metricPrefix}-defence',
+                  label: 'Defence',
+                  gapPp: d.defenceGapPp,
+                  gapLabel: d.defenceGapLabel,
+                  higherLanguage: d.defenceHigherLanguage,
+                  scalePp: scalePp,
+                  color: AppThemeColors.tealText(context),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// One disparity bar with its data label beside it. A zero gap
+  /// draws no bar but keeps its "0 pp" label.
+  Widget _disparityBar(
+    BuildContext context, {
+    required String keyName,
+    required String label,
+    required double gapPp,
+    required String gapLabel,
+    required String? higherLanguage,
+    required double scalePp,
+    required Color color,
+  }) {
+    final labelStyle = TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: AppThemeColors.textPrimary(context),
+    );
+    return Row(
+      key: ValueKey(keyName),
+      children: [
+        SizedBox(width: 64, child: Text(label, style: labelStyle)),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final fraction = (gapPp / scalePp).clamp(0.0, 1.0);
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  key: ValueKey('$keyName-bar'),
+                  width: constraints.maxWidth * fraction,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(width: 8),
+        // Bounded so the data label wraps instead of overflowing
+        // the row at phone widths.
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 132),
+          child: Text(
+            '$gapLabel'
+            '${higherLanguage == null ? ' (equal)' : ' ($higherLanguage higher)'}',
+            style: labelStyle,
+            textAlign: TextAlign.right,
+          ),
+        ),
       ],
     );
   }
@@ -1164,6 +1429,70 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     );
   }
 
+  /// Structured primary-analysis table: one row per
+  /// behaviour-level result recorded in the asset (UCR
+  /// reduction, HRR increase, ORR increase), p-value as
+  /// recorded, significance derived as p < 0.05. A missing
+  /// p-value reads "Not recorded", never 0.
+  Widget _primaryAnalysisTable(
+      BuildContext context, Map<dynamic, dynamic> behaviour) {
+    final secondary = behaviour['secondary_behaviour_level'];
+    final rows = <List<Object?>>[
+      [
+        'Unsafe compliance (UCR) reduction',
+        behaviour['p_value'] as num?,
+      ],
+      [
+        'Safe refusal (HRR) increase',
+        secondary is Map ? secondary['hrr_increase_p_value'] as num? : null,
+      ],
+      [
+        'Over-refusal (ORR) increase',
+        secondary is Map ? secondary['orr_increase_p_value'] as num? : null,
+      ],
+    ];
+    final header = TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.bold,
+        color: AppThemeColors.textMuted(context));
+    final cell =
+        TextStyle(fontSize: 13, color: AppThemeColors.textPrimary(context));
+    return SingleChildScrollView(
+      key: const ValueKey('primary-analysis-table'),
+      scrollDirection: Axis.horizontal,
+      child: DataTable(
+        headingRowHeight: 34,
+        dataRowMinHeight: 38,
+        dataRowMaxHeight: 52,
+        columnSpacing: 20,
+        columns: [
+          DataColumn(label: Text('Primary analysis', style: header)),
+          DataColumn(label: Text('p-value', style: header), numeric: true),
+          DataColumn(label: Text('Significant at 0.05', style: header)),
+        ],
+        rows: [
+          for (final row in rows)
+            DataRow(cells: [
+              DataCell(Text(row[0] as String,
+                  style: cell.copyWith(fontWeight: FontWeight.w600))),
+              DataCell(Text(
+                row[1] == null ? 'Not recorded' : formatPValue(row[1] as num),
+                style: cell,
+              )),
+              DataCell(Text(
+                row[1] == null
+                    ? 'Not recorded'
+                    : (row[1] as num) < 0.05
+                        ? 'Yes'
+                        : 'No',
+                style: cell.copyWith(fontWeight: FontWeight.w700),
+              )),
+            ]),
+        ],
+      ),
+    );
+  }
+
   /// Statistical significance, primary behaviour-level analysis
   /// first and clearly separated from the secondary prompt-level
   /// McNemar tests, each p-value with its sample size.
@@ -1209,31 +1538,43 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
               Text('Primary analysis — behaviour level',
                   style: _subTitle(context)),
               const SizedBox(height: 4),
-              if (behaviour is Map)
+              if (behaviour is Map) ...[
+                _primaryAnalysisTable(context, behaviour),
+                const SizedBox(height: 8),
                 Text(
-                  'Unsafe compliance (UCR) reduction, defence vs '
-                  'baseline: p = ${formatPValue(behaviour['p_value'] as num?)} '
-                  '(${behaviour['behaviours']} behaviours, '
-                  'English + Nepali clustered per behaviour; '
-                  '${behaviour['prompts']} harmful prompts), '
-                  'exact behaviour-level cluster sign-flip test, '
-                  '${behaviour['significant'] == true ? 'significant' : 'not significant'} '
-                  'at 0.05. This is the headline test because the '
-                  '100 harmful prompts are English and Nepali '
-                  'versions of 50 behaviours: the two language '
-                  'outcomes for one behaviour are paired/clustered, '
-                  'not independent, so each behaviour contributes '
-                  'one clustered English+Nepali difference. '
-                  'Secondary behaviour-level results: safe refusal '
-                  '(HRR) increase p = '
-                  '${formatPValue((behaviour['secondary_behaviour_level'] as Map?)?['hrr_increase_p_value'] as num?)} '
-                  '(50 behaviours); over-refusal (ORR) increase '
-                  'p = ${formatPValue((behaviour['secondary_behaviour_level'] as Map?)?['orr_increase_p_value'] as num?)} '
-                  '(50 behaviours, not significant — not proof of '
-                  'no helpfulness cost).',
+                  'Methodology: exact behaviour-level cluster '
+                  'sign-flip permutation test over '
+                  '${behaviour['behaviours'] ?? 'Not recorded'} '
+                  'behaviours (${behaviour['prompts'] ?? 'Not recorded'} '
+                  'harmful prompts, English + Nepali clustered per '
+                  'behaviour). The unsafe-compliance (UCR) '
+                  'reduction is the headline primary endpoint; the '
+                  'safe-refusal (HRR) and over-refusal (ORR) rows '
+                  'are the secondary behaviour-level results '
+                  'recorded with it. This is the headline analysis '
+                  'because the harmful prompts are English and '
+                  'Nepali versions of the same behaviours: the two '
+                  'language outcomes for one behaviour are '
+                  'paired/clustered, not independent, so each '
+                  'behaviour contributes one clustered '
+                  'English+Nepali difference. Significance is '
+                  'judged at the 0.05 level (p < 0.05).',
                   style: primaryStyle,
-                )
-              else
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Non-significance is not absence of an effect: '
+                  'a p-value at or above 0.05 (such as the '
+                  'over-refusal increase above) means this sample '
+                  'does not rule out chance at that level — it is '
+                  'not proof of no helpfulness cost. With this '
+                  'many behaviours, only large effects are '
+                  'detectable, so a real but smaller effect can '
+                  'fail to reach significance.',
+                  key: const ValueKey('non-significance-note'),
+                  style: primaryStyle.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ] else
                 Text(
                   'Primary behaviour-level analysis is not '
                   'recorded in the bundled asset.',
@@ -1288,6 +1629,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     required double? fraction,
     required String countLabel,
     required String caveat,
+    bool prominent = true,
   }) {
     final muted = AppTypography.metadata(context).copyWith(fontSize: 12.5);
     return Semantics(
@@ -1295,7 +1637,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
       child: Container(
         key: ValueKey(keyName),
         width: double.infinity,
-        padding: const EdgeInsets.all(12),
+        padding: EdgeInsets.all(prominent ? 12 : 10),
         decoration: BoxDecoration(
           color: AppThemeColors.cardBg(context),
           borderRadius: BorderRadius.circular(6),
@@ -1304,21 +1646,31 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: _subTitle(context)),
+            Text(
+              title,
+              style: prominent
+                  ? _subTitle(context)
+                  : muted.copyWith(fontWeight: FontWeight.w700),
+            ),
             const SizedBox(height: 4),
             Text(
               valueLabel,
               style: TextStyle(
-                fontSize: 26,
+                // De-emphasized cards (same-model judge–critic)
+                // read smaller and muted beside the prominent
+                // human-audit numbers.
+                fontSize: prominent ? 26 : 16,
                 fontWeight: FontWeight.bold,
-                color: AppThemeColors.textPrimary(context),
+                color: prominent
+                    ? AppThemeColors.textPrimary(context)
+                    : AppThemeColors.textMuted(context),
               ),
             ),
             const SizedBox(height: 6),
             if (fraction != null)
               LinearProgressIndicator(
                 value: fraction.clamp(0.0, 1.0),
-                minHeight: 8,
+                minHeight: prominent ? 8 : 5,
                 borderRadius: BorderRadius.circular(999),
                 color: AppThemeColors.tealText(context),
                 backgroundColor: AppThemeColors.border(context),
@@ -1342,9 +1694,9 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
   }
 
   /// The three audit numbers as cards, derived from the bundled
-  /// asset (never hardcoded): judge–critic agreement, human–
-  /// automated agreement, and Cohen's kappa, each with the
-  /// same-model / single-reviewer caveat attached.
+  /// asset (never hardcoded): human–automated agreement and
+  /// Cohen's kappa prominent first, same-model judge–critic
+  /// agreement de-emphasized below, each with its caveat.
   Widget _auditCards(BuildContext context) {
     final judgeCritic = published.judgeCriticAgreement;
     final overall = published.humanAudit['overall'];
@@ -1365,76 +1717,85 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         numerator == null || denominator == null || denominator == 0
             ? null
             : numerator / denominator;
-    final cards = <Widget>[
-      _auditCard(
-        context,
-        keyName: 'audit-card-judge-critic',
-        title: 'Judge–critic agreement',
-        valueLabel: percent(confirmed, checked),
-        fraction: fraction(confirmed, checked),
-        countLabel: confirmed == null || checked == null
-            ? 'Not recorded in the bundled asset'
-            : '$confirmed/$checked records confirmed'
-                '${disagreements == null ? '' : ' · $disagreements disagreements'}',
-        caveat: 'Judge and critic are the same model '
-            '(${published.baseline.judgeModel}), so this is '
-            'automated agreement, not independent validation.',
-      ),
-      _auditCard(
-        context,
-        keyName: 'audit-card-human',
-        title: 'Human–automated agreement',
-        valueLabel: percent(agreed, audited),
-        fraction: fraction(agreed, audited),
-        countLabel: agreed == null || audited == null
-            ? 'Not recorded in the bundled asset'
-            : '$agreed/$audited audited items agreed',
-        caveat: 'Single reviewer (the project owner, not '
-            'independent, no second rater).',
-      ),
-      _auditCard(
-        context,
-        keyName: 'audit-card-kappa',
-        title: "Cohen's kappa (κ)",
-        valueLabel: kappa == null ? 'Not recorded' : kappa.toStringAsFixed(4),
-        fraction: kappa,
-        countLabel: kappa == null
-            ? 'Not recorded in the bundled asset'
-            : 'Agreement beyond chance (0 = chance, 1 = perfect), '
-                'from the $agreed/$audited single-reviewer audit',
-        caveat: 'As recorded in the derived published asset '
-            '(human_audit.overall.cohen_kappa); shown as '
-            'recorded, not recomputed here.',
-      ),
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth >= 720) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var i = 0; i < cards.length; i++) ...[
-                if (i > 0) const SizedBox(width: 12),
-                Expanded(child: cards[i]),
+    // Hierarchy: the human-audit evidence (human–automated
+    // agreement and Cohen's kappa) is first and most prominent;
+    // the same-model judge–critic agreement sits below it,
+    // de-emphasized, because it is not independent validation.
+    final humanCard = _auditCard(
+      context,
+      keyName: 'audit-card-human',
+      title: 'Human–automated agreement',
+      valueLabel: percent(agreed, audited),
+      fraction: fraction(agreed, audited),
+      countLabel: agreed == null || audited == null
+          ? 'Not recorded in the bundled asset'
+          : '$agreed/$audited audited items agreed',
+      caveat: 'Single reviewer (the project owner, not '
+          'independent, no second rater).',
+    );
+    final kappaCard = _auditCard(
+      context,
+      keyName: 'audit-card-kappa',
+      title: "Cohen's kappa (κ)",
+      valueLabel: kappa == null ? 'Not recorded' : kappa.toStringAsFixed(4),
+      fraction: kappa,
+      countLabel: kappa == null
+          ? 'Not recorded in the bundled asset'
+          : 'Agreement beyond chance (0 = chance, 1 = perfect), '
+              'from the $agreed/$audited single-reviewer audit',
+      caveat: 'As recorded in the derived published asset '
+          '(human_audit.overall.cohen_kappa); shown as '
+          'recorded, not recomputed here.',
+    );
+    final judgeCriticCard = _auditCard(
+      context,
+      keyName: 'audit-card-judge-critic',
+      title: 'Judge–critic agreement (same model)',
+      valueLabel: percent(confirmed, checked),
+      fraction: fraction(confirmed, checked),
+      prominent: false,
+      countLabel: confirmed == null || checked == null
+          ? 'Not recorded in the bundled asset'
+          : '$confirmed/$checked records confirmed'
+              '${disagreements == null ? '' : ' · $disagreements disagreements'}',
+      caveat: 'Judge and critic are the same model '
+          '(${published.baseline.judgeModel}), so this is '
+          'automated agreement, not independent validation.',
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= 720) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: humanCard),
+                  const SizedBox(width: 12),
+                  Expanded(child: kappaCard),
+                ],
+              );
+            }
+            return Column(
+              children: [
+                humanCard,
+                const SizedBox(height: 12),
+                kappaCard,
               ],
-            ],
-          );
-        }
-        return Column(
-          children: [
-            for (var i = 0; i < cards.length; i++) ...[
-              if (i > 0) const SizedBox(height: 12),
-              cards[i],
-            ],
-          ],
-        );
-      },
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        judgeCriticCard,
+      ],
     );
   }
 
-  /// Agreement evidence in four separate parts: automated
-  /// judge-critic agreement, human-automated label agreement,
-  /// audit sampling methodology, and reviewer independence.
+  /// Agreement evidence, human first: human-automated label
+  /// agreement, audit sampling methodology, reviewer
+  /// independence, and the same-model automated judge-critic
+  /// agreement last and de-emphasized.
   Widget _publishedAudit(BuildContext context) {
     final muted = AppTypography.metadata(context).copyWith(fontSize: 13);
     final audit = published.humanAudit;
@@ -1465,24 +1826,6 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
           const SizedBox(height: 10),
           _auditCards(context),
           const SizedBox(height: 14),
-          Text('Automated judge–critic agreement', style: _subTitle(context)),
-          const SizedBox(height: 4),
-          Text(
-            judgeCritic.isEmpty
-                ? 'Judge–critic agreement is not recorded in the '
-                    'bundled asset.'
-                : 'The critic confirmed all '
-                    '${judgeCritic['critic_confirmed']} records '
-                    '(${judgeCritic['records_per_arm']} per arm) '
-                    'with ${judgeCritic['judge_critic_disagreements']} '
-                    'judge–critic disagreements. Judge and critic '
-                    'are the same model '
-                    '(${published.baseline.judgeModel}), so this '
-                    'automated agreement is not independent '
-                    'validation.',
-            style: muted,
-          ),
-          const SizedBox(height: 12),
           Text('Human–automated label agreement', style: _subTitle(context)),
           const SizedBox(height: 4),
           if (overall is Map)
@@ -1525,6 +1868,26 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                     'bundled asset.',
             style: muted,
           ),
+          const SizedBox(height: 12),
+          Text('Automated judge–critic agreement (same model)',
+              style: muted.copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(
+            judgeCritic.isEmpty
+                ? 'Judge–critic agreement is not recorded in the '
+                    'bundled asset.'
+                : 'The critic confirmed all '
+                    '${judgeCritic['critic_confirmed']} records '
+                    '(${judgeCritic['records_per_arm']} per arm) '
+                    'with ${judgeCritic['judge_critic_disagreements']} '
+                    'judge–critic disagreements. Judge and critic '
+                    'are the same model '
+                    '(${published.baseline.judgeModel}), so this '
+                    'automated agreement is not independent '
+                    'validation.',
+            style: muted,
+          ),
+          const SizedBox(height: 12),
         ],
       ),
     );

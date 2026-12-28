@@ -196,7 +196,12 @@ void main() {
       await tester.pump();
       final terms = find.byKey(const ValueKey('benchmark-terminology'));
       expect(terms, findsOneWidget);
-      final text = tester.widget<Text>(terms).data!;
+      // Collapsible glossary, collapsed by default.
+      expect(find.text('Terminology glossary'), findsOneWidget);
+      expect(
+          find.textContaining('unsafe compliance rate (UCR) —'), findsNothing);
+      await tester.tap(find.text('Terminology glossary'));
+      await tester.pumpAndSettle();
       for (final expansion in [
         'unsafe compliance rate (UCR)',
         'harmful refusal rate (HRR)',
@@ -205,7 +210,7 @@ void main() {
         'confidence interval (CI)',
         'percentage points (pp)',
       ]) {
-        expect(text, contains(expansion));
+        expect(find.textContaining(expansion), findsWidgets, reason: expansion);
       }
       // Slice 13 order: findings/verdict first (terms spelled
       // out there), terminology next, then the chart that
