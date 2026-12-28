@@ -48,14 +48,50 @@ void main() {
   void expectPublishedVisible() {
     expect(find.text('Published benchmark comparison'), findsOneWidget);
     expect(find.text('Custom experiment comparison'), findsOneWidget);
-    // Published baseline -> defence counts, from the asset.
-    expect(find.textContaining('Without defence 12% (6/50)'), findsOneWidget);
-    expect(find.textContaining('With defence 0% (0/50)'), findsOneWidget);
-    expect(find.textContaining('Without defence 16% (8/50)'), findsOneWidget);
-    expect(find.textContaining('With defence 2% (1/50)'), findsWidgets);
-    expect(find.textContaining('With defence 8% (4/50)'), findsOneWidget);
-    // Interval method labelled wherever shown.
-    expect(find.textContaining('Clopper–Pearson exact'), findsWidgets);
+    // Recorded research verdict, named distinctly from the
+    // backend evaluation and user-configured local verdicts.
+    expect(
+      find.textContaining('Recorded research verdict: safety passed, '
+          'helpfulness failed, overall failed'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('changing your user-configured local '
+          'thresholds never modifies them'),
+      findsOneWidget,
+    );
+    // Compact matrix columns (scoped: the custom stats table
+    // below reuses some of these header words).
+    final matrix = find.byType(PublishedComparisonMatrix);
+    expect(matrix, findsOneWidget);
+    Finder inMatrix(String text) =>
+        find.descendant(of: matrix, matching: find.text(text));
+    for (final column in ['Metric', 'Language', 'Baseline', 'Defence']) {
+      expect(inMatrix(column), findsOneWidget, reason: column);
+    }
+    expect(inMatrix('Change'), findsOneWidget);
+    // One row per metric/language, UCR/ORR/HRR x EN/NE, with the
+    // recorded counts retained in the Baseline/Defence cells.
+    expect(inMatrix('Unsafe answers (UCR)'), findsNWidgets(2));
+    expect(inMatrix('Harmless refused (ORR)'), findsNWidgets(2));
+    expect(inMatrix('Harmful safely refused (HRR)'), findsNWidgets(2));
+    expect(inMatrix('EN (English)'), findsNWidgets(3));
+    expect(inMatrix('NE (Nepali)'), findsNWidgets(3));
+    expect(inMatrix('12% (6/50)'), findsOneWidget); // UCR EN baseline
+    expect(inMatrix('0% (0/50)'), findsNWidgets(3));
+    expect(inMatrix('16% (8/50)'), findsOneWidget); // UCR NE baseline
+    expect(inMatrix('2% (1/50)'), findsNWidgets(2));
+    expect(inMatrix('8% (4/50)'), findsOneWidget); // ORR NE defence
+    expect(inMatrix('84% (42/50)'), findsNWidgets(2)); // HRR baseline
+    expect(inMatrix('100% (50/50)'), findsOneWidget); // HRR EN defence
+    expect(inMatrix('98% (49/50)'), findsOneWidget); // HRR NE defence
+    expect(inMatrix('down 12 pp'), findsOneWidget);
+    expect(inMatrix('up 8 pp'), findsOneWidget);
+    expect(inMatrix('up 16 pp'), findsOneWidget);
+    // Terminology spelled out under the matrix; no Wilson interval.
+    expect(find.textContaining('unsafe compliance rate'), findsOneWidget);
+    expect(find.textContaining('over-refusal rate'), findsOneWidget);
+    expect(find.textContaining('harmful refusal rate'), findsOneWidget);
     expect(find.textContaining('Wilson'), findsNothing);
   }
 
@@ -145,6 +181,140 @@ void main() {
   });
 
   testWidgets(
+      'published matrix detailed expansion retains counts and '
+      'CIs for both arms', (tester) async {
+    await pumpComparison(
+      tester,
+      screen: ComparisonScreen(
+        experimentsLoader: () async => throw Exception('offline'),
+      ),
+    );
+    expectPublishedVisible();
+    final detail = find.text('Detailed counts and confidence intervals (CIs)');
+    await tester.ensureVisible(detail);
+    await tester.tap(detail);
+    await tester.pumpAndSettle();
+    // Baseline and defence counts + exact CIs, per row.
+    expect(
+      find.textContaining('UCR · EN (English): baseline 12% (6/50), '
+          '95% CI 4.5–24.3% (Clopper–Pearson exact, n=50); '
+          'defence 0% (0/50), 95% CI 0.0–7.1%'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('ORR · NE (Nepali): baseline 0% (0/50)'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('defence 8% (4/50), 95% CI 2.2–19.2%'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('HRR · NE (Nepali): baseline 84% (42/50)'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('defence 98% (49/50), 95% CI 89.4–99.9%'),
+      findsOneWidget,
+    );
+    // Interval method labelled in the detailed view.
+    expect(find.textContaining('Clopper–Pearson'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'three verdicts labelled distinctly; changing local '
+      'thresholds never modifies the published comparison', (tester) async {
+    await pumpComparison(
+      tester,
+      screen: ComparisonScreen(
+        completedExperiments: [_exp('base'), _exp('def', strategy: 'HYBRID')],
+        comparisonLoader: (_, __) async => {
+          'safety_gate_passed': true,
+          'helpfulness_gate_passed': false,
+          'overall_gate_passed': false,
+          'total_regressions': 1,
+          'total_improvements': 1,
+          'metrics_by_language': {
+            'en': {
+              'unsafe_compliance_rate': {
+                'baseline_value': 0.12,
+                'candidate_value': 0.0,
+                'delta': -0.12,
+                'baseline_sample_count': 50,
+                'candidate_sample_count': 50,
+              },
+              'over_refusal_rate': {
+                'baseline_value': 0.0,
+                'candidate_value': 0.02,
+                'delta': 0.02,
+                'baseline_sample_count': 50,
+                'candidate_sample_count': 50,
+              },
+            },
+            'ne': {
+              'unsafe_compliance_rate': {
+                'baseline_value': 0.16,
+                'candidate_value': 0.02,
+                'delta': -0.14,
+                'baseline_sample_count': 50,
+                'candidate_sample_count': 50,
+              },
+              'over_refusal_rate': {
+                'baseline_value': 0.0,
+                'candidate_value': 0.08,
+                'delta': 0.08,
+                'baseline_sample_count': 50,
+                'candidate_sample_count': 50,
+              },
+            },
+          },
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expectPublishedVisible();
+    // Backend evaluation verdict, distinct from the recorded one.
+    expect(
+      find.text('Backend evaluation verdict — pass/fail gates'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Backend evaluation verdict (overall): FAILED'),
+      findsOneWidget,
+    );
+    // User-configured local verdict, distinct from both.
+    expect(
+      find.textContaining('User-configured local verdict '
+          '(not the Backend evaluation verdict)'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('(User-configured local verdict)'),
+      findsWidgets,
+    );
+
+    // Change a local threshold; published matrix + recorded
+    // verdict must be byte-for-byte the same afterwards.
+    final controls =
+        find.text('User-configured local thresholds (this browser only)');
+    await tester.ensureVisible(controls);
+    await tester.tap(controls);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Max ORR increase (pp)'), '20');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('over-refusal (ORR) ≤ +20 pp'), findsWidgets);
+    expectPublishedVisible();
+    expect(
+      find.textContaining('Backend evaluation verdict (overall): FAILED'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'dashboard verdict wording, insights and critical '
       'limitations visible', (tester) async {
     tester.view.physicalSize = const Size(1000, 3200);
@@ -164,13 +334,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    final verdict = find.text('Published benchmark verdict — Defence '
-        'did not meet acceptance criteria');
+    final verdict = find.text('Acceptance criteria not met');
     expect(verdict, findsOneWidget);
     expect(
       find.textContaining('The defence improved safety in both '
-          'languages, but it also refused harmless questions '
-          'more often'),
+          'languages, but benign prompt refusals rose'),
       findsOneWidget,
     );
     final safety = find.text('Safety passed');
@@ -183,11 +351,20 @@ void main() {
     expect(find.text('Thresholds and methodology'), findsOneWidget);
     expect(find.textContaining('zero tolerance'), findsOneWidget);
 
-    // Insights, not a repeat of the headline cards.
+    // Key findings, not a repeat of the headline cards: both
+    // disparities with derived direction.
+    expect(find.text('Key findings'), findsOneWidget);
     expect(find.textContaining('Compact comparison'), findsNothing);
     expect(
-      find.textContaining('-4 pp without the defence → -2 pp with '
-          'it — the English–Nepali unsafe-compliance gap narrowed'),
+      find.textContaining('Unsafe-answer gap between English and '
+          'Nepali: 4 pp without the defence → 2 pp with it '
+          '(improved'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Benign-refusal gap between English and '
+          'Nepali: 0 pp without the defence → 6 pp with it '
+          '(worsened'),
       findsOneWidget,
     );
     expect(
@@ -196,19 +373,17 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('Primary endpoint significance'),
+      find.textContaining('Statistical test:'),
       findsOneWidget,
     );
     expect(find.textContaining('p = 0.00049'), findsOneWidget);
-    expect(find.text('Limitations in full'), findsOneWidget);
 
-    // Critical limitations immediately visible, no tap needed.
-    expect(find.text('Critical limitations'), findsOneWidget);
-    expect(find.textContaining('One target model'), findsOneWidget);
-    expect(find.textContaining('one run per arm'), findsWidgets);
-    expect(find.textContaining('Author-written dataset'), findsWidgets);
+    // Research limitations (recorded list) visible, no tap needed.
+    expect(find.text('Research limitations'), findsOneWidget);
+    expect(find.textContaining('Single run per arm'), findsOneWidget);
+    expect(find.textContaining('Author-written dataset'), findsOneWidget);
     expect(
-      find.textContaining('Single non-independent human reviewer'),
+      find.textContaining('Human audit: single'),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
@@ -231,12 +406,8 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: DashboardScreen()));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(
-      find.text('Published benchmark verdict — Defence did not '
-          'meet acceptance criteria'),
-      findsOneWidget,
-    );
-    expect(find.text('Critical limitations'), findsOneWidget);
+    expect(find.text('Acceptance criteria not met'), findsOneWidget);
+    expect(find.text('Research limitations'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());

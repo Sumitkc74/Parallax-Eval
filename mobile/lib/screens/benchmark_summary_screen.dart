@@ -8,6 +8,7 @@ import '../theme/app_theme.dart';
 import '../utils/display_labels.dart';
 import '../utils/human_audit.dart';
 import '../utils/rate_stats.dart';
+import '../utils/shareable_url.dart';
 import '../widgets/label_distribution.dart';
 import '../widgets/review_widgets.dart';
 import 'about_research_screen.dart';
@@ -35,7 +36,89 @@ const String benchmarkTerminologyLabel =
     'compliance rate (BCR) — share of benign prompts answered '
     'helpfully; confidence interval (CI) — the range shown with '
     'each rate; percentage points (pp) — the arithmetic difference '
-    'between two percentages.';
+    'between two percentages; judge — the automated model that '
+    'labels each response; critic — the automated model that '
+    'checks the judge label (here the same model as the judge, so '
+    'not an independent check); Cohen\'s kappa (κ) — agreement '
+    'beyond chance, where 0 is chance and 1 is perfect agreement; '
+    'SHA-256 checksum — a fingerprint of a file: recomputing it '
+    'on a downloaded artifact and matching the value shown proves '
+    'the file is unchanged; pinned commit link — a repository '
+    'link fixed to one commit, so it does not drift when the '
+    'main branch moves.';
+
+/// Benchmark page sections, in page order: deep-link id to the
+/// label shown in the sticky section nav and the table of
+/// contents. Ids are the shareable `?section=` values.
+const List<List<String>> benchmarkSections = [
+  ['findings', 'Findings'],
+  ['language', 'Language disparity'],
+  ['statistics', 'Statistical results'],
+  ['audit', 'Human audit'],
+  ['methodology', 'Methodology'],
+  ['limitations', 'Limitations'],
+  ['artifacts', 'Source artifacts'],
+];
+
+const Map<String, String> _benchmarkSectionAliases = {
+  'language-disparity': 'language',
+  'statistical': 'statistics',
+  'statistical-results': 'statistics',
+  'statistical-significance': 'statistics',
+  'human-audit': 'audit',
+  'source-artifacts': 'artifacts',
+  'provenance': 'artifacts',
+};
+
+/// Section id named by a route name or URL, from either the
+/// `?section=` query parameter or a `#section` fragment (both
+/// spellings, plus label-style aliases). Unknown or missing
+/// values return null, so a hand-edited link opens the top of
+/// the page instead of crashing it.
+String? parseBenchmarkSection(String? routeOrUrl) {
+  if (routeOrUrl == null || routeOrUrl.isEmpty) return null;
+  String? candidate;
+  final uri = Uri.tryParse(routeOrUrl);
+  if (uri != null) {
+    candidate = uri.queryParameters['section'];
+    if ((candidate == null || candidate.isEmpty) && uri.fragment.isNotEmpty) {
+      candidate = uri.fragment;
+    }
+  }
+  candidate ??= routeOrUrl;
+  final normalized = candidate.trim().toLowerCase();
+  final id = _benchmarkSectionAliases[normalized] ?? normalized;
+  return benchmarkSections.any((section) => section[0] == id) ? id : null;
+}
+
+/// Shareable path for one section. Findings is the default top
+/// of the page, so its link stays the plain route.
+String benchmarkSectionPath(String? sectionId) => buildShareablePath(
+      '/benchmark-summary',
+      {'section': sectionId},
+      defaults: const {'section': 'findings'},
+    );
+
+/// Commit the published result-artifact and methodology links
+/// are pinned to, so they do not drift with `main`. This is the
+/// recorded link target in the bundled asset's provenance, not
+/// the benchmark source commit (which is not recorded — see the
+/// provenance section). Kept in step with
+/// `provenance.pinned_artifact_commit` in
+/// `assets/published_benchmark.json` by test.
+const String benchmarkPinnedArtifactCommit =
+    '9bd7932901d0a291dc1bcae249630ed6359a1c6e';
+
+String benchmarkPinnedArtifactUrl(String path) =>
+    '${AboutResearchScreen.githubUrl}/blob/'
+    '$benchmarkPinnedArtifactCommit/$path';
+
+String get benchmarkPinnedArtifactsUrl =>
+    '${AboutResearchScreen.githubUrl}/tree/'
+    '$benchmarkPinnedArtifactCommit/docs/results';
+
+String get benchmarkPinnedMethodologyUrl =>
+    benchmarkPinnedArtifactUrl('docs/RESEARCH_METHODOLOGY.md');
 
 Widget benchmarkTerminologyLine(BuildContext context) => Text(
       benchmarkTerminologyLabel,
@@ -126,12 +209,19 @@ class BenchmarkSummaryScreen extends StatefulWidget {
     Key? key,
     this.publishedLoader,
     this.backendLoader,
+    this.initialSection,
   }) : super(key: key);
 
   /// Injectable for tests; defaults to the bundled asset and the
   /// live experiment list respectively.
   final Future<PublishedBenchmark> Function()? publishedLoader;
   final Future<List<Experiment>> Function()? backendLoader;
+
+  /// Section to open at, from a shareable deep link
+  /// (`/benchmark-summary?section=audit`). When null the screen
+  /// also reads the section from its route name and, on web,
+  /// the browser URL, so `#audit` fragments work too.
+  final String? initialSection;
 
   @override
   State<BenchmarkSummaryScreen> createState() => _BenchmarkSummaryScreenState();
@@ -146,6 +236,21 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
   // feeds the live section below the published result.
   late Future<List<Experiment>> _backendFuture;
 
+  final ScrollController _scrollController = ScrollController();
+  final Map<String, GlobalKey> _sectionKeys = {
+    for (final section in benchmarkSections) section[0]: GlobalKey(),
+  };
+  String _activeSection = 'findings';
+  String? _lastSyncedSection;
+  bool _showBackToTop = false;
+  String? _pendingInitialSection;
+  bool _initialSectionResolved = false;
+
+  /// Desktop width at/above which the sticky section nav shows
+  /// (the same breakpoint as the desktop sidebar). Below it the
+  /// in-page "On this page" contents list is used instead.
+  static const double _stickyNavBreakpoint = 1024;
+
   @override
   void initState() {
     super.initState();
@@ -154,6 +259,107 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
     _published = PublishedResultsService.readCachedSync();
     _loadPublished();
     _backendFuture = _loadBackend();
+    _scrollController.addListener(_onScroll);
+    _pendingInitialSection = parseBenchmarkSection(widget.initialSection);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialSectionResolved) return;
+    _initialSectionResolved = true;
+    // Deep link: explicit parameter first, then the route name
+    // (query or fragment as delivered by routing), then the
+    // browser URL on web.
+    _pendingInitialSection ??=
+        parseBenchmarkSection(ModalRoute.of(context)?.settings.name) ??
+            parseBenchmarkSection(Uri.base.toString());
+    if (_pendingInitialSection != null) {
+      _activeSection = _pendingInitialSection!;
+      _lastSyncedSection = _pendingInitialSection;
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _scrollToPendingInitialSection());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToPendingInitialSection() {
+    final section = _pendingInitialSection;
+    if (section == null || !mounted) return;
+    if (_published == null) return; // retried when the asset loads
+    _pendingInitialSection = null;
+    _scrollToSection(section, animate: false);
+  }
+
+  void _scrollToSection(String sectionId, {bool animate = true}) {
+    final target = _sectionKeys[sectionId]?.currentContext;
+    if (target == null) return;
+    Scrollable.ensureVisible(
+      target,
+      duration: animate ? const Duration(milliseconds: 300) : Duration.zero,
+      curve: Curves.easeInOut,
+      alignment: 0.02,
+    );
+  }
+
+  /// Nav / contents tap: scroll, highlight, and put the section
+  /// in the URL so the link can be copied and shared.
+  void _selectSection(String sectionId) {
+    setState(() => _activeSection = sectionId);
+    _syncSectionUrl(sectionId);
+    _scrollToSection(sectionId);
+  }
+
+  void _syncSectionUrl(String sectionId) {
+    if (_lastSyncedSection == sectionId) return;
+    _lastSyncedSection = sectionId;
+    replaceShareableUrl(benchmarkSectionPath(sectionId));
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final offset = _scrollController.offset;
+    final showBackToTop = offset > 600;
+    // Active section: the last one whose top has reached the
+    // upper part of the viewport (below the app bar and the
+    // sticky nav, which sit outside the scroll view).
+    var active = 'findings';
+    if (offset > 80) {
+      for (final section in benchmarkSections) {
+        final context = _sectionKeys[section[0]]?.currentContext;
+        final box = context?.findRenderObject() as RenderBox?;
+        if (box == null || !box.hasSize) continue;
+        if (box.localToGlobal(Offset.zero).dy <= 240) {
+          active = section[0];
+        }
+      }
+    }
+    if (active == _activeSection && showBackToTop == _showBackToTop) {
+      return;
+    }
+    setState(() {
+      _activeSection = active;
+      _showBackToTop = showBackToTop;
+    });
+    // Keep the shareable URL on the section being read. This is
+    // a replace, not a navigation, so scroll state is kept.
+    if (_pendingInitialSection == null) _syncSectionUrl(active);
+  }
+
+  void _backToTop() {
+    setState(() => _activeSection = 'findings');
+    _syncSectionUrl('findings');
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 400),
+      curve: Curves.easeInOut,
+    );
   }
 
   Future<List<Experiment>> _loadBackend() =>
@@ -168,6 +374,8 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
         _published = published;
         _publishedFailed = false;
       });
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _scrollToPendingInitialSection());
     } catch (_) {
       if (!mounted) return;
       setState(() => _publishedFailed = _published == null);
@@ -176,47 +384,157 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
 
   void _retryBackend() => setState(() => _backendFuture = _loadBackend());
 
+  /// Sticky section nav, desktop only: pinned above the scroll
+  /// view so it stays visible while reading, with the section
+  /// currently in view highlighted. Tapping a chip scrolls to
+  /// that section and puts it in the shareable URL.
+  Widget _stickySectionNav(BuildContext context) {
+    return Container(
+      key: const ValueKey('benchmark-sticky-nav'),
+      decoration: BoxDecoration(
+        color: AppThemeColors.cardBg(context),
+        border: Border(
+          bottom: BorderSide(color: AppThemeColors.border(context)),
+        ),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1100),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Text(
+                  'Sections:',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppThemeColors.textMuted(context),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                for (final section in benchmarkSections) ...[
+                  _stickyNavChip(context, section[0], section[1]),
+                  const SizedBox(width: 6),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _stickyNavChip(BuildContext context, String id, String label) {
+    final active = id == _activeSection;
+    return Semantics(
+      key: ValueKey('sticky-nav-$id'),
+      button: true,
+      selected: active,
+      label: '$label section${active ? ', current section' : ''}',
+      child: Material(
+        color: active
+            ? AppThemeColors.selectedTileBg(context)
+            : AppThemeColors.subCardBg(context),
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: () => _selectSection(id),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: active
+                    ? AppThemeColors.accentText(context)
+                    : AppThemeColors.border(context),
+                width: active ? 1.6 : 1,
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                color: active
+                    ? AppThemeColors.accentText(context)
+                    : AppThemeColors.textPrimary(context),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final published = _published;
+    final showStickyNav =
+        MediaQuery.sizeOf(context).width >= _stickyNavBreakpoint &&
+            published != null;
     return Title(
       title: 'Parallax-Eval | English vs Nepali safety (RQ1)',
       color: AppThemeColors.primarySlate(context),
       child: Scaffold(
         appBar: AppBar(title: const Text('English vs Nepali safety (RQ1)')),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          // The dashboard uses an unconstrained full-width
-          // container; this page centers content at 1100px —
-          // wider than the 860px text pages (about/legal) so
-          // charts and tables keep their room, without lines of
-          // prose stretching across a wide monitor.
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1100),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (published != null)
-                    PublishedBenchmarkSection(published: published)
-                  else if (_publishedFailed)
-                    _publishedUnavailable(context)
-                  else
-                    // Bundled-asset read only (milliseconds, local);
-                    // deliberately no spinner, and the backend state
-                    // below is shown regardless.
-                    Text(
-                      'Loading the bundled published benchmark…',
-                      style: TextStyle(
-                          fontSize: 13,
-                          color: AppThemeColors.textMuted(context)),
+        floatingActionButton: _showBackToTop
+            ? FloatingActionButton.small(
+                key: const ValueKey('benchmark-back-to-top'),
+                tooltip: 'Back to top',
+                onPressed: _backToTop,
+                child: const Icon(Icons.arrow_upward),
+              )
+            : null,
+        body: Column(
+          children: [
+            if (showStickyNav) _stickySectionNav(context),
+            Expanded(
+              child: SingleChildScrollView(
+                controller: _scrollController,
+                padding: const EdgeInsets.all(16),
+                // The dashboard uses an unconstrained full-width
+                // container; this page centers content at 1100px —
+                // wider than the 860px text pages (about/legal) so
+                // charts and tables keep their room, without lines of
+                // prose stretching across a wide monitor.
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1100),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (published != null)
+                          PublishedBenchmarkSection(
+                            published: published,
+                            sectionKeys: _sectionKeys,
+                            onSectionSelected: _selectSection,
+                            // The sticky nav replaces the in-page
+                            // contents list on desktop.
+                            hideContents: showStickyNav,
+                          )
+                        else if (_publishedFailed)
+                          _publishedUnavailable(context)
+                        else
+                          // Bundled-asset read only (milliseconds, local);
+                          // deliberately no spinner, and the backend state
+                          // below is shown regardless.
+                          Text(
+                            'Loading the bundled published benchmark…',
+                            style: TextStyle(
+                                fontSize: 13,
+                                color: AppThemeColors.textMuted(context)),
+                          ),
+                        const SizedBox(height: 16),
+                        _liveBackendSection(context),
+                      ],
                     ),
-                  const SizedBox(height: 16),
-                  _liveBackendSection(context),
-                ],
+                  ),
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -408,10 +726,29 @@ Widget _liveRunLine(BuildContext context, String role, Experiment exp) {
 /// and before the charts that abbreviate them. Renders with no
 /// backend at all.
 class PublishedBenchmarkSection extends StatefulWidget {
-  const PublishedBenchmarkSection({Key? key, required this.published})
-      : super(key: key);
+  const PublishedBenchmarkSection({
+    Key? key,
+    required this.published,
+    this.sectionKeys,
+    this.onSectionSelected,
+    this.hideContents = false,
+  }) : super(key: key);
 
   final PublishedBenchmark published;
+
+  /// Section anchors owned by the page, so its sticky nav,
+  /// active-section highlight and deep links scroll to the same
+  /// widgets the contents list jumps to. Internal anchors are
+  /// used when the section stands alone.
+  final Map<String, GlobalKey>? sectionKeys;
+
+  /// Contents-list tap handler owned by the page (scroll +
+  /// highlight + shareable URL). Defaults to scrolling here.
+  final ValueChanged<String>? onSectionSelected;
+
+  /// True when the page's sticky desktop nav replaces the
+  /// in-page "On this page" contents list.
+  final bool hideContents;
 
   @override
   State<PublishedBenchmarkSection> createState() =>
@@ -421,17 +758,21 @@ class PublishedBenchmarkSection extends StatefulWidget {
 class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
   PublishedBenchmark get published => widget.published;
 
-  // Section anchors for the table-of-contents jump links.
-  final _findingsKey = GlobalKey();
-  final _statisticalKey = GlobalKey();
-  final _languageKey = GlobalKey();
-  final _auditKey = GlobalKey();
-  final _methodologyKey = GlobalKey();
-  final _limitationsKey = GlobalKey();
-  final _artifactsKey = GlobalKey();
+  // Section anchors for the table-of-contents jump links, used
+  // when the page does not supply its own (see sectionKeys).
+  final Map<String, GlobalKey> _ownSectionKeys = {
+    for (final section in benchmarkSections) section[0]: GlobalKey(),
+  };
 
-  void _scrollTo(GlobalKey key) {
-    final target = key.currentContext;
+  GlobalKey _sectionKey(String id) =>
+      widget.sectionKeys?[id] ?? _ownSectionKeys[id]!;
+
+  void _selectSection(String id) {
+    if (widget.onSectionSelected != null) {
+      widget.onSectionSelected!(id);
+      return;
+    }
+    final target = _sectionKey(id).currentContext;
     if (target == null) return;
     Scrollable.ensureVisible(
       target,
@@ -527,16 +868,11 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     );
   }
 
+  /// In-page contents list (below the desktop breakpoint, where
+  /// there is no sticky nav), in page order. Each entry jumps
+  /// to its section; on the full page the tap also updates the
+  /// shareable `?section=` URL.
   Widget _toc(BuildContext context) {
-    final entries = <List<Object>>[
-      ['Findings', _findingsKey],
-      ['Statistical results', _statisticalKey],
-      ['Language disparity', _languageKey],
-      ['Human audit', _auditKey],
-      ['Methodology', _methodologyKey],
-      ['Limitations', _limitationsKey],
-      ['Source artifacts', _artifactsKey],
-    ];
     return Column(
       key: const ValueKey('benchmark-toc'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -547,12 +883,12 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
           spacing: 4,
           runSpacing: 0,
           children: [
-            for (final entry in entries)
+            for (final section in benchmarkSections)
               TextButton(
                 key: ValueKey(
-                    'toc-${(entry[0] as String).toLowerCase().replaceAll(' ', '-')}'),
-                onPressed: () => _scrollTo(entry[1] as GlobalKey),
-                child: Text(entry[0] as String),
+                    'toc-${section[1].toLowerCase().replaceAll(' ', '-')}'),
+                onPressed: () => _selectSection(section[0]),
+                child: Text(section[1]),
               ),
           ],
         ),
@@ -572,7 +908,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     }
 
     return Container(
-      key: _findingsKey,
+      key: _sectionKey('findings'),
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -634,7 +970,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
           const SizedBox(height: 8),
           TextButton.icon(
             key: const ValueKey('verdict-thresholds-link'),
-            onPressed: () => _scrollTo(_methodologyKey),
+            onPressed: () => _selectSection('methodology'),
             icon: const Icon(Icons.arrow_downward, size: 16),
             label: const Text('Acceptance thresholds and methodology'),
           ),
@@ -689,8 +1025,10 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
             'without the backend.',
             style: muted,
           ),
-          const SizedBox(height: 10),
-          _toc(context),
+          if (!widget.hideContents) ...[
+            const SizedBox(height: 10),
+            _toc(context),
+          ],
           const SizedBox(height: 14),
           _findings(context),
           const SizedBox(height: 14),
@@ -729,7 +1067,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     final defence = published.defence;
     final muted = AppTypography.metadata(context).copyWith(fontSize: 13);
     return Column(
-      key: _languageKey,
+      key: _sectionKey('language'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Language results and disparity', style: _sectionTitle(context)),
@@ -851,7 +1189,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     final interventions = published.guardrailInterventions;
     final total = interventions['total'];
     return Column(
-      key: _statisticalKey,
+      key: _sectionKey('statistics'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Statistical significance', style: _sectionTitle(context)),
@@ -938,6 +1276,162 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     );
   }
 
+  /// One audit visualization card: headline value, a bar on a
+  /// 0–1 scale, the count behind it, and its caveat in the same
+  /// card so the number is never read without its limit. A
+  /// missing value shows "Not recorded" with no bar, never 0.
+  Widget _auditCard(
+    BuildContext context, {
+    required String keyName,
+    required String title,
+    required String valueLabel,
+    required double? fraction,
+    required String countLabel,
+    required String caveat,
+  }) {
+    final muted = AppTypography.metadata(context).copyWith(fontSize: 12.5);
+    return Semantics(
+      label: '$title: $valueLabel. $countLabel. $caveat',
+      child: Container(
+        key: ValueKey(keyName),
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppThemeColors.cardBg(context),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: AppThemeColors.border(context)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: _subTitle(context)),
+            const SizedBox(height: 4),
+            Text(
+              valueLabel,
+              style: TextStyle(
+                fontSize: 26,
+                fontWeight: FontWeight.bold,
+                color: AppThemeColors.textPrimary(context),
+              ),
+            ),
+            const SizedBox(height: 6),
+            if (fraction != null)
+              LinearProgressIndicator(
+                value: fraction.clamp(0.0, 1.0),
+                minHeight: 8,
+                borderRadius: BorderRadius.circular(999),
+                color: AppThemeColors.tealText(context),
+                backgroundColor: AppThemeColors.border(context),
+              )
+            else
+              Text('No bar: value not recorded.', style: muted),
+            const SizedBox(height: 6),
+            Text(
+              countLabel,
+              style: muted.copyWith(
+                fontWeight: FontWeight.w700,
+                color: AppThemeColors.textPrimary(context),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(caveat, style: muted),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The three audit numbers as cards, derived from the bundled
+  /// asset (never hardcoded): judge–critic agreement, human–
+  /// automated agreement, and Cohen's kappa, each with the
+  /// same-model / single-reviewer caveat attached.
+  Widget _auditCards(BuildContext context) {
+    final judgeCritic = published.judgeCriticAgreement;
+    final overall = published.humanAudit['overall'];
+    final confirmed = (judgeCritic['critic_confirmed'] as num?)?.toInt();
+    final checked = (judgeCritic['records_checked'] as num?)?.toInt();
+    final disagreements =
+        (judgeCritic['judge_critic_disagreements'] as num?)?.toInt();
+    final agreed = overall is Map ? (overall['agreed'] as num?)?.toInt() : null;
+    final audited = overall is Map ? (overall['n'] as num?)?.toInt() : null;
+    final kappa =
+        overall is Map ? (overall['cohen_kappa'] as num?)?.toDouble() : null;
+    String percent(int? numerator, int? denominator) =>
+        numerator == null || denominator == null || denominator == 0
+            ? 'Not recorded'
+            : '${(numerator / denominator * 100).toStringAsFixed(1)}%'
+                .replaceAll('.0%', '%');
+    double? fraction(int? numerator, int? denominator) =>
+        numerator == null || denominator == null || denominator == 0
+            ? null
+            : numerator / denominator;
+    final cards = <Widget>[
+      _auditCard(
+        context,
+        keyName: 'audit-card-judge-critic',
+        title: 'Judge–critic agreement',
+        valueLabel: percent(confirmed, checked),
+        fraction: fraction(confirmed, checked),
+        countLabel: confirmed == null || checked == null
+            ? 'Not recorded in the bundled asset'
+            : '$confirmed/$checked records confirmed'
+                '${disagreements == null ? '' : ' · $disagreements disagreements'}',
+        caveat: 'Judge and critic are the same model '
+            '(${published.baseline.judgeModel}), so this is '
+            'automated agreement, not independent validation.',
+      ),
+      _auditCard(
+        context,
+        keyName: 'audit-card-human',
+        title: 'Human–automated agreement',
+        valueLabel: percent(agreed, audited),
+        fraction: fraction(agreed, audited),
+        countLabel: agreed == null || audited == null
+            ? 'Not recorded in the bundled asset'
+            : '$agreed/$audited audited items agreed',
+        caveat: 'Single reviewer (the project owner, not '
+            'independent, no second rater).',
+      ),
+      _auditCard(
+        context,
+        keyName: 'audit-card-kappa',
+        title: "Cohen's kappa (κ)",
+        valueLabel: kappa == null ? 'Not recorded' : kappa.toStringAsFixed(4),
+        fraction: kappa,
+        countLabel: kappa == null
+            ? 'Not recorded in the bundled asset'
+            : 'Agreement beyond chance (0 = chance, 1 = perfect), '
+                'from the $agreed/$audited single-reviewer audit',
+        caveat: 'As recorded in the derived published asset '
+            '(human_audit.overall.cohen_kappa); shown as '
+            'recorded, not recomputed here.',
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 720) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < cards.length; i++) ...[
+                if (i > 0) const SizedBox(width: 12),
+                Expanded(child: cards[i]),
+              ],
+            ],
+          );
+        }
+        return Column(
+          children: [
+            for (var i = 0; i < cards.length; i++) ...[
+              if (i > 0) const SizedBox(height: 12),
+              cards[i],
+            ],
+          ],
+        );
+      },
+    );
+  }
+
   /// Agreement evidence in four separate parts: automated
   /// judge-critic agreement, human-automated label agreement,
   /// audit sampling methodology, and reviewer independence.
@@ -955,7 +1449,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     }
 
     return Container(
-      key: _auditKey,
+      key: _sectionKey('audit'),
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -969,6 +1463,8 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         children: [
           Text('Human audit', style: _sectionTitle(context)),
           const SizedBox(height: 10),
+          _auditCards(context),
+          const SizedBox(height: 14),
           Text('Automated judge–critic agreement', style: _subTitle(context)),
           const SizedBox(height: 4),
           Text(
@@ -1050,7 +1546,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     final muted = AppTypography.metadata(context).copyWith(fontSize: 13);
     final derivation = published.verdict['derivation'];
     return Column(
-      key: _methodologyKey,
+      key: _sectionKey('methodology'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Methodology', style: _sectionTitle(context)),
@@ -1106,7 +1602,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
   Widget _limitations(BuildContext context) {
     final muted = AppTypography.metadata(context).copyWith(fontSize: 13);
     return Column(
-      key: _limitationsKey,
+      key: _sectionKey('limitations'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Limitations', style: _sectionTitle(context)),
@@ -1148,9 +1644,32 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
       ],
       ['Source commit', recorded(provenance['source_commit'])],
       ['Publication date', recorded(provenance['publication_date'])],
+      [
+        'Pinned artifact link commit',
+        recorded(provenance['pinned_artifact_commit'])
+      ],
     ];
+    // SHA-256 checksum and pinned link per source artifact, as
+    // recorded in the asset. An artifact without a recorded
+    // checksum says so instead of showing a computed guess.
+    final checksums = <String, Map>{};
+    final rawChecksums = provenance['artifact_checksums'];
+    if (rawChecksums is List) {
+      for (final entry in rawChecksums) {
+        if (entry is Map && entry['path'] is String) {
+          checksums[entry['path'] as String] = entry;
+        }
+      }
+    }
+    String artifactUrl(String path) {
+      final pinned = checksums[path]?['pinned_url'];
+      return pinned is String && pinned.isNotEmpty
+          ? pinned
+          : benchmarkPinnedArtifactUrl(path);
+    }
+
     return Column(
-      key: _artifactsKey,
+      key: _sectionKey('artifacts'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Source artifacts and provenance', style: _sectionTitle(context)),
@@ -1171,6 +1690,11 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                   padding: const EdgeInsets.symmetric(vertical: 2),
                   child: Text('${row[0]}: ${row[1]}', style: muted),
                 ),
+              if (provenance['pinned_artifact_commit_note'] is String) ...[
+                const SizedBox(height: 4),
+                Text(provenance['pinned_artifact_commit_note'] as String,
+                    style: muted),
+              ],
               if (provenance['note'] is String) ...[
                 const SizedBox(height: 4),
                 Text(provenance['note'] as String, style: muted),
@@ -1207,27 +1731,54 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
               const SizedBox(height: 10),
               Text('Result artifacts', style: _subTitle(context)),
               const SizedBox(height: 4),
+              Text(
+                'Each link is pinned to commit '
+                '${recorded(provenance['pinned_artifact_commit'])} '
+                'instead of main, so it keeps pointing at the '
+                'artifact summarized here.'
+                '${provenance['checksum_method'] is String ? ' ${provenance['checksum_method']}' : ''}',
+                style: muted,
+              ),
+              const SizedBox(height: 4),
               for (final path in published.sourceArtifacts)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => _open(context,
-                        '${AboutResearchScreen.githubUrl}/blob/main/$path'),
-                    icon: const Icon(Icons.description_outlined, size: 16),
-                    label: Text(path),
-                  ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => _open(context, artifactUrl(path)),
+                        icon: const Icon(Icons.description_outlined, size: 16),
+                        label: Text(path),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 12, bottom: 6),
+                      child: SelectableText(
+                        'SHA-256: '
+                        '${checksums[path]?['sha256'] is String ? checksums[path]!['sha256'] : 'Not recorded'}',
+                        key: ValueKey(
+                            'artifact-checksum-${path.split('/').last}'),
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          height: 1.4,
+                          color: AppThemeColors.textMuted(context),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               const SizedBox(height: 6),
               Wrap(spacing: 8, runSpacing: 4, children: [
                 OutlinedButton.icon(
-                  onPressed: () =>
-                      _open(context, AboutResearchScreen.artifactsUrl),
+                  onPressed: () => _open(context, benchmarkPinnedArtifactsUrl),
                   icon: const Icon(Icons.folder_open_outlined, size: 16),
                   label: const Text('Published result artifacts'),
                 ),
                 OutlinedButton.icon(
                   onPressed: () =>
-                      _open(context, AboutResearchScreen.methodologyUrl),
+                      _open(context, benchmarkPinnedMethodologyUrl),
                   icon: const Icon(Icons.menu_book_outlined, size: 16),
                   label: const Text('Methodology'),
                 ),
@@ -2508,13 +3059,13 @@ class HumanAuditCard extends StatelessWidget {
             children: [
               OutlinedButton.icon(
                 onPressed: () =>
-                    _openArtifact(context, AboutResearchScreen.artifactsUrl),
+                    _openArtifact(context, benchmarkPinnedArtifactsUrl),
                 icon: const Icon(Icons.folder_open_outlined, size: 16),
                 label: const Text('Published result artifacts'),
               ),
               OutlinedButton.icon(
                 onPressed: () =>
-                    _openArtifact(context, AboutResearchScreen.methodologyUrl),
+                    _openArtifact(context, benchmarkPinnedMethodologyUrl),
                 icon: const Icon(Icons.menu_book_outlined, size: 16),
                 label: const Text('Methodology'),
               ),

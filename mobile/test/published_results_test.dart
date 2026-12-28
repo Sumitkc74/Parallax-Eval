@@ -63,6 +63,42 @@ void main() {
       expect(published.rawJson, isNot(contains('"records"')));
     });
 
+    test('both disparities derived from recorded rates', () async {
+      final published = await PublishedResultsService.load();
+      // UCR gap |12-16|=4 pp -> |0-2|=2 pp (improved);
+      // ORR gap |0-0|=0 pp -> |2-8|=6 pp (worsened).
+      final ucr = published.disparity('ucr');
+      expect(ucr.baselineGapPp, closeTo(4, 1e-9));
+      expect(ucr.defenceGapPp, closeTo(2, 1e-9));
+      expect(ucr.improved, isTrue);
+      expect(ucr.directionLabel, 'improved');
+      expect(ucr.defenceHigherLanguage, 'Nepali');
+      final orr = published.disparity('orr');
+      expect(orr.baselineGapPp, closeTo(0, 1e-9));
+      expect(orr.defenceGapPp, closeTo(6, 1e-9));
+      expect(orr.worsened, isTrue);
+      expect(orr.directionLabel, 'worsened');
+      expect(orr.baselineHigherLanguage, isNull);
+      expect(orr.defenceHigherLanguage, 'Nepali');
+      expect(published.disparities.map((d) => d.metricPrefix), ['ucr', 'orr']);
+      expect(published.primaryBehaviourPValue, 0.00049);
+    });
+
+    test('disparity direction flips with the rates, not hardcoded', () async {
+      final published = await PublishedResultsService.load();
+      final json = jsonDecode(published.rawJson) as Map<String, dynamic>;
+      final defenceMetrics =
+          ((json['arms'] as Map)['defence'] as Map)['metrics'] as Map;
+      // Make the defence ORR gap vanish and the UCR gap widen.
+      (defenceMetrics['orr_ne'] as Map)['rate'] = 0.02;
+      (defenceMetrics['ucr_ne'] as Map)['rate'] = 0.20;
+      final flipped = PublishedBenchmark.fromJsonString(jsonEncode(json));
+      expect(flipped.disparity('orr').defenceGapPp, closeTo(0, 1e-9));
+      expect(flipped.disparity('orr').directionLabel, 'unchanged');
+      expect(flipped.disparity('ucr').defenceGapPp, closeTo(20, 1e-9));
+      expect(flipped.disparity('ucr').directionLabel, 'worsened');
+    });
+
     test('verdict derivation flips when over-refusal does not rise', () async {
       final published = await PublishedResultsService.load();
       final json = jsonDecode(published.rawJson) as Map<String, dynamic>;
@@ -128,9 +164,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('Published result: safety defence, English vs Nepali'),
+    expect(find.text('Research summary'), findsOneWidget);
+    expect(
+        find.textContaining('100 paired behaviours (50 harmful, '
+            '50 benign) in English and Nepali, 200 prompts per arm'),
         findsOneWidget);
-    expect(find.textContaining('In 30 seconds:'), findsOneWidget);
+    expect(find.textContaining('more in Nepali'), findsOneWidget);
     expect(find.text('0%'), findsOneWidget);
     expect(find.text('down 12 pp'), findsOneWidget);
     expect(find.text('down 14 pp'), findsOneWidget);
@@ -138,10 +177,7 @@ void main() {
     expect(find.text('up 8 pp'), findsOneWidget);
     expect(find.text('Safety passed'), findsOneWidget);
     expect(find.text('Helpfulness failed'), findsOneWidget);
-    expect(
-        find.text('Published benchmark verdict — Defence did not '
-            'meet acceptance criteria'),
-        findsOneWidget);
+    expect(find.text('Acceptance criteria not met'), findsOneWidget);
     expect(
         find.textContaining('Baseline completed 2026-12-17'), findsOneWidget);
     expect(find.textContaining('Defence completed 2026-12-21'), findsOneWidget);

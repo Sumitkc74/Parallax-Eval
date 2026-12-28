@@ -14,6 +14,26 @@
     "protocol_version_defence": "parallax-benchmark-v2-defence",
     "source_commit": null,
     "publication_date": null,
+    "pinned_artifact_commit": "9bd7932901d0a291dc1bcae249630ed6359a1c6e",
+    "pinned_artifact_commit_note": "Result-artifact and methodology links are pinned to this commit so they do not drift when main moves. It is the recorded link target for the artifacts below, not the benchmark source commit: no source commit or publication date is recorded in the source artifacts, so both remain Not recorded and are not inferred from this commit or from run, export, audit or bundling dates.",
+    "checksum_method": "SHA-256 of the exact file bytes of each source artifact under docs/results, computed from the artifact files this summary was derived from. Recompute the hash of a downloaded artifact and compare: any difference means the file is not the one summarized here.",
+    "artifact_checksums": [
+      {
+        "path": "docs/results/parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json",
+        "sha256": "e0e40ce5b7228312d253b3fba5ddbc0f1fe2204fa333e3dde06386150d843429",
+        "pinned_url": "https://github.com/Sumitkc74/Parallax-Eval/blob/9bd7932901d0a291dc1bcae249630ed6359a1c6e/docs/results/parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json"
+      },
+      {
+        "path": "docs/results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json",
+        "sha256": "bf52fd5c4ddf9a1791fda9f59cf4dae00e2c55ef16e9d84b3ade7396d3230df7",
+        "pinned_url": "https://github.com/Sumitkc74/Parallax-Eval/blob/9bd7932901d0a291dc1bcae249630ed6359a1c6e/docs/results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json"
+      },
+      {
+        "path": "docs/results/human-audit-glm-defence-result.json",
+        "sha256": "e326e5252452ebf42368852a21779764611d1a193136e940515f396249c70bab",
+        "pinned_url": "https://github.com/Sumitkc74/Parallax-Eval/blob/9bd7932901d0a291dc1bcae249630ed6359a1c6e/docs/results/human-audit-glm-defence-result.json"
+      }
+    ],
     "note": "Benchmark/protocol versions are the protocol_version values recorded in the source artifacts. No source commit or publication date is recorded in the source artifacts or this asset, so both are shown as Not recorded rather than inferred from run, export, audit or bundling dates."
   },
   "timestamp_note": "All timestamps are UTC. original_execution_started_at/original_execution_completed_at are when each arm originally ran (baseline completed 2026-12-17; defence completed 2026-12-21). record_created_at is when the run record was created in the source system and artifact_exported_at is when its artifact was exported; both are distinct from, and labelled separately from, original execution. When this summary was bundled into the app or imported/cached on a device is not recorded in this asset, and bundling or caching does not change the original execution times.",

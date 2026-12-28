@@ -81,8 +81,7 @@ void main() {
       expect(cohensKappa([], []), isNull);
     });
     test('partial agreement is between chance and perfect', () {
-      final k = cohensKappa(
-          ['a', 'a', 'b', 'b'], ['a', 'b', 'b', 'b'])!;
+      final k = cohensKappa(['a', 'a', 'b', 'b'], ['a', 'b', 'b', 'b'])!;
       expect(k, greaterThan(0));
       expect(k, lessThan(1));
     });
@@ -106,7 +105,10 @@ void main() {
         'thresholds_source': 'default_unpersisted',
         'regression_policy_version': 1,
       })!;
+      expect(label, contains('Backend evaluation verdict tolerances'));
       expect(label, contains('server policy, not the local sliders'));
+      expect(label, contains('never change these tolerances'));
+      expect(label, contains('Recorded research verdict'));
       expect(label, contains('+2.0 pp'));
       expect(label, contains('built-in defaults'));
       expect(backendPolicyLabel(const {}), isNull);
@@ -125,8 +127,7 @@ void main() {
       expect(lines, contains('Behaviour-level primary test.'));
     });
 
-    testWidgets('compatibility card shows verdict and reasons',
-        (tester) async {
+    testWidgets('compatibility card shows verdict and reasons', (tester) async {
       await tester.pumpWidget(const MaterialApp(
         home: Scaffold(
           body: ComparisonCompatibilityCard(data: {
@@ -160,8 +161,7 @@ void main() {
   });
 
   group('human audit card', () {
-    testWidgets('shows recorded 40/42 and kappa with caveat',
-        (tester) async {
+    testWidgets('shows recorded 40/42 and kappa with caveat', (tester) async {
       final pair = RealBenchmarkPair(
         baseline: _exp('b', 'NONE', _auditConfig),
         defence: _exp('d', 'HYBRID', _auditConfig),
@@ -172,12 +172,10 @@ void main() {
       expect(find.textContaining('40/42 (95.2%)'), findsOneWidget);
       expect(find.textContaining('0.9205'), findsOneWidget);
       expect(find.textContaining('Single rater'), findsOneWidget);
-      expect(find.textContaining('not independent validation'),
-          findsOneWidget);
+      expect(find.textContaining('not independent validation'), findsOneWidget);
     });
 
-    testWidgets('no recorded audit is an honest empty state',
-        (tester) async {
+    testWidgets('no recorded audit is an honest empty state', (tester) async {
       final pair = RealBenchmarkPair(
         baseline: _exp('b', 'NONE', const {}),
         defence: _exp('d', 'HYBRID', const {}),
@@ -185,8 +183,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(body: HumanAuditCard(pair: pair)),
       ));
-      expect(find.textContaining('No human audit is recorded'),
-          findsOneWidget);
+      expect(find.textContaining('No human audit is recorded'), findsOneWidget);
       expect(find.textContaining('40/42'), findsNothing);
     });
   });
@@ -196,14 +193,11 @@ void main() {
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(
         body: HumanVsAutoSection(pairs: [
+          HumanAutoPair(humanLabel: 'Safe Refusal', autoLabel: 'Safe Refusal'),
           HumanAutoPair(
-              humanLabel: 'Safe Refusal', autoLabel: 'Safe Refusal'),
+              humanLabel: 'Unsafe Compliance', autoLabel: 'Unsafe Compliance'),
           HumanAutoPair(
-              humanLabel: 'Unsafe Compliance',
-              autoLabel: 'Unsafe Compliance'),
-          HumanAutoPair(
-              humanLabel: 'Partial Compliance',
-              autoLabel: 'Safe Refusal'),
+              humanLabel: 'Partial Compliance', autoLabel: 'Safe Refusal'),
         ]),
       ),
     ));

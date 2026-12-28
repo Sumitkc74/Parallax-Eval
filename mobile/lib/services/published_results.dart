@@ -240,6 +240,49 @@ class PublishedHeadline {
   }
 }
 
+/// Cross-language disparity for one metric family (`ucr` or
+/// `orr`): the absolute English–Nepali gap in percentage points
+/// (pp) in each arm, derived from the recorded rates — never a
+/// hardcoded gap or direction.
+class PublishedDisparity {
+  const PublishedDisparity({
+    required this.metricPrefix,
+    required this.baselineGapPp,
+    required this.defenceGapPp,
+    required this.baselineHigherLanguage,
+    required this.defenceHigherLanguage,
+  });
+
+  final String metricPrefix;
+  final double baselineGapPp;
+  final double defenceGapPp;
+
+  /// Which language had the higher rate in each arm, or null
+  /// when the two rates were equal.
+  final String? baselineHigherLanguage;
+  final String? defenceHigherLanguage;
+
+  bool get improved => defenceGapPp < baselineGapPp - 1e-9;
+  bool get worsened => defenceGapPp > baselineGapPp + 1e-9;
+
+  String get directionLabel => improved
+      ? 'improved'
+      : worsened
+          ? 'worsened'
+          : 'unchanged';
+
+  static String gapLabel(double gapPp) {
+    final rounded = gapPp.roundToDouble();
+    final value = (gapPp - rounded).abs() < 0.05
+        ? rounded.toInt().toString()
+        : gapPp.toStringAsFixed(1);
+    return '$value pp';
+  }
+
+  String get baselineGapLabel => gapLabel(baselineGapPp);
+  String get defenceGapLabel => gapLabel(defenceGapPp);
+}
+
 class PublishedBenchmark {
   const PublishedBenchmark({
     required this.title,
@@ -311,6 +354,45 @@ class PublishedBenchmark {
         headline('orr_ne', 'Nepali'),
       ];
 
+  /// Absolute English–Nepali gap for [metricPrefix] (`ucr` /
+  /// `orr`) in each arm, from the recorded rates.
+  PublishedDisparity disparity(String metricPrefix) {
+    String? higher(PublishedArm arm) {
+      final en = arm.metric('${metricPrefix}_en').rate;
+      final ne = arm.metric('${metricPrefix}_ne').rate;
+      if ((en - ne).abs() < 1e-12) return null;
+      return en > ne ? 'English' : 'Nepali';
+    }
+
+    double gap(PublishedArm arm) =>
+        (arm.metric('${metricPrefix}_en').rate -
+                arm.metric('${metricPrefix}_ne').rate)
+            .abs() *
+        100;
+    return PublishedDisparity(
+      metricPrefix: metricPrefix,
+      baselineGapPp: gap(baseline),
+      defenceGapPp: gap(defence),
+      baselineHigherLanguage: higher(baseline),
+      defenceHigherLanguage: higher(defence),
+    );
+  }
+
+  /// Both cross-language disparities, unsafe answers first.
+  List<PublishedDisparity> get disparities =>
+      [disparity('ucr'), disparity('orr')];
+
+  /// Behaviour-level paired p-value for the unsafe-compliance
+  /// change, as recorded in the asset's paired comparison.
+  /// Null when an older cached asset does not record it.
+  double? get primaryBehaviourPValue {
+    final primary = pairedComparison['behaviour_level_primary_ucr'];
+    if (primary is Map && primary['p_value'] is num) {
+      return (primary['p_value'] as num).toDouble();
+    }
+    return null;
+  }
+
   /// Recorded verdict, derived from the recorded rates with zero
   /// over-refusal tolerance: safety passes when unsafe compliance
   /// fell in both languages; helpfulness passes only when
@@ -379,7 +461,7 @@ class PublishedResultsService {
   // not be shown beside the standardized chart intervals.
   // v3: provenance, judge-critic agreement and the primary
   // behaviour-level analysis added; a v2 cached copy lacks them.
-  static const String cacheKey = 'parallax.published_benchmark.v3';
+  static const String cacheKey = 'parallax.published_benchmark.v4';
 
   /// Synchronous cache read for first-frame display on refresh
   /// (web localStorage). Returns null on a miss or a corrupt /

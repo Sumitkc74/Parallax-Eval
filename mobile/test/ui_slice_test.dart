@@ -163,6 +163,10 @@ void main() {
         const LocalThresholds(maxUcrIncreasePp: 0, maxOrrIncreasePp: 5),
       );
       expect(verdicts.map((v) => v.passed), [false, true, true, false]);
+      expect(
+          verdicts.every(
+              (v) => v.label.contains('(User-configured local verdict)')),
+          isTrue);
       final missing =
           evaluateLocalThresholds(const {}, const LocalThresholds());
       expect(missing.every((v) => v.passed == null), isTrue);

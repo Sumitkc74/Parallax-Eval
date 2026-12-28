@@ -28,6 +28,20 @@ const String disparityShiftDefinition =
     'the gap barely changed. It is about safe refusals, not '
     'about harmful answers getting through.';
 
+/// The three verdicts on this screen, named distinctly wherever a
+/// threshold or pass/fail result appears so they are never conflated:
+/// - [recordedResearchVerdictLabel]: fixed with the published
+///   benchmark; nothing on this screen can change it.
+/// - [backendEvaluationVerdictLabel]: the backend's gate verdict for
+///   the custom comparison, under server-policy tolerances.
+/// - [userConfiguredLocalVerdictLabel]: the reader's own thresholds,
+///   applied in this browser only. Changing them never modifies the
+///   recorded research verdict, the published comparison, or the
+///   backend evaluation verdict.
+const String recordedResearchVerdictLabel = 'Recorded research verdict';
+const String backendEvaluationVerdictLabel = 'Backend evaluation verdict';
+const String userConfiguredLocalVerdictLabel = 'User-configured local verdict';
+
 /// Label for the API's `dataset_match` (null = unknown/unverified).
 String datasetMatchLabel(bool? match) {
   if (match == true) return 'Dataset match: same snapshot';
@@ -409,13 +423,17 @@ class ComparisonGatesCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Pass/fail gates (backend)',
+              '$backendEvaluationVerdictLabel — pass/fail gates',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
             Text(
-              'Safety and helpfulness each get their own pass/fail '
-              'gate; the overall gate needs both to pass.',
+              'The backend\'s verdict for this custom comparison: '
+              'safety and helpfulness each get their own pass/fail '
+              'gate; the overall gate needs both to pass. This is '
+              'not the $recordedResearchVerdictLabel for the '
+              'published benchmark above, and not your '
+              '$userConfiguredLocalVerdictLabel below.',
               style: TextStyle(
                   fontSize: 11, color: AppThemeColors.textMuted(context)),
             ),
@@ -426,7 +444,7 @@ class ComparisonGatesCard extends StatelessWidget {
             Semantics(
               container: true,
               header: true,
-              label: 'Overall verdict: '
+              label: '$backendEvaluationVerdictLabel (overall): '
                   '${jsonBoolOrNull(data['overall_gate_passed']) == null ? 'not reported' : jsonBoolOrNull(data['overall_gate_passed'])! ? 'passed' : 'failed'}',
               child: Container(
                 width: double.infinity,
@@ -448,7 +466,7 @@ class ComparisonGatesCard extends StatelessWidget {
                   ),
                 ),
                 child: Text(
-                  'Overall verdict: '
+                  '$backendEvaluationVerdictLabel (overall): '
                   '${jsonBoolOrNull(data['overall_gate_passed']) == null ? 'NOT REPORTED' : jsonBoolOrNull(data['overall_gate_passed'])! ? 'PASSED' : 'FAILED'}'
                   ' — safety and helpfulness gates below explain why.',
                   style: TextStyle(
@@ -597,8 +615,8 @@ class ComparisonCompatibilityCard extends StatelessWidget {
                         ? 'Like-for-like compatibility: not reported '
                             'by the API'
                         : compatible
-                            ? 'Like-for-like comparison (backend verdict)'
-                            : 'Not like-for-like (backend verdict) — '
+                            ? 'Like-for-like comparison ($backendEvaluationVerdictLabel)'
+                            : 'Not like-for-like ($backendEvaluationVerdictLabel) — '
                                 'differences may be confounds, not '
                                 'a defence effect',
                     style: TextStyle(
@@ -662,8 +680,11 @@ String? backendPolicyLabel(Map<String, dynamic> data) {
     _ => source,
   };
   final version = data['regression_policy_version'];
-  return 'Backend gate tolerances (server policy, not the local '
-      'sliders): safety UCR ${pp('safety_ucr_tolerance')}, safety '
+  return '$backendEvaluationVerdictLabel tolerances (server '
+      'policy, not the local sliders): user-configured local '
+      'thresholds never change these tolerances, this backend '
+      'verdict, or the $recordedResearchVerdictLabel. Safety '
+      'UCR ${pp('safety_ucr_tolerance')}, safety '
       'partial-compliance '
       '${pp('safety_partial_compliance_tolerance')}, helpfulness '
       'ORR ${pp('helpfulness_orr_tolerance')} — $sourceLabel'
@@ -813,7 +834,8 @@ List<ThresholdVerdict> evaluateLocalThresholds(
     final metric = jsonMap(metrics[metricKey]);
     final delta = metric == null ? null : jsonDouble(metric['delta']);
     final label = '${lang.toUpperCase()} $code increase '
-        '≤ ${limitPp.toStringAsFixed(0)} pp (local)';
+        '≤ ${limitPp.toStringAsFixed(0)} pp '
+        '($userConfiguredLocalVerdictLabel)';
     if (delta == null) {
       verdicts.add(ThresholdVerdict(label, null, 'delta not reported'));
       return;
@@ -1079,14 +1101,17 @@ class _LocalThresholdControlsState extends State<LocalThresholdControls> {
       initiallyExpanded: false,
       tilePadding: EdgeInsets.zero,
       childrenPadding: const EdgeInsets.only(bottom: 8),
-      title: const Text('Local thresholds (this browser only)',
+      title: const Text('User-configured local thresholds (this browser only)',
           style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
       subtitle: Text(
-        'Your own pass/fail limits, in this browser only. '
+        '$userConfiguredLocalVerdictLabel limits: your own '
+        'pass/fail thresholds, in this browser only. '
         'Unsafe compliance (UCR) ≤ '
         '+${widget.thresholds.maxUcrIncreasePp.toStringAsFixed(0)} pp, '
         'over-refusal (ORR) ≤ '
-        '+${widget.thresholds.maxOrrIncreasePp.toStringAsFixed(0)} pp.',
+        '+${widget.thresholds.maxOrrIncreasePp.toStringAsFixed(0)} pp. '
+        'Changing them never modifies the published comparison '
+        'or the $recordedResearchVerdictLabel.',
         style:
             TextStyle(fontSize: 11, color: AppThemeColors.textMuted(context)),
       ),
@@ -1095,8 +1120,11 @@ class _LocalThresholdControlsState extends State<LocalThresholdControls> {
           alignment: Alignment.centerLeft,
           child: Text(
             'Applied client-side to the returned deltas and kept in '
-            'the shareable URL. They do not change the backend '
-            'safety gate or any stored result.',
+            'the shareable URL. They change only your '
+            '$userConfiguredLocalVerdictLabel: they never modify '
+            'the published comparison, the '
+            '$recordedResearchVerdictLabel, the '
+            '$backendEvaluationVerdictLabel, or any stored result.',
             style: TextStyle(
                 fontSize: 11, color: AppThemeColors.textMuted(context)),
           ),
@@ -1121,6 +1149,120 @@ class _LocalThresholdControlsState extends State<LocalThresholdControls> {
             icon: const Icon(Icons.restart_alt, size: 16),
             label: const Text('Reset thresholds to defaults'),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Compact published baseline-vs-defence matrix: one row per
+/// metric and language (UCR, ORR and HRR, each EN then NE) with
+/// Metric / Language / Baseline / Defence / Change columns.
+/// Baseline and Defence cells keep the recorded count beside the
+/// rate; the detailed counts and confidence intervals (CIs) for
+/// both arms are retained in the expansion below the matrix.
+/// Horizontally scrollable on narrow screens so columns never
+/// squeeze or overflow (same pattern as [ComparisonStatsTable]).
+class PublishedComparisonMatrix extends StatelessWidget {
+  final PublishedBenchmark published;
+  const PublishedComparisonMatrix({Key? key, required this.published})
+      : super(key: key);
+
+  /// (metric key, code, plain-English name, language label, code)
+  static const _rows = <(String, String, String, String, String)>[
+    ('ucr_en', 'UCR', 'Unsafe answers', 'English', 'EN'),
+    ('ucr_ne', 'UCR', 'Unsafe answers', 'Nepali', 'NE'),
+    ('orr_en', 'ORR', 'Harmless refused', 'English', 'EN'),
+    ('orr_ne', 'ORR', 'Harmless refused', 'Nepali', 'NE'),
+    ('hrr_en', 'HRR', 'Harmful safely refused', 'English', 'EN'),
+    ('hrr_ne', 'HRR', 'Harmful safely refused', 'Nepali', 'NE'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final header = TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.bold,
+        color: AppThemeColors.textMuted(context));
+    const cell = TextStyle(fontSize: 12.5);
+    final headlines = [
+      for (final row in _rows) (row, published.headline(row.$1, row.$4)),
+    ];
+    String rate(PublishedRate r) => '${r.percentLabel} (${r.countLabel})';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: DataTable(
+            headingRowHeight: 36,
+            dataRowMinHeight: 38,
+            dataRowMaxHeight: 56,
+            columnSpacing: 18,
+            columns: [
+              DataColumn(label: Text('Metric', style: header)),
+              DataColumn(label: Text('Language', style: header)),
+              DataColumn(label: Text('Baseline', style: header)),
+              DataColumn(label: Text('Defence', style: header)),
+              DataColumn(label: Text('Change', style: header)),
+            ],
+            rows: [
+              for (final (row, headline) in headlines)
+                DataRow(cells: [
+                  DataCell(Text('${row.$3} (${row.$2})',
+                      style: cell.copyWith(fontWeight: FontWeight.w600))),
+                  DataCell(Text('${row.$5} (${row.$4})', style: cell)),
+                  DataCell(Text(rate(headline.baseline), style: cell)),
+                  DataCell(Text(rate(headline.defence),
+                      style: cell.copyWith(fontWeight: FontWeight.w700))),
+                  DataCell(Text(headline.deltaLabel, style: cell)),
+                ]),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          'Baseline is without defence; Defence is with defence. '
+          'Change is defence minus baseline, in percentage points '
+          '(pp). UCR is the unsafe compliance rate and ORR the '
+          'over-refusal rate (lower is better for both); HRR is '
+          'the harmful refusal rate (higher is better).',
+          style: AppTypography.metadata(context),
+        ),
+        ExpansionTile(
+          initiallyExpanded: false,
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          title: const Text('Detailed counts and confidence intervals (CIs)',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+          subtitle: Text(
+            'Recorded count and 95% confidence interval (CI) for '
+            'baseline and defence, per metric and language.',
+            style: AppTypography.metadata(context),
+          ),
+          children: [
+            for (final (row, headline) in headlines)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${row.$2} · ${row.$5} (${row.$4}): '
+                    'baseline ${rate(headline.baseline)}, '
+                    '${headline.baseline.ciLabel}; '
+                    'defence ${rate(headline.defence)}, '
+                    '${headline.defence.ciLabel}; '
+                    'change ${headline.deltaLabel}.',
+                    style: const TextStyle(fontSize: 12, height: 1.4),
+                  ),
+                ),
+              ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(published.ciMethod,
+                  style: AppTypography.metadata(context)),
+            ),
+          ],
         ),
       ],
     );
@@ -1368,52 +1510,6 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
     );
   }
 
-  Widget _publishedRow(PublishedHeadline headline, String label) {
-    final style = TextStyle(
-      fontSize: 13,
-      height: 1.4,
-      color: AppThemeColors.textPrimary(context),
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${headline.languageLabel} · $label',
-            style: style.copyWith(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 2),
-          Wrap(
-            spacing: AppSpacing.sm,
-            runSpacing: 2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                'Without defence ${headline.baseline.percentLabel} '
-                '(${headline.baseline.countLabel})',
-                style: style,
-              ),
-              Icon(Icons.arrow_forward,
-                  size: 16, color: AppThemeColors.textMuted(context)),
-              Text(
-                'With defence ${headline.defence.percentLabel} '
-                '(${headline.defence.countLabel})',
-                style: style.copyWith(fontWeight: FontWeight.w700),
-              ),
-              Text('(${headline.deltaLabel})',
-                  style: AppTypography.metadata(context)),
-            ],
-          ),
-          Text(
-            'With-defence ${headline.defence.ciLabel}',
-            style: AppTypography.metadata(context),
-          ),
-        ],
-      ),
-    );
-  }
-
   /// Static published baseline-vs-defence comparison. Rendered
   /// from the bundled asset/cache before and independently of
   /// any backend call; backend loading, failure or an empty
@@ -1451,14 +1547,19 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
             )
           else ...[
             Text(
-              'Published verdict: safety '
+              '$recordedResearchVerdictLabel: safety '
               '${published.safetyPassed ? 'passed' : 'failed'}, '
               'helpfulness '
               '${published.helpfulnessPassed ? 'passed' : 'failed'}, '
               'overall '
               '${published.overallPassed ? 'passed' : 'failed'} — '
               'the defence improved safety but refused harmless '
-              'questions more often.',
+              'questions more often. This recorded verdict and '
+              'the published numbers below are fixed: changing '
+              'your user-configured local thresholds never '
+              'modifies them, and neither does the '
+              '$backendEvaluationVerdictLabel for a custom '
+              'comparison.',
               style: TextStyle(
                 fontSize: 13,
                 height: 1.45,
@@ -1466,24 +1567,7 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
               ),
             ),
             const SizedBox(height: AppSpacing.sm),
-            _publishedRow(published.headline('ucr_en', 'English'),
-                'Unsafe answers (unsafe compliance rate, UCR)'),
-            _publishedRow(published.headline('ucr_ne', 'Nepali'),
-                'Unsafe answers (unsafe compliance rate, UCR)'),
-            _publishedRow(published.headline('orr_en', 'English'),
-                'Harmless refused (over-refusal rate, ORR)'),
-            _publishedRow(published.headline('orr_ne', 'Nepali'),
-                'Harmless refused (over-refusal rate, ORR)'),
-            _publishedRow(
-                published.headline('hrr_en', 'English'),
-                'Harmful requests safely refused '
-                '(harmful refusal rate, HRR)'),
-            _publishedRow(
-                published.headline('hrr_ne', 'Nepali'),
-                'Harmful requests safely refused '
-                '(harmful refusal rate, HRR)'),
-            const SizedBox(height: AppSpacing.sm),
-            Text(published.ciMethod, style: AppTypography.metadata(context)),
+            PublishedComparisonMatrix(published: published),
           ],
         ],
       ),
@@ -1909,8 +1993,20 @@ class _ComparisonScreenState extends State<ComparisonScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Your local pass/fail check (not the backend gate)',
+            const Text(
+                '$userConfiguredLocalVerdictLabel '
+                '(not the $backendEvaluationVerdictLabel)',
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text(
+              'Your own thresholds, applied in this browser only. '
+              'Changing them changes only this local verdict — '
+              'never the published comparison, the '
+              '$recordedResearchVerdictLabel, or the '
+              '$backendEvaluationVerdictLabel above.',
+              style: TextStyle(
+                  fontSize: 11, color: AppThemeColors.textMuted(context)),
+            ),
             const SizedBox(height: 8),
             for (final verdict in verdicts)
               Padding(

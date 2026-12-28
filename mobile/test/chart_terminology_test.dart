@@ -219,7 +219,8 @@ void main() {
     )));
     expect(find.text('Judge and critic agreement (RQ2)'), findsOneWidget);
     expect(find.text('Human audit of the automated labels'), findsOneWidget);
-    expect(find.text('Pass/fail gates (backend)'), findsOneWidget);
+    expect(find.text('Backend evaluation verdict — pass/fail gates'),
+        findsOneWidget);
     expect(find.text('Backend gates'), findsNothing);
   });
 

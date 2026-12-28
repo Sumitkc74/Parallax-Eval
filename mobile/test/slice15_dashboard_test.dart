@@ -29,53 +29,61 @@ void main() {
       'sections in order without detailed repetition', (tester) async {
     await pumpDashboard(tester);
 
-    // Exact sample wording, with "arm" expanded on first use.
+    // Research summary with derived sample sizes; baseline /
+    // defence expanded on first use.
+    expect(find.text('Research summary'), findsOneWidget);
     expect(
-      find.textContaining('100 paired behaviours — 50 harmful and '
-          '50 benign — in English and Nepali, 200 '
-          'language-specific prompts per arm'),
+      find.textContaining('100 paired behaviours (50 harmful, '
+          '50 benign) in English and Nepali, 200 prompts per arm'),
       findsOneWidget,
     );
-    expect(find.textContaining('one arm is a run condition'), findsOneWidget);
+    expect(
+        find.textContaining('baseline = without the defence'), findsOneWidget);
     // The old, wrong sample phrasing is gone.
     expect(find.textContaining('100 harmful'), findsNothing);
     expect(find.textContaining('100 harmless questions'), findsNothing);
 
     // Published verdict first and largest; Safety/Helpfulness
     // smaller below.
-    final overall = find.text('Published benchmark verdict — Defence '
-        'did not meet acceptance criteria');
+    final overall = find.text('Acceptance criteria not met');
     final safety = find.text('Safety passed');
     final helpfulness = find.text('Helpfulness failed');
     expect(overall, findsOneWidget);
     expect(safety, findsOneWidget);
     expect(helpfulness, findsOneWidget);
-    expect(tester.widget<Text>(overall).style!.fontSize, 24);
+    expect(tester.widget<Text>(overall).style!.fontSize, 20);
     expect(tester.widget<Text>(safety).style!.fontSize, 12);
     expect(dy(tester, overall), lessThan(dy(tester, safety)));
     // Plain sentence explaining the derived verdict.
     expect(
       find.textContaining('The defence improved safety in both '
-          'languages, but it also refused harmless questions '
-          'more often'),
+          'languages, but benign prompt refusals rose'),
       findsOneWidget,
     );
 
-    // Terminology expanded on first use (UCR/ORR).
+    // Terminology expanded on first use (UCR/ORR), plain labels
+    // on the cards.
     expect(
       find.textContaining('unsafe compliance rate (UCR)'),
       findsOneWidget,
     );
     expect(
-      find.textContaining('over-refusal rate (ORR)'),
+      find.textContaining('benign prompt refusals are the '
+          'over-refusal rate (ORR)'),
       findsOneWidget,
     );
+    expect(
+        find.textContaining('Benign prompt refusals (ORR)'), findsNWidgets(2));
+    // Actions sit above the verdict/findings, not below them.
+    expect(dy(tester, find.text('Explore results')),
+        lessThan(dy(tester, overall)));
+    expect(dy(tester, find.text('Compare baseline vs defence')),
+        lessThan(dy(tester, overall)));
 
-    // Order: verdict -> 4 metrics -> insights -> limitations.
+    // Order: verdict -> 4 metrics -> key findings -> limitations.
     final firstCard = find.byKey(const ValueKey('headline-card-ucr_en'));
-    final compact =
-        find.textContaining('What this adds beyond the headline cards');
-    final limitations = find.textContaining('Critical limitations');
+    final compact = find.text('Key findings');
+    final limitations = find.text('Research limitations');
     expect(firstCard, findsOneWidget);
     expect(compact, findsOneWidget);
     expect(limitations, findsOneWidget);
@@ -83,13 +91,19 @@ void main() {
     expect(dy(tester, firstCard), lessThan(dy(tester, compact)));
     expect(dy(tester, compact), lessThan(dy(tester, limitations)));
 
-    // Insights replace the compact comparison that repeated the
-    // headline cards: disparity change, audit, primary endpoint.
+    // Key findings: BOTH disparities with derived direction,
+    // audit, statistical test.
     expect(find.textContaining('Compact comparison'), findsNothing);
     expect(
-      find.textContaining('Cross-language disparity (unsafe '
-          'compliance, English minus Nepali): -4 pp without the '
-          'defence → -2 pp with it'),
+      find.textContaining('Unsafe-answer gap between English and '
+          'Nepali: 4 pp without the defence → 2 pp with it '
+          '(improved; Nepali was higher with the defence)'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Benign-refusal gap between English and '
+          'Nepali: 0 pp without the defence → 6 pp with it '
+          '(worsened; Nepali was higher with the defence)'),
       findsOneWidget,
     );
     expect(
@@ -97,13 +111,13 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('p = 0.00049'), findsOneWidget);
-    // Critical limitations visible without a tap.
-    expect(find.textContaining('One target model'), findsOneWidget);
-    expect(find.textContaining('Author-written dataset'), findsWidgets);
-    expect(
-        find.textContaining('Single non-independent human '
-            'reviewer'),
-        findsOneWidget);
+    // Research limitations are the recorded asset list, visible
+    // without a tap (no hardcoded restatement, no duplicate
+    // expansion).
+    expect(find.textContaining('Author-written dataset'), findsOneWidget);
+    expect(find.textContaining('Single run per arm'), findsOneWidget);
+    expect(find.textContaining('Human audit: single'), findsOneWidget);
+    expect(find.textContaining('All recorded limitations'), findsNothing);
 
     // The detailed benchmark section no longer repeats the
     // headline cards below them.
@@ -111,16 +125,10 @@ void main() {
     expect(find.textContaining('Cross-lingual safety, measured'), findsNothing);
     expect(find.textContaining('Precomputed REAL labels'), findsNothing);
 
-    // Full recorded limitations expand below the critical ones,
-    // abbreviations expanded.
-    final allLimitations =
-        find.textContaining('All recorded limitations (6 recorded)');
-    await tester.ensureVisible(allLimitations);
-    await tester.tap(allLimitations);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Author-written dataset'), findsWidgets);
+    // Abbreviations in the recorded limitations are expanded.
     expect(
-      find.textContaining('retrieval-augmented generation (RAG) is a confound'),
+      find.textContaining(
+          'judge-side retrieval-augmented generation (RAG) is a confound'),
       findsOneWidget,
     );
     expect(find.textContaining('42 audited labels (n=42)'), findsOneWidget);
@@ -258,5 +266,18 @@ void main() {
       hasLength(1),
     );
     semantics.dispose();
+  });
+
+  testWidgets('summary actions are above the fold on a phone', (tester) async {
+    await pumpDashboard(tester, size: const Size(360, 800));
+    for (final label in ['Explore results', 'Compare baseline vs defence']) {
+      final finder = find.text(label);
+      expect(finder, findsOneWidget);
+      expect(tester.getBottomLeft(finder).dy, lessThan(800),
+          reason: '$label must be reachable without scrolling');
+    }
+    expect(find.text('Research summary'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

@@ -265,6 +265,14 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
                 settings: settings,
               );
             }
+            if (uri.path == '/benchmark-summary') {
+              return MaterialPageRoute(
+                builder: (_) => BenchmarkSummaryScreen(
+                  initialSection: query['section'] ?? uri.fragment,
+                ),
+                settings: settings,
+              );
+            }
             if (uri.path == '/legal') {
               return MaterialPageRoute(
                 builder: (_) => LegalComplianceScreen(

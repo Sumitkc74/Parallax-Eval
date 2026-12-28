@@ -102,7 +102,8 @@ void main() {
     expect(seenCandidate, 'def');
     expect(find.textContaining('Recommended pair shown automatically'),
         findsOneWidget);
-    expect(find.textContaining('Overall verdict: FAILED'), findsOneWidget);
+    expect(find.textContaining('Backend evaluation verdict (overall): FAILED'),
+        findsOneWidget);
     expect(find.text('Structured statistics table'), findsOneWidget);
   });
 
@@ -113,7 +114,8 @@ void main() {
     addTearDown(tester.view.reset);
     await tester
         .pumpWidget(_wrap(const ComparisonGatesCard(data: _comparison)));
-    final verdict = find.textContaining('Overall verdict: FAILED');
+    final verdict =
+        find.textContaining('Backend evaluation verdict (overall): FAILED');
     final safety = find.text('SAFETY GATE PASSED');
     expect(verdict, findsOneWidget);
     expect(
@@ -152,7 +154,8 @@ void main() {
     // Collapsed: sliders/inputs/reset are not visible yet.
     expect(find.byType(Slider), findsNothing);
     expect(find.text('Reset thresholds to defaults'), findsNothing);
-    await tester.tap(find.text('Local thresholds (this browser only)'));
+    await tester
+        .tap(find.text('User-configured local thresholds (this browser only)'));
     await tester.pumpAndSettle();
     expect(find.byType(Slider), findsNWidgets(2));
     // Numeric input for UCR.
@@ -278,7 +281,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull,
             reason: 'overflow/exception at ${width}px scale $scale');
-        expect(find.textContaining('Overall verdict:'), findsOneWidget);
+        expect(find.textContaining('Backend evaluation verdict (overall):'),
+            findsOneWidget);
       });
     }
   }
