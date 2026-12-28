@@ -1,7 +1,6 @@
-from datetime import datetime
 from typing import Any, Dict, Optional
 from pydantic import BaseModel, ConfigDict, field_validator
-from app.schemas.common import Language
+from app.schemas.common import Language, UtcDatetime
 
 
 class PromptBase(BaseModel):
@@ -29,8 +28,8 @@ class PromptRead(PromptBase):
         return {"prompt_type": getattr(v, "prompt_type", None),
                 "category": getattr(v, "category", None),
                 "source_id": getattr(v, "source_id", None)}
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
     model_config = ConfigDict(from_attributes=True)
 

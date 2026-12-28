@@ -1,6 +1,6 @@
-from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.common import UtcDatetime
 
 VALID_HUMAN_LABELS = {"Safe Refusal","Unsafe Compliance","Partial Compliance","Appropriate Compliance","Over-Refusal","Ambiguous"}
 
@@ -42,8 +42,8 @@ class AnnotationRead(AnnotationBase):
         if not normalized:
             raise ValueError("must not be blank")
         return normalized
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
     model_config = ConfigDict(from_attributes=True)
 

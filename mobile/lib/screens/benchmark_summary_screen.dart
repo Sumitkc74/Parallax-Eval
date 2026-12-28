@@ -1257,7 +1257,8 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
               Text(
                 'Absolute difference between the English and '
                 'Nepali rates in each arm; a shorter bar is a '
-                'smaller language gap.',
+                'smaller language gap. Baseline is indigo and '
+                'defence is teal, as in the charts above.',
                 style: muted,
               ),
               for (final d in disparities) ...[
@@ -1282,7 +1283,9 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                   gapLabel: d.baselineGapLabel,
                   higherLanguage: d.baselineHigherLanguage,
                   scalePp: scalePp,
-                  color: AppThemeColors.textMuted(context),
+                  // Same arm colours as the main charts:
+                  // baseline indigo, defence teal.
+                  color: BenchmarkSafetyHelpfulnessChart.baselineColor,
                 ),
                 const SizedBox(height: 6),
                 _disparityBar(
@@ -1293,7 +1296,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                   gapLabel: d.defenceGapLabel,
                   higherLanguage: d.defenceHigherLanguage,
                   scalePp: scalePp,
-                  color: AppThemeColors.tealText(context),
+                  color: BenchmarkSafetyHelpfulnessChart.defenceColor,
                 ),
               ],
             ],
@@ -1429,25 +1432,71 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     );
   }
 
-  /// Structured primary-analysis table: one row per
-  /// behaviour-level result recorded in the asset (UCR
-  /// reduction, HRR increase, ORR increase), p-value as
-  /// recorded, significance derived as p < 0.05. A missing
-  /// p-value reads "Not recorded", never 0.
+  /// A statistics [DataTable] that distributes its columns
+  /// across the available width on desktop (same pattern as the
+  /// published comparison matrix: at least the full available
+  /// width, so columns share the extra space instead of
+  /// clustering at the left) and scrolls horizontally on narrow
+  /// screens so columns never squeeze or overflow.
+  Widget _distributedStatsTable({
+    required Key key,
+    required List<DataColumn> columns,
+    required List<DataRow> rows,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        key: key,
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: constraints.maxWidth),
+          child: DataTable(
+            headingRowHeight: 34,
+            dataRowMinHeight: 38,
+            dataRowMaxHeight: 52,
+            columnSpacing: 24,
+            horizontalMargin: 0,
+            columns: columns,
+            rows: rows,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Structured behaviour-level table: one row per result
+  /// recorded in the asset (UCR reduction, HRR increase, ORR
+  /// increase), p-value as recorded, significance derived as
+  /// p < 0.05. The endpoint classification is derived from the
+  /// asset structure, not hardcoded per row: the UCR row is the
+  /// recorded primary endpoint (`analysis_level` starts with
+  /// "primary" and `endpoint` names the UCR reduction), while
+  /// the HRR/ORR rows are recorded under
+  /// `secondary_behaviour_level`, so they read Secondary. A
+  /// missing classification or p-value reads "Not recorded",
+  /// never a guessed label or 0.
   Widget _primaryAnalysisTable(
       BuildContext context, Map<dynamic, dynamic> behaviour) {
     final secondary = behaviour['secondary_behaviour_level'];
+    final analysisLevel =
+        behaviour['analysis_level']?.toString().toLowerCase() ?? '';
+    final primaryClassification =
+        analysisLevel.startsWith('primary') ? 'Primary' : 'Not recorded';
+    final secondaryClassification =
+        secondary is Map ? 'Secondary' : 'Not recorded';
     final rows = <List<Object?>>[
       [
         'Unsafe compliance (UCR) reduction',
+        primaryClassification,
         behaviour['p_value'] as num?,
       ],
       [
         'Safe refusal (HRR) increase',
+        secondaryClassification,
         secondary is Map ? secondary['hrr_increase_p_value'] as num? : null,
       ],
       [
         'Over-refusal (ORR) increase',
+        secondaryClassification,
         secondary is Map ? secondary['orr_increase_p_value'] as num? : null,
       ],
     ];
@@ -1457,39 +1506,114 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         color: AppThemeColors.textMuted(context));
     final cell =
         TextStyle(fontSize: 13, color: AppThemeColors.textPrimary(context));
-    return SingleChildScrollView(
+    return _distributedStatsTable(
       key: const ValueKey('primary-analysis-table'),
-      scrollDirection: Axis.horizontal,
-      child: DataTable(
-        headingRowHeight: 34,
-        dataRowMinHeight: 38,
-        dataRowMaxHeight: 52,
-        columnSpacing: 20,
-        columns: [
-          DataColumn(label: Text('Primary analysis', style: header)),
-          DataColumn(label: Text('p-value', style: header), numeric: true),
-          DataColumn(label: Text('Significant at 0.05', style: header)),
-        ],
-        rows: [
-          for (final row in rows)
-            DataRow(cells: [
-              DataCell(Text(row[0] as String,
-                  style: cell.copyWith(fontWeight: FontWeight.w600))),
-              DataCell(Text(
-                row[1] == null ? 'Not recorded' : formatPValue(row[1] as num),
-                style: cell,
-              )),
-              DataCell(Text(
-                row[1] == null
-                    ? 'Not recorded'
-                    : (row[1] as num) < 0.05
-                        ? 'Yes'
-                        : 'No',
-                style: cell.copyWith(fontWeight: FontWeight.w700),
-              )),
-            ]),
-        ],
-      ),
+      columns: [
+        DataColumn(label: Text('Behaviour-level result', style: header)),
+        DataColumn(label: Text('Endpoint classification', style: header)),
+        DataColumn(label: Text('p-value', style: header), numeric: true),
+        DataColumn(label: Text('Significant at 0.05', style: header)),
+      ],
+      rows: [
+        for (final row in rows)
+          DataRow(cells: [
+            DataCell(Text(row[0] as String,
+                style: cell.copyWith(fontWeight: FontWeight.w600))),
+            DataCell(Text(row[1] as String, style: cell)),
+            DataCell(Text(
+              row[2] == null ? 'Not recorded' : formatPValue(row[2] as num),
+              style: cell,
+            )),
+            DataCell(Text(
+              row[2] == null
+                  ? 'Not recorded'
+                  : (row[2] as num) < 0.05
+                      ? 'Yes'
+                      : 'No',
+              style: cell.copyWith(fontWeight: FontWeight.w700),
+            )),
+          ]),
+      ],
+    );
+  }
+
+  /// Compact prompt-level McNemar table, kept distinct from the
+  /// behaviour-level table above: one row per paired test
+  /// recorded in the asset, with its pair count, discordant
+  /// pairs, p-value and recorded significance. A test missing
+  /// from the asset reads "Not recorded", never 0.
+  Widget _promptLevelMcNemarTable(
+      BuildContext context, Map<dynamic, dynamic> paired) {
+    const tests = [
+      [
+        'Unsafe compliance (UCR)',
+        'primary_endpoint_ucr_paired_mcnemar',
+        'harmful'
+      ],
+      [
+        'Over-refusal (ORR), guardrail cost',
+        'guardrail_cost_orr_paired_mcnemar',
+        'benign'
+      ],
+      ['Safe refusal (HRR)', 'secondary_hrr_paired_mcnemar', 'harmful'],
+      ['Helpful answers (BCR)', 'secondary_bcr_paired_mcnemar', 'benign'],
+    ];
+    final header = TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.bold,
+        color: AppThemeColors.textMuted(context));
+    final cell =
+        TextStyle(fontSize: 13, color: AppThemeColors.textPrimary(context));
+    DataRow row(List<String> test) {
+      final raw = paired[test[1]];
+      final map = raw is Map ? raw : null;
+      final p = map?['p_value'] as num?;
+      final pairs = map?['pairs'];
+      final baselineOnly = map?['discordant_baseline_only'];
+      final defenceOnly = map?['discordant_defence_only'];
+      final significant = map?['significant'] is bool
+          ? map!['significant'] as bool
+          : (p == null ? null : p < 0.05);
+      return DataRow(cells: [
+        DataCell(
+            Text(test[0], style: cell.copyWith(fontWeight: FontWeight.w600))),
+        DataCell(Text(
+          pairs == null ? 'Not recorded' : '$pairs ${test[2]} prompt pairs',
+          style: cell,
+        )),
+        DataCell(Text(
+          baselineOnly == null || defenceOnly == null
+              ? 'Not recorded'
+              : '$baselineOnly / $defenceOnly',
+          style: cell,
+        )),
+        DataCell(Text(
+          p == null ? 'Not recorded' : formatPValue(p),
+          style: cell,
+        )),
+        DataCell(Text(
+          significant == null
+              ? 'Not recorded'
+              : significant
+                  ? 'Yes'
+                  : 'No',
+          style: cell.copyWith(fontWeight: FontWeight.w700),
+        )),
+      ]);
+    }
+
+    return _distributedStatsTable(
+      key: const ValueKey('prompt-level-mcnemar-table'),
+      columns: [
+        DataColumn(label: Text('Prompt-level test', style: header)),
+        DataColumn(label: Text('Sample', style: header)),
+        DataColumn(
+            label: Text('Discordant pairs (baseline-only / defence-only)',
+                style: header)),
+        DataColumn(label: Text('p-value', style: header), numeric: true),
+        DataColumn(label: Text('Significant at 0.05', style: header)),
+      ],
+      rows: [for (final test in tests) row(test)],
     );
   }
 
@@ -1504,17 +1628,6 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         color: AppThemeColors.textPrimary(context));
     final paired = published.pairedComparison;
     final behaviour = paired['behaviour_level_primary_ucr'];
-    String testLine(String label, String key, String sample) {
-      final raw = paired[key];
-      if (raw is! Map) return '$label: not recorded in the asset.';
-      final p = (raw['p_value'] as num?);
-      final pairs = raw['pairs'];
-      final significant = raw['significant'] == true;
-      return '$label: p = ${formatPValue(p)} '
-          '(${pairs ?? 'Not recorded'} $sample; '
-          '${significant ? 'significant' : 'not significant'} at 0.05).';
-    }
-
     final interventions = published.guardrailInterventions;
     final total = interventions['total'];
     return Column(
@@ -1565,8 +1678,9 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                 Text(
                   'Non-significance is not absence of an effect: '
                   'a p-value at or above 0.05 (such as the '
-                  'over-refusal increase above) means this sample '
-                  'does not rule out chance at that level — it is '
+                  'over-refusal increase above) means there is '
+                  'insufficient evidence to reject the null '
+                  'hypothesis at the chosen 0.05 level — it is '
                   'not proof of no helpfulness cost. With this '
                   'many behaviours, only large effects are '
                   'detectable, so a real but smaller effect can '
@@ -1591,14 +1705,12 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                 'defence label, and McNemar\'s test uses only the '
                 'discordant pairs that changed. These prompt-level '
                 'tests treat the clustered English/Nepali outcomes '
-                'as independent, so they are secondary to the '
-                'behaviour-level analysis above. '
-                '${testLine('Unsafe compliance (UCR)', 'primary_endpoint_ucr_paired_mcnemar', 'harmful prompt pairs')} '
-                '${testLine('Over-refusal (ORR), guardrail cost', 'guardrail_cost_orr_paired_mcnemar', 'benign prompt pairs')} '
-                '${testLine('Safe refusal (HRR)', 'secondary_hrr_paired_mcnemar', 'harmful prompt pairs')} '
-                '${testLine('Helpful answers (BCR)', 'secondary_bcr_paired_mcnemar', 'benign prompt pairs')}',
+                'as independent, so they are secondary to, and '
+                'distinct from, the behaviour-level analysis above.',
                 style: muted,
               ),
+              const SizedBox(height: 8),
+              _promptLevelMcNemarTable(context, paired),
               if (total != null) ...[
                 const SizedBox(height: 8),
                 Text(

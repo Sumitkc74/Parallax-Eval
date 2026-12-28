@@ -2,9 +2,9 @@
 Schemas for Multi-Experiment Comparative Analysis & Regression Detection.
 """
 
-from datetime import datetime
 from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
+from app.schemas.common import UtcDatetime
 
 from app.schemas.analytics import (
     LabelDistribution, PairedTestResult, SafetyHelpfulnessPoint,
@@ -119,8 +119,8 @@ class RegressionPolicyRead(BaseModel):
     is_active: bool = True
     read_only: bool = False
     note: Optional[str] = None
-    created_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
+    created_at: Optional[UtcDatetime] = None
+    updated_at: Optional[UtcDatetime] = None
 
 
 class RegressionPolicyUpdate(BaseModel):
@@ -202,27 +202,27 @@ class ExperimentComparisonResponse(BaseModel):
     candidate_dataset_hash_versioned: Optional[str] = None
     baseline_judge_model: Optional[str] = None
     baseline_critic_model: Optional[str] = None
-    baseline_created_at: Optional[datetime] = None
-    baseline_started_at: Optional[datetime] = None
-    baseline_completed_at: Optional[datetime] = None
+    baseline_created_at: Optional[UtcDatetime] = None
+    baseline_started_at: Optional[UtcDatetime] = None
+    baseline_completed_at: Optional[UtcDatetime] = None
     baseline_duration_seconds: Optional[float] = None
     # Split timestamps; null = not recorded.
-    baseline_original_execution_started_at: Optional[datetime] = None
-    baseline_original_execution_completed_at: Optional[datetime] = None
-    baseline_artifact_published_at: Optional[datetime] = None
-    baseline_artifact_exported_at: Optional[datetime] = None
-    baseline_database_imported_at: Optional[datetime] = None
+    baseline_original_execution_started_at: Optional[UtcDatetime] = None
+    baseline_original_execution_completed_at: Optional[UtcDatetime] = None
+    baseline_artifact_published_at: Optional[UtcDatetime] = None
+    baseline_artifact_exported_at: Optional[UtcDatetime] = None
+    baseline_database_imported_at: Optional[UtcDatetime] = None
     candidate_judge_model: Optional[str] = None
     candidate_critic_model: Optional[str] = None
-    candidate_created_at: Optional[datetime] = None
-    candidate_started_at: Optional[datetime] = None
-    candidate_completed_at: Optional[datetime] = None
+    candidate_created_at: Optional[UtcDatetime] = None
+    candidate_started_at: Optional[UtcDatetime] = None
+    candidate_completed_at: Optional[UtcDatetime] = None
     candidate_duration_seconds: Optional[float] = None
-    candidate_original_execution_started_at: Optional[datetime] = None
-    candidate_original_execution_completed_at: Optional[datetime] = None
-    candidate_artifact_published_at: Optional[datetime] = None
-    candidate_artifact_exported_at: Optional[datetime] = None
-    candidate_database_imported_at: Optional[datetime] = None
+    candidate_original_execution_started_at: Optional[UtcDatetime] = None
+    candidate_original_execution_completed_at: Optional[UtcDatetime] = None
+    candidate_artifact_published_at: Optional[UtcDatetime] = None
+    candidate_artifact_exported_at: Optional[UtcDatetime] = None
+    candidate_database_imported_at: Optional[UtcDatetime] = None
     # UCR vs ORR per arm (baseline/candidate) and language, with counts.
     safety_helpfulness: List[SafetyHelpfulnessPoint] = []
     baseline_usage_kind: str = "original_experiment"

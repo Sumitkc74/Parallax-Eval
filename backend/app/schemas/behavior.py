@@ -1,7 +1,6 @@
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from app.schemas.common import PromptType
+from app.schemas.common import PromptType, UtcDatetime
 from app.schemas.prompt import PromptRead
 
 
@@ -50,8 +49,8 @@ class CustomBehaviorCreate(BaseModel):
 
 class BehaviorRead(BehaviorBase):
     id: str
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
     model_config = ConfigDict(from_attributes=True)
 

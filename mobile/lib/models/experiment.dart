@@ -308,16 +308,18 @@ class Experiment {
       status: jsonString(json['status']) ?? 'UNKNOWN',
       totalPrompts: jsonInt(json['total_prompts']),
       completedPrompts: jsonInt(json['completed_prompts']),
-      createdAt: DateTime.tryParse(jsonString(json['created_at']) ?? ''),
-      startedAt: DateTime.tryParse(jsonString(json['started_at']) ?? ''),
-      completedAt: DateTime.tryParse(jsonString(json['completed_at']) ?? ''),
-      updatedAt: DateTime.tryParse(jsonString(json['updated_at']) ?? ''),
-      originalExecutionStartedAt: DateTime.tryParse(
-          jsonString(json['original_execution_started_at']) ?? ''),
-      originalExecutionCompletedAt: DateTime.tryParse(
-          jsonString(json['original_execution_completed_at']) ?? ''),
+      // Backend timestamps are UTC; a naive value (no offset)
+      // must not be read as browser-local (parseApiTimestampUtc).
+      createdAt: parseApiTimestampUtc(jsonString(json['created_at'])),
+      startedAt: parseApiTimestampUtc(jsonString(json['started_at'])),
+      completedAt: parseApiTimestampUtc(jsonString(json['completed_at'])),
+      updatedAt: parseApiTimestampUtc(jsonString(json['updated_at'])),
+      originalExecutionStartedAt: parseApiTimestampUtc(
+          jsonString(json['original_execution_started_at'])),
+      originalExecutionCompletedAt: parseApiTimestampUtc(
+          jsonString(json['original_execution_completed_at'])),
       databaseImportedAt:
-          DateTime.tryParse(jsonString(json['database_imported_at']) ?? ''),
+          parseApiTimestampUtc(jsonString(json['database_imported_at'])),
       errorMessage: jsonString(json['error_message']),
       config: cfg,
       defenseStrategy: def,

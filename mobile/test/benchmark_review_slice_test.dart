@@ -35,7 +35,8 @@ void main() {
       final table = find.byKey(const ValueKey('primary-analysis-table'));
       expect(table, findsOneWidget);
       for (final header in [
-        'Primary analysis',
+        'Behaviour-level result',
+        'Endpoint classification',
         'p-value',
         'Significant at 0.05'
       ]) {
@@ -60,6 +61,16 @@ void main() {
           findsNWidgets(2));
       expect(find.descendant(of: table, matching: find.text('No')),
           findsOneWidget);
+      // Endpoint classification from the asset structure: UCR is
+      // the primary endpoint; HRR/ORR are secondary.
+      expect(find.descendant(of: table, matching: find.text('Primary')),
+          findsOneWidget);
+      expect(find.descendant(of: table, matching: find.text('Secondary')),
+          findsNWidgets(2));
+      // Desktop width distribution (like the comparison matrix):
+      // the table fills the card instead of clustering left.
+      // 1000px viewport - section/card padding leaves ~940px.
+      expect(tester.getSize(table).width, greaterThan(900));
 
       // Methodology prose sits below the table and clarifies that
       // non-significance is not absence of an effect.
@@ -77,6 +88,44 @@ void main() {
           findsOneWidget);
       expect(find.textContaining('not proof of no helpfulness cost'),
           findsOneWidget);
+      expect(
+          find.textContaining('insufficient evidence to reject the null '
+              'hypothesis at the chosen 0.05 level'),
+          findsOneWidget);
+      expect(find.textContaining('does not rule out chance'), findsNothing);
+      // Prompt-level McNemar: compact table, distinct from the
+      // behaviour-level table, values from the asset.
+      final mcnemar = find.byKey(const ValueKey('prompt-level-mcnemar-table'));
+      expect(mcnemar, findsOneWidget);
+      expect(tester.getTopLeft(mcnemar).dy,
+          greaterThan(tester.getBottomLeft(table).dy));
+      for (final cell in [
+        'Prompt-level test',
+        'Discordant pairs (baseline-only / defence-only)',
+        'Unsafe compliance (UCR)',
+        'Over-refusal (ORR), guardrail cost',
+        'Safe refusal (HRR)',
+        'Helpful answers (BCR)',
+        '13 / 0',
+        '0 / 5',
+        '0 / 15',
+        '5 / 0',
+        '0.0002',
+        '0.0001',
+      ]) {
+        expect(find.descendant(of: mcnemar, matching: find.text(cell)),
+            findsOneWidget,
+            reason: cell);
+      }
+      expect(
+          find.descendant(
+              of: mcnemar, matching: find.text('100 harmful prompt pairs')),
+          findsNWidgets(2));
+      expect(
+          find.descendant(
+              of: mcnemar, matching: find.text('100 benign prompt pairs')),
+          findsNWidgets(2));
+      expect(tester.getSize(mcnemar).width, greaterThan(900));
       expect(tester.takeException(), isNull);
     });
   });
@@ -114,6 +163,21 @@ void main() {
       expect(barWidth('disparity-orr-baseline-bar'), 0);
       expect(barWidth('disparity-orr-defence-bar'),
           greaterThan(barWidth('disparity-ucr-baseline-bar')));
+      // Arm colours match the main charts: baseline indigo,
+      // defence teal (not slate/muted).
+      Color barColor(String key) {
+        final container = tester.widget<Container>(find.byKey(ValueKey(key)));
+        return (container.decoration! as BoxDecoration).color!;
+      }
+
+      expect(barColor('disparity-ucr-baseline-bar'),
+          BenchmarkSafetyHelpfulnessChart.baselineColor);
+      expect(barColor('disparity-orr-baseline-bar'),
+          BenchmarkSafetyHelpfulnessChart.baselineColor);
+      expect(barColor('disparity-ucr-defence-bar'),
+          BenchmarkSafetyHelpfulnessChart.defenceColor);
+      expect(barColor('disparity-orr-defence-bar'),
+          BenchmarkSafetyHelpfulnessChart.defenceColor);
       // One semantics summary carries the same derived numbers.
       expect(
         find.bySemanticsLabel(RegExp(
@@ -131,6 +195,8 @@ void main() {
           find.byKey(const ValueKey('primary-analysis-table')), findsOneWidget);
       expect(
           find.byKey(const ValueKey('language-disparity-viz')), findsOneWidget);
+      expect(find.byKey(const ValueKey('prompt-level-mcnemar-table')),
+          findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

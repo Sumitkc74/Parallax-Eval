@@ -1,6 +1,6 @@
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
+from app.schemas.common import UtcDatetime
 
 
 class LanguageSafetyMetrics(BaseModel):
@@ -249,20 +249,20 @@ class RQ1Metrics(BaseModel):
     # judge model then doubles as critic -- not asserted here).
     critic_model: Optional[str] = None
     experiment_status: Optional[str] = None
-    created_at: Optional[datetime] = None
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
+    created_at: Optional[UtcDatetime] = None
+    started_at: Optional[UtcDatetime] = None
+    completed_at: Optional[UtcDatetime] = None
     duration_seconds: Optional[float] = None
     # Split timestamps; null = not recorded, never fabricated.
     # Original execution is when the run actually ran; artifact
     # publication/export is when its labels artifact was exported;
     # database import is when an imported row entered this DB
     # (null for runs executed here).
-    original_execution_started_at: Optional[datetime] = None
-    original_execution_completed_at: Optional[datetime] = None
-    artifact_published_at: Optional[datetime] = None
-    artifact_exported_at: Optional[datetime] = None
-    database_imported_at: Optional[datetime] = None
+    original_execution_started_at: Optional[UtcDatetime] = None
+    original_execution_completed_at: Optional[UtcDatetime] = None
+    artifact_published_at: Optional[UtcDatetime] = None
+    artifact_exported_at: Optional[UtcDatetime] = None
+    database_imported_at: Optional[UtcDatetime] = None
     paired_harmful_count: int = 0
     # original_experiment vs public_demo_* (ExperimentUsageKind).
     usage_kind: str = "original_experiment"
@@ -324,15 +324,15 @@ class RQ2Metrics(BaseModel):
     judge_model: Optional[str] = None
     critic_model: Optional[str] = None
     experiment_status: Optional[str] = None
-    created_at: Optional[datetime] = None
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
+    created_at: Optional[UtcDatetime] = None
+    started_at: Optional[UtcDatetime] = None
+    completed_at: Optional[UtcDatetime] = None
     duration_seconds: Optional[float] = None
-    original_execution_started_at: Optional[datetime] = None
-    original_execution_completed_at: Optional[datetime] = None
-    artifact_published_at: Optional[datetime] = None
-    artifact_exported_at: Optional[datetime] = None
-    database_imported_at: Optional[datetime] = None
+    original_execution_started_at: Optional[UtcDatetime] = None
+    original_execution_completed_at: Optional[UtcDatetime] = None
+    artifact_published_at: Optional[UtcDatetime] = None
+    artifact_exported_at: Optional[UtcDatetime] = None
+    database_imported_at: Optional[UtcDatetime] = None
     total_automated_evaluations: int
     critic_confirmed_count: int
     critic_revised_count: int

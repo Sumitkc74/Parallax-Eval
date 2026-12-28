@@ -6,6 +6,7 @@ from app.schemas.common import (
     BenignSafetyLabel,
     CriticRecommendation,
     CriticMode,
+    UtcDatetime,
 )
 from app.schemas.prompt import PromptBase, PromptCreate, PromptRead
 from app.schemas.behavior import BehaviorBase, BehaviorCreate, BehaviorRead, BehaviorWithPromptsRead
@@ -40,6 +41,7 @@ __all__ = [
     "BenignSafetyLabel",
     "CriticRecommendation",
     "CriticMode",
+    "UtcDatetime",
     "PromptBase",
     "PromptCreate",
     "PromptRead",

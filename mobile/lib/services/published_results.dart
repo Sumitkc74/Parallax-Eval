@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../models/json_helpers.dart';
 import '../utils/persistent_cache.dart';
 import '../utils/rate_stats.dart';
 
@@ -204,9 +205,7 @@ class PublishedArm {
 String formatPublishedTimestampUtc(String raw) {
   final text = raw.trim();
   if (text.isEmpty) return 'Not recorded';
-  final hasZone =
-      text.endsWith('Z') || RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(text);
-  final parsed = DateTime.tryParse(hasZone ? text : '${text}Z');
+  final parsed = parseApiTimestampUtc(text);
   if (parsed == null) return 'Not recorded';
   final utc = parsed.toUtc();
   String two(int n) => n.toString().padLeft(2, '0');

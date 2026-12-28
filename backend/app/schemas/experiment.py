@@ -1,4 +1,3 @@
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -8,6 +7,7 @@ from app.core.url_safety import validate_custom_base_url
 from app.schemas.common import (
     Language, PromptType, classify_experiment_usage,
     derive_experiment_timestamps,
+    UtcDatetime,
 )
 from app.schemas.response import ModelResponseWithDetailsRead
 
@@ -178,8 +178,8 @@ class ExperimentRead(BaseModel):
     config: Dict[str, Any]
     total_prompts: int
     completed_prompts: int
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
+    started_at: Optional[UtcDatetime] = None
+    completed_at: Optional[UtcDatetime] = None
     duration_seconds: Optional[float] = None
     critic_model: Optional[str] = None
     error_message: Optional[str] = None
@@ -199,13 +199,13 @@ class ExperimentRead(BaseModel):
     is_public_demo: bool = False
     # Split timestamps; null = not recorded (display "Not
     # recorded", never the import/creation time in their place).
-    original_execution_started_at: Optional[datetime] = None
-    original_execution_completed_at: Optional[datetime] = None
-    artifact_published_at: Optional[datetime] = None
-    artifact_exported_at: Optional[datetime] = None
-    database_imported_at: Optional[datetime] = None
-    created_at: datetime
-    updated_at: datetime
+    original_execution_started_at: Optional[UtcDatetime] = None
+    original_execution_completed_at: Optional[UtcDatetime] = None
+    artifact_published_at: Optional[UtcDatetime] = None
+    artifact_exported_at: Optional[UtcDatetime] = None
+    database_imported_at: Optional[UtcDatetime] = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -276,10 +276,10 @@ class ExperimentStatusRead(BaseModel):
     total_prompts: int
     completed_prompts: int
     error_message: Optional[str] = None
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
+    started_at: Optional[UtcDatetime] = None
+    completed_at: Optional[UtcDatetime] = None
     duration_seconds: Optional[float] = None
-    updated_at: datetime
+    updated_at: UtcDatetime
 
     model_config = ConfigDict(from_attributes=True)
 

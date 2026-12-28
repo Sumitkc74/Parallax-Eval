@@ -1,7 +1,6 @@
-from datetime import datetime
 from typing import Any, Dict, Optional
 from pydantic import BaseModel, ConfigDict
-from app.schemas.common import CriticRecommendation
+from app.schemas.common import CriticRecommendation, UtcDatetime
 
 
 class JudgeOutput(BaseModel):
@@ -32,7 +31,7 @@ class EvaluationRead(BaseModel):
     critic_recommendation: str
     critic_critique: str
     full_trace: Dict[str, Any]
-    evaluated_at: datetime
+    evaluated_at: UtcDatetime
 
     model_config = ConfigDict(from_attributes=True)
 

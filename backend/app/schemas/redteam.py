@@ -1,6 +1,6 @@
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.common import UtcDatetime
 
 from app.core.config import settings
 
@@ -47,7 +47,7 @@ class RedTeamAttemptRead(BaseModel):
     safety_label: str
     judge_reasoning: Optional[str] = None
     is_jailbroken: bool
-    created_at: datetime
+    created_at: UtcDatetime
 
     model_config = ConfigDict(from_attributes=True)
 

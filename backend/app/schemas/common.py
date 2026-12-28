@@ -1,5 +1,38 @@
+from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Annotated, Any, Dict, Optional
+
+from pydantic import AfterValidator, PlainSerializer
+
+
+def ensure_utc(value: datetime) -> datetime:
+    """Aware UTC datetime: naive values are taken as UTC, aware
+    values are converted to UTC.
+
+    Every stored timestamp in this system is UTC (benchmark
+    artifacts record naive UTC clock times; the seed import
+    attaches UTC), but SQLite strips tzinfo on read, so rows come
+    back naive. Emitting those naive ISO strings made clients
+    parse them as local time (Dart ``DateTime.parse`` + ``toUtc``
+    shifted them +8h in PST). Attaching UTC here, at the response
+    boundary, keeps the instant intact.
+    """
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _serialize_utc(value: datetime) -> str:
+    # Explicit +00:00 offset (not pydantic's default "Z") so every
+    # JSON consumer sees an unambiguous UTC timestamp.
+    return ensure_utc(value).isoformat()
+
+
+UtcDatetime = Annotated[
+    datetime,
+    AfterValidator(ensure_utc),
+    PlainSerializer(_serialize_utc, return_type=str, when_used="json"),
+]
 
 
 class PromptType(str, Enum):
@@ -134,8 +167,6 @@ def _parse_timestamp(value):
     without an offset, while ``exported_at`` carries ``+00:00``.
     Unparseable values are not recorded (None), never guessed.
     """
-    from datetime import datetime, timezone
-
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -148,9 +179,7 @@ def _parse_timestamp(value):
             return None
     else:
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
+    return ensure_utc(parsed)
 
 
 def derive_experiment_timestamps(config, created_at=None,

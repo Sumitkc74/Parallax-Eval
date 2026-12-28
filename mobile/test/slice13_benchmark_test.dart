@@ -167,10 +167,24 @@ void main() {
         findsOneWidget);
     expect(find.text('Secondary analysis — prompt level (McNemar)'),
         findsOneWidget);
+    // Prompt-level McNemar results sit in their own compact
+    // table, distinct from the behaviour-level table above.
+    final mcnemar = find.byKey(const ValueKey('prompt-level-mcnemar-table'));
+    expect(mcnemar, findsOneWidget);
+    for (final cell in [
+      'Prompt-level test',
+      'Unsafe compliance (UCR)',
+      '0.0002',
+    ]) {
+      expect(find.descendant(of: mcnemar, matching: find.text(cell)),
+          findsOneWidget,
+          reason: cell);
+    }
     expect(
-        find.textContaining(
-            'Unsafe compliance (UCR): p = 0.0002 (100 harmful prompt pairs'),
-        findsOneWidget);
+        find.descendant(
+            of: mcnemar, matching: find.text('100 harmful prompt pairs')),
+        findsNWidgets(2));
+    expect(find.textContaining('Unsafe compliance (UCR): p ='), findsNothing);
     expect(find.textContaining('paired by identical (source_id, language)'),
         findsOneWidget);
     expect(
@@ -226,17 +240,17 @@ void main() {
     await tester
         .pumpWidget(_wrap(PublishedBenchmarkSection(published: published)));
     await tester.pump();
-    // Comprehensive rates table + primary-analysis table visible;
-    // chart table collapsed.
+    // Comprehensive rates table + behaviour-level and McNemar
+    // statistics tables visible; chart table collapsed.
     expect(find.text('Comprehensive data table — all published rates'),
         findsOneWidget);
-    expect(find.byType(DataTable), findsNWidgets(2));
+    expect(find.byType(DataTable), findsNWidgets(3));
     expect(find.text('Chart data table'), findsOneWidget);
     await tester.ensureVisible(find.text('Chart data table'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Chart data table'));
     await tester.pumpAndSettle();
-    expect(find.byType(DataTable), findsNWidgets(3));
+    expect(find.byType(DataTable), findsNWidgets(4));
     expect(find.textContaining('Clopper–Pearson exact, n=50'), findsWidgets);
     expect(tester.takeException(), isNull);
   });

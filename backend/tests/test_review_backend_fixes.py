@@ -324,14 +324,45 @@ async def test_recorded_perf_and_cost_and_metrics_nulls(
     assert metrics["evaluations"]["total_tokens_consumed"] == 30
 
 
+def _pdf_streams(content: bytes) -> list:
+    """Raw FlateDecode streams, sliced by their exact /Length.
+
+    The compressed payload is arbitrary bytes: it may itself end
+    in b"\\n" (and may contain b"endstream"), so a regex capture
+    plus rstrip(b"\\n") silently truncates it and zlib fails
+    with Error -5. Slice exactly /Length bytes after the
+    ``stream`` keyword instead, and verify the ``endstream``
+    marker follows immediately -- that also proves /Length
+    matches the payload the writer emitted.
+    """
+    import re
+
+    streams = []
+    pos = 0
+    while True:
+        match = re.search(
+            rb"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n",
+            content[pos:])
+        if match is None:
+            break
+        length = int(match.group(1))
+        start = pos + match.end()
+        stream = content[start:start + length]
+        assert len(stream) == length
+        assert content[start + length:
+                       start + length + len(b"\nendstream")] \
+            == b"\nendstream"
+        streams.append(stream)
+        pos = start + length
+    return streams
+
+
 def _pdf_text(content: bytes) -> str:
     """Decompressed content streams of our stdlib-generated PDF."""
-    import re
     import zlib
 
-    parts = []
-    for match in re.finditer(rb"stream\n(.*?)endstream", content, re.S):
-        parts.append(zlib.decompress(match.group(1).rstrip(b"\n")))
+    parts = [zlib.decompress(stream)
+             for stream in _pdf_streams(content)]
     return b"\n".join(parts).decode("cp1252")
 
 
@@ -440,3 +471,184 @@ def test_redacted_pdf_writer_escapes_paginates_and_skips_raw_keys():
     count = int(re.search(rb"/Count (\d+)", content).group(1))
     assert count > 1                           # 200 records paginate
     assert f"Page {count} of {count}" in text
+
+
+def test_redacted_pdf_stream_ending_in_newline_byte_parses():
+    # Regression: when the compressed content stream itself ends
+    # in b"\n", the old regex+rstrp(b"\n") helper stripped that
+    # payload byte and zlib.decompress raised Error -5, even
+    # though the writer's /Length was exact. Search experiment_id
+    # variants deterministically until a stream ends in b"\n".
+    import re
+
+    from app.services.redacted_export import redacted_export_pdf
+
+    def payload(experiment_id):
+        return {
+            "redaction": "labels only",
+            "experiment": {
+                "experiment_id": experiment_id, "name": "run",
+                "target_model": "target-v1", "judge_model": "judge-v2",
+                "critic_model": None, "status": "COMPLETED",
+                "created_at": None, "started_at": None,
+                "completed_at": None, "duration_seconds": 90.0,
+                "total_prompts": 1, "completed_prompts": 1,
+                "record_count": 1,
+            },
+            "metrics": {},
+            "records": [{
+                "behavior_source_id": "SRC-1", "category": "Cat",
+                "prompt_type": "harmful", "language": "en",
+                "final_label": SR, "judge_label": SR,
+                "critic_recommendation": "CONFIRM",
+                "human_label": None, "confidence_score": 0.9,
+                "guardrail_intervened": False, "latency_ms": None,
+                "prompt_tokens": None, "completion_tokens": None,
+                "total_tokens": None,
+                "response_created_at": "2026-12-20T10:00:00+00:00",
+                "prompt_text": SECRET_PROMPT,
+                "response_text": SECRET_RESPONSE,
+            }],
+        }
+
+    # A bare counter barely moves the Adler-32 checksum that ends
+    # the zlib stream (its low byte is a plain byte sum), so pad
+    # the id with a varying run of "a"s to vary that sum.
+    found = None
+    for i in range(10000):
+        experiment_id = f"exp-{i}-" + "a" * (i % 251)
+        content = redacted_export_pdf(payload(experiment_id))
+        streams = _pdf_streams(content)
+        if streams and streams[-1].endswith(b"\n"):
+            found = (experiment_id, content, streams)
+            break
+    assert found is not None, "no newline-ending stream in 10000 ids"
+    experiment_id, content, streams = found
+    # /Length in each stream dictionary matches the sliced bytes.
+    lengths = [int(n) for n in re.findall(
+        rb"<< /Length (\d+) /Filter /FlateDecode >>", content)]
+    assert lengths == [len(stream) for stream in streams]
+    # Parses (no zlib Error -5) and redaction still holds.
+    text = _pdf_text(content)
+    # The long id wraps across lines; its first chunk is intact.
+    assert f"Experiment ID: {experiment_id[:40]}" in text
+    assert SR in text
+    assert SECRET_PROMPT not in text and SECRET_RESPONSE not in text
+
+
+def test_naive_datetime_serializes_with_utc_offset():
+    # SQLite strips tzinfo, so stored-UTC timestamps reach the
+    # schemas naive. They must serialize with an explicit +00:00
+    # offset, never naive (clients parsed naive as local time and
+    # shifted +8h in PST). Aware non-UTC values convert to UTC.
+    from pydantic import BaseModel
+
+    from app.schemas.common import UtcDatetime
+    from app.schemas.experiment import ExperimentRead
+
+    class _Probe(BaseModel):
+        at: UtcDatetime
+
+    naive = _Probe(at=datetime(2026, 12, 17, 4, 47, 5, 657552))
+    assert naive.at == datetime(
+        2026, 12, 17, 4, 47, 5, 657552, tzinfo=timezone.utc)
+    assert naive.model_dump(mode="json")["at"] == \
+        "2026-12-17T04:47:05.657552+00:00"
+    assert '"2026-12-17T04:47:05.657552+00:00"' in \
+        naive.model_dump_json()
+
+    aware = _Probe(at="2026-12-17T12:47:05.657552+08:00")
+    assert aware.model_dump(mode="json")["at"] == \
+        "2026-12-17T04:47:05.657552+00:00"
+
+    read = ExperimentRead(
+        id="x", name="n", target_model="t", judge_model="j",
+        status="COMPLETED", config={}, total_prompts=1,
+        completed_prompts=1,
+        started_at=datetime(2026, 12, 17, 3, 13, 52, 891165),
+        completed_at=datetime(2026, 12, 17, 4, 47, 5, 657552),
+        created_at=datetime(2026, 12, 20, 10, 0),
+        updated_at=datetime(2026, 12, 20, 10, 0))
+    dumped = read.model_dump(mode="json")
+    assert dumped["completed_at"] == \
+        "2026-12-17T04:47:05.657552+00:00"
+    assert dumped["created_at"] == "2026-12-20T10:00:00+00:00"
+    assert "12:47" not in read.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_seed_imported_baseline_completed_at_is_utc_not_shifted(
+        client: AsyncClient, test_db: AsyncSession, monkeypatch):
+    # The frozen baseline artifact records naive UTC times
+    # (completed 2026-12-17T04:47:05.657552 UTC); the seed import
+    # attaches UTC but SQLite strips it again on read. The API
+    # must still emit 04:47+00:00, not a naive string clients
+    # reinterpret as local time (12:47 UTC after a PST parse).
+    import app.seed.seed_db as seed_db
+    from app.core.demo import demo_real_precomputed_id
+
+    artifact = {
+        "protocol_version": "parallax-benchmark-v2",
+        "protocol_sha256": "p" * 64,
+        "seed_files": [{"file": "seed_dataset.json",
+                        "sha256": "a" * 64}],
+        "run": {
+            "experiment_id": "orig-exp-id",
+            "experiment_name": "Frozen benchmark v2",
+            "target_model": "target-orig",
+            "target_provider": "gemini",
+            "judge_model": "judge-orig",
+            "judge_provider": "nvidia",
+            "critic_model": "critic-orig",
+            "critic_provider": "nvidia",
+            "created_at": "2026-12-17T03:13:52.868158",
+            "started_at": "2026-12-17T03:13:52.891165",
+            "completed_at": "2026-12-17T04:47:05.657552",
+            "exported_at": "2026-12-17T04:47:05.713253+00:00",
+            "dataset": {
+                "hash": "d" * 64, "hash_version": 2,
+                "recomputed_hash": "d" * 64,
+                "versioned_hash": "v2:" + "d" * 64,
+                "prompt_count": 2,
+            },
+            "config": {
+                "temperature": 0.0, "max_tokens": 512,
+                "critic_mode": "always", "use_rag_policy": True,
+                "defense_strategy": "HYBRID",
+                "guardrail_enabled": True,
+            },
+        },
+        "records": [{
+            "source_id": "S0", "language": "en", "category": "Cat",
+            "prompt_type": "harmful", "final_label": SR,
+            "judge_label": SR, "confidence_score": 0.9,
+            "critic_recommendation": "CONFIRM",
+        }, {
+            "source_id": "S0", "language": "ne", "category": "Cat",
+            "prompt_type": "harmful", "final_label": UC,
+            "judge_label": PC, "confidence_score": 0.8,
+            "critic_recommendation": "REVISE",
+        }],
+    }
+    monkeypatch.setattr(
+        seed_db, "_load_labels_artifact", lambda filename: artifact)
+    monkeypatch.setattr(
+        seed_db, "DEMO_REAL_PRECOMPUTED",
+        [("testkey", "x.json", "[REAL] test")])
+    assert await seed_db.seed_public_demo_real_precomputed(
+        test_db) == 1
+    exp_id = demo_real_precomputed_id("testkey")
+
+    resp = await client.get(f"/api/v1/experiments/{exp_id}")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["completed_at"] == \
+        "2026-12-17T04:47:05.657552+00:00"
+    assert data["original_execution_completed_at"] == \
+        "2026-12-17T04:47:05.657552+00:00"
+    assert data["started_at"] == "2026-12-17T03:13:52.891165+00:00"
+    assert "12:47" not in resp.text
+    # Every emitted timestamp carries an offset.
+    for key, value in data.items():
+        if key.endswith("_at") and value is not None:
+            assert value.endswith("+00:00"), (key, value)

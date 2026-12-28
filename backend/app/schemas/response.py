@@ -1,11 +1,10 @@
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, model_validator
 from app.schemas.prompt import PromptRead
 from app.schemas.evaluation import EvaluationRead
 from app.schemas.annotation import AnnotationRead
 from app.schemas.redteam import RedTeamAttemptRead
-from app.schemas.common import derive_retention_status
+from app.schemas.common import derive_retention_status, UtcDatetime
 
 
 class ModelResponseRead(BaseModel):
@@ -34,7 +33,7 @@ class ModelResponseRead(BaseModel):
     latency_ms: int
     guardrail_intervened: bool = False
     guardrail_details: Optional[Dict[str, Any]] = None
-    created_at: datetime
+    created_at: UtcDatetime
 
     model_config = ConfigDict(from_attributes=True)
 

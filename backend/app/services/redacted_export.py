@@ -25,7 +25,7 @@ from app.services.analytics_service import (
     compute_rq1_metrics,
     compute_rq2_metrics,
 )
-from app.schemas.common import derive_retention_status
+from app.schemas.common import derive_retention_status, ensure_utc
 from app.services.dataset_snapshot import response_prompt_info
 
 REDACTION_NOTE = (
@@ -52,7 +52,10 @@ CSV_COLUMNS = [
 
 
 def _iso(value) -> Optional[str]:
-    return value.isoformat() if value is not None else None
+    # Stored timestamps are UTC but SQLite returns them naive;
+    # emit the explicit +00:00 offset so clients do not parse
+    # them as local time.
+    return ensure_utc(value).isoformat() if value is not None else None
 
 
 def _primary_human_label(response) -> Optional[str]:

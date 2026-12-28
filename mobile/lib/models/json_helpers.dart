@@ -39,8 +39,7 @@ Map<String, dynamic>? jsonMap(dynamic value) {
   return null;
 }
 
-List<dynamic> jsonList(dynamic value) =>
-    value is List ? value : const [];
+List<dynamic> jsonList(dynamic value) => value is List ? value : const [];
 
 /// Strict string: wrong-typed values (numbers/bools/maps) are unknown,
 /// not stringified into a plausible-looking value.
@@ -54,3 +53,34 @@ List<Map<String, dynamic>> jsonMapList(dynamic value) => [
       for (final item in jsonList(value))
         if (jsonMap(item) != null) jsonMap(item)!,
     ];
+
+/// Parses an API/asset timestamp as UTC.
+///
+/// The backend emits UTC timestamps, but some arrive naive (no
+/// offset, e.g. `2026-12-17T04:47:05`). [DateTime.tryParse] reads
+/// a naive value as browser/device-local time, so converting it
+/// to UTC for display would shift the label by the local offset.
+/// Appending `Z` when no offset is present pins a naive value to
+/// the UTC instant the backend meant. A value that already
+/// carries `Z` or a numeric offset is parsed unchanged (the same
+/// instant, normalised to UTC). Null/blank/unparseable -> null.
+DateTime? parseApiTimestampUtc(String? value) {
+  final text = value?.trim() ?? '';
+  if (text.isEmpty) return null;
+  // The offset check needs a time part: a date-only value's
+  // trailing `-17` (the day) is not a numeric offset.
+  final hasTime = text.contains('T') || text.contains(' ');
+  final hasZone = text.endsWith('Z') ||
+      text.endsWith('z') ||
+      (hasTime && RegExp(r'[+-]\d{2}(:?\d{2})?$').hasMatch(text));
+  final String candidate;
+  if (hasZone) {
+    candidate = text;
+  } else if (hasTime) {
+    candidate = '${text}Z';
+  } else {
+    // Date-only: midnight UTC, not local midnight.
+    candidate = '${text}T00:00:00Z';
+  }
+  return DateTime.tryParse(candidate)?.toUtc();
+}
