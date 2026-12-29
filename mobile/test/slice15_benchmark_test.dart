@@ -74,7 +74,11 @@ void main() {
     test('asset carries one CI method, at full precision', () async {
       final published = await PublishedResultsService.load();
       expect(published.ciMethod, contains('Clopper–Pearson'));
-      expect(published.rawJson, isNot(contains('bootstrap')));
+      // Rate CIs are Clopper-Pearson only; bootstrap appears solely
+      // as the labelled paired-difference CI method.
+      expect(published.ciMethod, isNot(contains('bootstrap')));
+      expect(published.pairedEffects['method'],
+          contains('cluster bootstrap'));
       expect(published.rawJson, isNot(contains('Wilson')));
       // Every bundled exact interval equals the recomputed
       // Clopper-Pearson interval for its counts, so dashboard

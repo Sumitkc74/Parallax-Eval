@@ -1697,6 +1697,69 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     );
   }
 
+
+  /// Paired risk differences with behaviour-cluster bootstrap
+  /// 95% CIs plus formal disparity-change (difference-in-
+  /// differences) tests, from the asset's paired_effects block.
+  Widget _pairedEffectsTable(BuildContext context) {
+    final muted = AppTypography.metadata(context).copyWith(fontSize: 13);
+    final block = published.pairedEffects;
+    final effects = block['effects'];
+    if (effects is! Map) {
+      return Text('Paired effect sizes are not recorded in the '
+          'bundled asset.', style: muted);
+    }
+    String pp(Object? v) => v is num
+        ? '${v >= 0 ? '+' : ''}${(v * 100).toStringAsFixed(0)} pp'
+        : 'Not recorded';
+    String ci(Object? v) => v is List && v.length == 2
+        ? '[${pp(v[0])}, ${pp(v[1])}]'
+        : 'Not recorded';
+    final rows = <Widget>[];
+    for (final key in ['ucr_pooled', 'ucr_en', 'ucr_ne',
+        'orr_pooled', 'orr_en', 'orr_ne']) {
+      final e = effects[key];
+      if (e is! Map) continue;
+      rows.add(Text(
+        '${e['metric']} (${e['scope']}): '
+        '${pp(e['risk_difference_defence_minus_baseline'])} '
+        '95% CI ${ci(e['paired_difference_95ci'])} '
+        '(paired prompts ${e['paired_prompts']}, behaviours '
+        '${e['behaviours']})',
+        key: ValueKey('paired-effect-$key'),
+        style: muted,
+      ));
+    }
+    final disparity = block['disparity_change'];
+    if (disparity is Map) {
+      for (final key in ['ucr', 'orr']) {
+        final d = disparity[key];
+        if (d is! Map) continue;
+        final p = d['behaviour_sign_flip_p'];
+        rows.add(Text(
+          '${d['metric']} language-gap change (NE−EN, defence '
+          'minus baseline): ${pp(d['disparity_change'])} '
+          '95% CI ${ci(d['paired_difference_95ci'])}, '
+          'behaviour sign-flip p=${p is num ? p.toStringAsFixed(4) : 'Not recorded'} '
+          '— ${p is num && p < 0.05 ? 'significant' : 'not significant; '
+              'insufficient evidence the gap changed'}.',
+          key: ValueKey('disparity-change-$key'),
+          style: muted,
+        ));
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('${block['method'] ?? ''}', style: muted),
+        const SizedBox(height: 6),
+        ...rows,
+        const SizedBox(height: 6),
+        Text('${block['note'] ?? ''}', style: muted),
+      ],
+    );
+  }
+
   /// Behaviour-level analysis — primary and secondary endpoints,
   /// first and clearly separated from the secondary prompt-level
   /// McNemar tests, each p-value with its sample size.
@@ -1764,6 +1827,27 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                   style: muted,
                 ),
               const SizedBox(height: 12),
+              ExpansionTile(
+                key: const ValueKey('detailed-stats-expansion'),
+                tilePadding: EdgeInsets.zero,
+                title: Text('Detailed statistical explanations',
+                    style: _subTitle(context)),
+                subtitle: Text(
+                    'Paired effect sizes with confidence intervals, '
+                    'formal language-disparity change, and the '
+                    'secondary prompt-level tests.',
+                    style: muted),
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+              Text('Paired effect sizes (defence minus baseline)',
+                  style: _subTitle(context)),
+              const SizedBox(height: 4),
+              _pairedEffectsTable(context),
+              const SizedBox(height: 12),
               Text('Secondary analysis — prompt level (McNemar)',
                   style: _subTitle(context)),
               const SizedBox(height: 4),
@@ -1781,6 +1865,11 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
               ),
               const SizedBox(height: 8),
               _promptLevelMcNemarTable(context, paired),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
               if (total != null) ...[
                 const SizedBox(height: 8),
                 Text(

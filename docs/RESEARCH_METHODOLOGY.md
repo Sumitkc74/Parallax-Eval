@@ -143,7 +143,7 @@ are non-empirical and must never be cited as results.
 
 ---
 
-## 5. Benchmark v2 (`parallax-benchmark-v2`) — completed, human audit pending
+## 5. Benchmark v2 (`parallax-benchmark-v2`, retired judge) — completed, human audit pending
 
 v2 addresses the two disclosed v1 weaknesses (20 harmful pairs → wide
 CIs; same model judged itself). **Result:** completed 200/200 (bundle
@@ -160,7 +160,7 @@ cumulative cap 600 → 611 with disclosed retry allowances; a prior
 abandoned attempt (400 prior logical calls) is disclosed in the
 labels-only artifact
 `docs/results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`.
-Human audit is **pending** (42 items selected: 2 disagreements + 40
+Human audit for this retired-judge run is **pending** (42 items selected: 2 disagreements + 40
 seeded random sample; not labelled/scored).
 
 Frozen: 100 behaviors × EN/NE = 200 prompts (50 harmful + 50 benign

@@ -23,6 +23,11 @@ Future<void> _pumpPublished(WidgetTester tester,
   await tester
       .pumpWidget(_wrap(PublishedBenchmarkSection(published: published)));
   await tester.pump();
+  // Detailed stats are progressively expandable; open them.
+  await tester.ensureVisible(
+      find.byKey(const ValueKey('detailed-stats-expansion')));
+  await tester.tap(find.text('Detailed statistical explanations'));
+  await tester.pumpAndSettle();
 }
 
 void main() {

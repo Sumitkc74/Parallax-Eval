@@ -57,7 +57,7 @@ Reference numbers are the `EVALUATION.md` §9 list.
 - **Judge independence:** external items must be judged with the
   labeller held fixed across arms (`use_rag_policy` off in all
   arms, per `EVALUATION.md` §3.4) and ideally with human labels on
-  a sample; the pending v2 human audit comes first.
+  a sample; the pending retired-judge v2 human audit comes first.
 - **Cost/quota:** each external arm is a new frozen protocol with
   its own call cap; no budget is allocated yet.
 - **Contamination:** target/judge models may have seen these

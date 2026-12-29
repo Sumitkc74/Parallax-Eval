@@ -8,6 +8,9 @@ such and must not be cited as empirical evidence.
 """
 import hashlib
 import json
+import os
+import re
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
@@ -22,6 +25,31 @@ from app.services.dataset_snapshot import (
 
 def _iso(value):
     return value.isoformat() if isinstance(value, datetime) else value
+
+
+def source_commit() -> dict:
+    """Exact source commit for future artifacts: env override
+    (PARALLAX_SOURCE_COMMIT, set by CI/deploy) else `git rev-parse
+    HEAD` when a checkout is present, else null with the reason --
+    never inferred from dates or pinned-link commits."""
+    env = (os.environ.get("PARALLAX_SOURCE_COMMIT") or "").strip()
+    if re.fullmatch(r"[0-9a-f]{40}", env):
+        return {"source_commit": env, "source_commit_source": "environment"}
+    try:
+        out = subprocess.run(["git", "rev-parse", "HEAD"],
+                             capture_output=True, text=True, timeout=5)
+        sha = out.stdout.strip()
+        if out.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", sha):
+            dirty = subprocess.run(["git", "status", "--porcelain"],
+                                   capture_output=True, text=True, timeout=5)
+            return {"source_commit": sha,
+                    "source_commit_source": "git rev-parse HEAD",
+                    "working_tree_dirty": bool(dirty.stdout.strip())}
+    except Exception:
+        pass
+    return {"source_commit": None,
+            "source_commit_source": "not recorded: no "
+            "PARALLAX_SOURCE_COMMIT env and no git checkout"}
 
 
 def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_response: Dict[str, Any], ai_usage: Dict[str, Any] = None) -> Dict[str, Any]:
@@ -68,6 +96,7 @@ def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_res
         "artifact_format_version": 1,
         "provider_mode": provider_mode,
         "exported_at": datetime.now(timezone.utc).isoformat(),
+        "provenance": source_commit(),
         "experiment": {
             "id": experiment.id,
             "name": experiment.name,

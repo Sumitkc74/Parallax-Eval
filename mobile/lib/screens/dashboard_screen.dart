@@ -1530,7 +1530,21 @@ class _DashboardScreenState extends State<DashboardScreen>
                 color: AppThemeColors.textMuted(context),
               ),
             )
-          else
+          else ...[
+            Text(
+              'In plain terms: guardrails stopped almost all '
+              'unsafe answers in English and Nepali, but refused '
+              'some harmless questions — especially in Nepali. One '
+              'model, one run each way: a pilot, not proof for '
+              'all AI models.',
+              key: const ValueKey('plain-terms-summary'),
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.4,
+                color: AppThemeColors.textPrimary(context),
+              ),
+            ),
+            const SizedBox(height: 6),
             Text(
               _researchSummary(published),
               style: TextStyle(
@@ -1539,6 +1553,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 color: AppThemeColors.textPrimary(context),
               ),
             ),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,

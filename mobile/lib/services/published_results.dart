@@ -300,6 +300,7 @@ class PublishedBenchmark {
     this.verdict = const {},
     this.provenance = const {},
     this.judgeCriticAgreement = const {},
+    this.pairedEffects = const {},
   });
 
   final String title;
@@ -332,6 +333,11 @@ class PublishedBenchmark {
   /// confirmed all 400 records, 0 disagreements); distinct from
   /// the human-audit agreement in [humanAudit].
   final Map<String, dynamic> judgeCriticAgreement;
+
+  /// Paired effect sizes (risk difference + cluster-bootstrap CI)
+  /// and formal disparity-change tests, recomputed from artifact
+  /// labels by scripts/compute_paired_effects.py.
+  final Map<String, dynamic> pairedEffects;
   final List<String> limitations;
 
   /// The exact bundled JSON this was parsed from (for caching).
@@ -432,6 +438,8 @@ class PublishedBenchmark {
       provenance: json['provenance'] as Map<String, dynamic>? ?? const {},
       judgeCriticAgreement:
           json['judge_critic_agreement'] as Map<String, dynamic>? ?? const {},
+      pairedEffects:
+          json['paired_effects'] as Map<String, dynamic>? ?? const {},
       limitations: (json['limitations'] as List)
           .map((e) => e as String)
           .toList(growable: false),
@@ -460,7 +468,7 @@ class PublishedResultsService {
   // not be shown beside the standardized chart intervals.
   // v3: provenance, judge-critic agreement and the primary
   // behaviour-level analysis added; a v2 cached copy lacks them.
-  static const String cacheKey = 'parallax.published_benchmark.v4';
+  static const String cacheKey = 'parallax.published_benchmark.v5';
 
   /// Synchronous cache read for first-frame display on refresh
   /// (web localStorage). Returns null on a miss or a corrupt /

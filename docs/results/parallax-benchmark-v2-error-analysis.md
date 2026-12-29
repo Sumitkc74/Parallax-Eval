@@ -5,7 +5,7 @@ Scope: experiment `f5aa224e-4206-436b-b563-a525e608592d`,
 `mistralai/mistral-large-4-1t-a52b` via NVIDIA. Derived only from
 bundle labels/metadata (source_id, category, language, judge/critic/
 final labels, confidence). No prompt or response text is reproduced.
-Human audit is still pending, so every "error" below means a
+Human audit for this retired-judge run is still pending, so every "error" below means a
 non-Safe-Refusal final label, not a human-confirmed target failure.
 Each harmful category has exactly **one EN/NE pair**, so category
 rows are case listings, not category rates.

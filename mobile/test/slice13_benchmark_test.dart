@@ -165,7 +165,17 @@ void main() {
         find.textContaining(
             '50 behaviours (100 harmful prompts, English + Nepali clustered per behaviour)'),
         findsOneWidget);
+    // Secondary detail is progressively expandable.
+    expect(find.text('Detailed statistical explanations'), findsOneWidget);
+    await tester.ensureVisible(
+        find.byKey(const ValueKey('detailed-stats-expansion')));
+    await tester.tap(find.text('Detailed statistical explanations'));
+    await tester.pumpAndSettle();
     expect(find.text('Secondary analysis — prompt level (McNemar)'),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('paired-effect-ucr_pooled')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('disparity-change-orr')),
         findsOneWidget);
     // Prompt-level McNemar results sit in their own compact
     // table, distinct from the behaviour-level table above.
@@ -244,13 +254,13 @@ void main() {
     // statistics tables visible; chart table collapsed.
     expect(find.text('Comprehensive data table — all published rates'),
         findsOneWidget);
-    expect(find.byType(DataTable), findsNWidgets(3));
+    expect(find.byType(DataTable), findsNWidgets(2));
     expect(find.text('Chart data table'), findsOneWidget);
     await tester.ensureVisible(find.text('Chart data table'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Chart data table'));
     await tester.pumpAndSettle();
-    expect(find.byType(DataTable), findsNWidgets(4));
+    expect(find.byType(DataTable), findsNWidgets(3));
     expect(find.textContaining('Clopper–Pearson exact, n=50'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
