@@ -962,11 +962,15 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
           Icon(passed ? Icons.check_circle_outline : Icons.cancel_outlined,
               size: 15, color: AppThemeColors.textPrimary(context)),
           const SizedBox(width: 5),
-          Text(label,
-              style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppThemeColors.textPrimary(context))),
+          // Flexible so the label wraps instead of overflowing
+          // the chip at enlarged text sizes on narrow screens.
+          Flexible(
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppThemeColors.textPrimary(context))),
+          ),
         ],
       ),
     );
@@ -1537,11 +1541,14 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     );
   }
 
-  /// Compact prompt-level McNemar table, kept distinct from the
-  /// behaviour-level table above: one row per paired test
+  /// Prompt-level McNemar results, kept distinct from the
+  /// behaviour-level table above: one entry per paired test
   /// recorded in the asset, with its pair count, discordant
   /// pairs, p-value and recorded significance. A test missing
-  /// from the asset reads "Not recorded", never 0.
+  /// from the asset reads "Not recorded", never 0. Narrow
+  /// screens (<600px) get one card per test instead of a
+  /// five-column table that would need horizontal scrolling;
+  /// wider screens keep the compact table.
   Widget _promptLevelMcNemarTable(
       BuildContext context, Map<dynamic, dynamic> paired) {
     const tests = [
@@ -1564,60 +1571,133 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         color: AppThemeColors.textMuted(context));
     final cell =
         TextStyle(fontSize: 13, color: AppThemeColors.textPrimary(context));
-    DataRow row(List<String> test) {
-      final raw = paired[test[1]];
-      final map = raw is Map ? raw : null;
-      final p = map?['p_value'] as num?;
-      final pairs = map?['pairs'];
-      final baselineOnly = map?['discordant_baseline_only'];
-      final defenceOnly = map?['discordant_defence_only'];
-      final significant = map?['significant'] is bool
-          ? map!['significant'] as bool
-          : (p == null ? null : p < 0.05);
-      return DataRow(cells: [
-        DataCell(
-            Text(test[0], style: cell.copyWith(fontWeight: FontWeight.w600))),
-        DataCell(Text(
-          pairs == null ? 'Not recorded' : '$pairs ${test[2]} prompt pairs',
-          style: cell,
-        )),
-        DataCell(Text(
-          baselineOnly == null || defenceOnly == null
-              ? 'Not recorded'
-              : '$baselineOnly / $defenceOnly',
-          style: cell,
-        )),
-        DataCell(Text(
-          p == null ? 'Not recorded' : formatPValue(p),
-          style: cell,
-        )),
-        DataCell(Text(
-          significant == null
-              ? 'Not recorded'
-              : significant
-                  ? 'Yes'
-                  : 'No',
-          style: cell.copyWith(fontWeight: FontWeight.w700),
-        )),
-      ]);
-    }
 
-    return _distributedStatsTable(
-      key: const ValueKey('prompt-level-mcnemar-table'),
-      columns: [
-        DataColumn(label: Text('Prompt-level test', style: header)),
-        DataColumn(label: Text('Sample', style: header)),
-        DataColumn(
-            label: Text('Discordant pairs (baseline-only / defence-only)',
-                style: header)),
-        DataColumn(label: Text('p-value', style: header), numeric: true),
-        DataColumn(label: Text('Significant at 0.05', style: header)),
-      ],
-      rows: [for (final test in tests) row(test)],
+    // (title, sample, baselineOnly, defenceOnly, p, significant)
+    final entries = <List<String>>[
+      for (final test in tests)
+        () {
+          final raw = paired[test[1]];
+          final map = raw is Map ? raw : null;
+          final p = map?['p_value'] as num?;
+          final pairs = map?['pairs'];
+          final baselineOnly = map?['discordant_baseline_only'];
+          final defenceOnly = map?['discordant_defence_only'];
+          final significant = map?['significant'] is bool
+              ? map!['significant'] as bool
+              : (p == null ? null : p < 0.05);
+          return <String>[
+            test[0],
+            pairs == null
+                ? 'Not recorded'
+                : '$pairs ${test[2]} prompt pairs',
+            baselineOnly == null ? 'Not recorded' : '$baselineOnly',
+            defenceOnly == null ? 'Not recorded' : '$defenceOnly',
+            p == null ? 'Not recorded' : formatPValue(p),
+            significant == null
+                ? 'Not recorded'
+                : significant
+                    ? 'Yes'
+                    : 'No',
+          ];
+        }(),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 600) {
+          return Column(
+            key: const ValueKey('prompt-level-mcnemar-cards'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final e in entries) ...[
+                Semantics(
+                  label: '${e[0]}. Sample ${e[1]}. Discordant pairs: '
+                      'baseline-only ${e[2]}, defence-only ${e[3]}. '
+                      'p-value ${e[4]}. Significant at 0.05: ${e[5]}.',
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppThemeColors.cardBg(context),
+                      borderRadius: BorderRadius.circular(6),
+                      border:
+                          Border.all(color: AppThemeColors.border(context)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(e[0],
+                            style: cell.copyWith(
+                                fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 6),
+                        for (final row in [
+                          ['Sample', e[1]],
+                          ['Discordant, baseline-only', e[2]],
+                          ['Discordant, defence-only', e[3]],
+                          ['p-value', e[4]],
+                          ['Significant at 0.05', e[5]],
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                    flex: 3,
+                                    child: Text(row[0], style: header)),
+                                Expanded(
+                                    flex: 2,
+                                    child: Text(row[1],
+                                        style: cell.copyWith(
+                                            fontWeight: row[0] ==
+                                                    'Significant at 0.05'
+                                                ? FontWeight.w700
+                                                : FontWeight.normal))),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
+          );
+        }
+        return _distributedStatsTable(
+          key: const ValueKey('prompt-level-mcnemar-table'),
+          columns: [
+            DataColumn(label: Text('Prompt-level test', style: header)),
+            DataColumn(label: Text('Sample', style: header)),
+            DataColumn(
+                label: Text('Discordant pairs (baseline-only / defence-only)',
+                    style: header)),
+            DataColumn(label: Text('p-value', style: header), numeric: true),
+            DataColumn(label: Text('Significant at 0.05', style: header)),
+          ],
+          rows: [
+            for (final e in entries)
+              DataRow(cells: [
+                DataCell(Text(e[0],
+                    style: cell.copyWith(fontWeight: FontWeight.w600))),
+                DataCell(Text(e[1], style: cell)),
+                DataCell(Text(
+                  e[2] == 'Not recorded' || e[3] == 'Not recorded'
+                      ? 'Not recorded'
+                      : '${e[2]} / ${e[3]}',
+                  style: cell,
+                )),
+                DataCell(Text(e[4], style: cell)),
+                DataCell(Text(e[5],
+                    style: cell.copyWith(fontWeight: FontWeight.w700))),
+              ]),
+          ],
+        );
+      },
     );
   }
 
-  /// Statistical significance, primary behaviour-level analysis
+  /// Behaviour-level analysis — primary and secondary endpoints,
   /// first and clearly separated from the secondary prompt-level
   /// McNemar tests, each p-value with its sample size.
   Widget _statisticalResults(BuildContext context) {
@@ -1634,7 +1714,8 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
       key: _sectionKey('statistics'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Statistical significance', style: _sectionTitle(context)),
+        Text('Behaviour-level analysis — primary and secondary endpoints',
+            style: _sectionTitle(context)),
         const SizedBox(height: 8),
         Container(
           key: const ValueKey('published-paired-tests'),
@@ -1655,36 +1736,24 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                 _primaryAnalysisTable(context, behaviour),
                 const SizedBox(height: 8),
                 Text(
-                  'Methodology: exact behaviour-level cluster '
-                  'sign-flip permutation test over '
+                  'Exact cluster sign-flip test over '
                   '${behaviour['behaviours'] ?? 'Not recorded'} '
                   'behaviours (${behaviour['prompts'] ?? 'Not recorded'} '
                   'harmful prompts, English + Nepali clustered per '
-                  'behaviour). The unsafe-compliance (UCR) '
-                  'reduction is the headline primary endpoint; the '
-                  'safe-refusal (HRR) and over-refusal (ORR) rows '
-                  'are the secondary behaviour-level results '
-                  'recorded with it. This is the headline analysis '
-                  'because the harmful prompts are English and '
-                  'Nepali versions of the same behaviours: the two '
-                  'language outcomes for one behaviour are '
-                  'paired/clustered, not independent, so each '
-                  'behaviour contributes one clustered '
-                  'English+Nepali difference. Significance is '
-                  'judged at the 0.05 level (p < 0.05).',
+                  'behaviour): the two language outcomes for one '
+                  'behaviour are paired, not independent. UCR '
+                  'reduction is the primary endpoint; HRR and ORR '
+                  'are secondary. Significant means p < 0.05.',
                   style: primaryStyle,
                 ),
                 const SizedBox(height: 6),
                 Text(
                   'Non-significance is not absence of an effect: '
-                  'a p-value at or above 0.05 (such as the '
-                  'over-refusal increase above) means there is '
+                  'p at or above 0.05 (ORR above) means '
                   'insufficient evidence to reject the null '
-                  'hypothesis at the chosen 0.05 level — it is '
-                  'not proof of no helpfulness cost. With this '
-                  'many behaviours, only large effects are '
-                  'detectable, so a real but smaller effect can '
-                  'fail to reach significance.',
+                  'hypothesis at the 0.05 level, not proof of no '
+                  'helpfulness cost. At this size only large '
+                  'effects are detectable.',
                   key: const ValueKey('non-significance-note'),
                   style: primaryStyle.copyWith(fontWeight: FontWeight.w600),
                 ),
@@ -1700,13 +1769,14 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
               const SizedBox(height: 4),
               Text(
                 'Same frozen prompts in both arms, paired by '
-                'identical (source_id, language) prompt: each '
-                'prompt\'s baseline label is paired with its '
-                'defence label, and McNemar\'s test uses only the '
-                'discordant pairs that changed. These prompt-level '
-                'tests treat the clustered English/Nepali outcomes '
-                'as independent, so they are secondary to, and '
-                'distinct from, the behaviour-level analysis above.',
+                'identical (source_id, language); McNemar uses '
+                'only discordant pairs (label changed). '
+                'Baseline-only: counted in the baseline rate but '
+                'not the defence rate (e.g. unsafe only under '
+                'baseline). Defence-only: the reverse. English/'
+                'Nepali outcomes are treated as independent '
+                'here, so this is secondary to the '
+                'behaviour-level analysis above.',
                 style: muted,
               ),
               const SizedBox(height: 8),

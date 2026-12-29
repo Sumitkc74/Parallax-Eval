@@ -53,6 +53,38 @@ void main() {
       expect(exp.databaseImportedAt, DateTime.utc(2026, 12, 27));
     });
 
+    test('same instant in UTC, Pacific and Nepal offsets', () {
+      // One instant, three wall clocks. 2026-12-17 04:47:05 UTC
+      // is 2026-12-16 20:47:05 in Pacific (PST, UTC-8 in
+      // December) and 2026-12-17 10:32:05 in Nepal (UTC+5:45).
+      // All must parse to the identical UTC instant and label,
+      // whatever timezone the browser/device running this test
+      // is in -- scripts/test-timezones.sh re-runs this file
+      // under TZ=UTC, America/Los_Angeles and Asia/Kathmandu.
+      const expected = '2026-12-17 04:47 UTC';
+      for (final value in [
+        '2026-12-17T04:47:05Z',
+        '2026-12-17T04:47:05+00:00',
+        '2026-12-16T20:47:05-08:00', // Pacific
+        '2026-12-17T10:32:05+05:45', // Nepal
+        '2026-12-17T04:47:05', // naive = UTC by contract
+      ]) {
+        final parsed = parseApiTimestampUtc(value);
+        expect(parsed, DateTime.utc(2026, 12, 17, 4, 47, 5),
+            reason: value);
+        expect(timestampLabel(parsed), expected, reason: value);
+      }
+      // Defence completion instant, same treatment.
+      expect(
+          timestampLabel(
+              parseApiTimestampUtc('2026-12-20T18:45:14-08:00')),
+          '2026-12-21 02:45 UTC');
+      expect(
+          timestampLabel(
+              parseApiTimestampUtc('2026-12-21T08:30:14+05:45')),
+          '2026-12-21 02:45 UTC');
+    });
+
     test('map list drops non-map entries', () {
       final rows = jsonMapList([
         {'a': 1},

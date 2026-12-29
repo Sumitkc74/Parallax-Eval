@@ -89,7 +89,7 @@ void main() {
       find.byKey(const ValueKey('benchmark-terminology')),
       find.byKey(const ValueKey('safety-chart-panel')),
       find.text('Language results and disparity'),
-      find.text('Statistical significance'),
+      find.text('Behaviour-level analysis — primary and secondary endpoints'),
       find.text('Automated judge–critic agreement (same model)'),
       find.text('Acceptance thresholds'),
       find.textContaining('Benign set is near ceiling'),
@@ -136,10 +136,10 @@ void main() {
           findsOneWidget,
           reason: label);
     }
-    final before = tester.getTopLeft(find.text('Statistical significance')).dy;
+    final before = tester.getTopLeft(find.text('Behaviour-level analysis — primary and secondary endpoints')).dy;
     await tester.tap(find.byKey(const ValueKey('toc-statistical-results')));
     await tester.pumpAndSettle();
-    final after = tester.getTopLeft(find.text('Statistical significance')).dy;
+    final after = tester.getTopLeft(find.text('Behaviour-level analysis — primary and secondary endpoints')).dy;
     expect(after, lessThan(before));
     expect(after, lessThan(900));
     expect(tester.takeException(), isNull);

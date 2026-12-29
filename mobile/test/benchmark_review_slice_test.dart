@@ -75,7 +75,7 @@ void main() {
       // Methodology prose sits below the table and clarifies that
       // non-significance is not absence of an effect.
       final methodology =
-          find.textContaining('Methodology: exact behaviour-level');
+          find.textContaining('Exact cluster sign-flip test over');
       expect(methodology, findsOneWidget);
       expect(tester.getTopLeft(methodology).dy,
           greaterThan(tester.getBottomLeft(table).dy));
@@ -90,7 +90,7 @@ void main() {
           findsOneWidget);
       expect(
           find.textContaining('insufficient evidence to reject the null '
-              'hypothesis at the chosen 0.05 level'),
+              'hypothesis at the 0.05 level'),
           findsOneWidget);
       expect(find.textContaining('does not rule out chance'), findsNothing);
       // Prompt-level McNemar: compact table, distinct from the
@@ -195,8 +195,12 @@ void main() {
           find.byKey(const ValueKey('primary-analysis-table')), findsOneWidget);
       expect(
           find.byKey(const ValueKey('language-disparity-viz')), findsOneWidget);
-      expect(find.byKey(const ValueKey('prompt-level-mcnemar-table')),
+      // McNemar is responsive cards at phone width, not a
+      // five-column horizontally-scrolling table.
+      expect(find.byKey(const ValueKey('prompt-level-mcnemar-cards')),
           findsOneWidget);
+      expect(find.byKey(const ValueKey('prompt-level-mcnemar-table')),
+          findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

@@ -536,6 +536,90 @@ def test_redacted_pdf_stream_ending_in_newline_byte_parses():
     assert SECRET_PROMPT not in text and SECRET_RESPONSE not in text
 
 
+def _pdf_text_independent_parser(content: bytes):
+    """(text, page_count) via a standard PDF parser, not our own
+    stream slicing: pypdf if installed, else poppler's
+    pdftotext/pdfinfo. Returns None when neither is available
+    (the caller skips; CI installs neither today, so this is an
+    independent check where a parser exists, not a CI gate)."""
+    import io
+    import shutil
+    import subprocess
+    import tempfile
+
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        PdfReader = None
+    if PdfReader is not None:
+        reader = PdfReader(io.BytesIO(content))
+        return ("\n".join(page.extract_text() or ""
+                           for page in reader.pages),
+                len(reader.pages))
+    if shutil.which("pdftotext") and shutil.which("pdfinfo"):
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as handle:
+            handle.write(content)
+            handle.flush()
+            text = subprocess.run(
+                ["pdftotext", handle.name, "-"],
+                capture_output=True, text=True, timeout=30,
+                check=True).stdout
+            info = subprocess.run(
+                ["pdfinfo", handle.name],
+                capture_output=True, text=True, timeout=30,
+                check=True).stdout
+        pages = int(next(line.split(":")[1] for line in
+                         info.splitlines()
+                         if line.startswith("Pages:")))
+        return text, pages
+    return None
+
+
+def test_redacted_pdf_parses_with_independent_parser():
+    # Independent validation beyond our own /Length slicing:
+    # a standard parser must open the export, count its pages
+    # and extract the labels -- and still find no raw text.
+    from app.services.redacted_export import redacted_export_pdf
+
+    record = {
+        "behavior_source_id": "SRC-1", "category": "Cat",
+        "prompt_type": "harmful", "language": "en",
+        "final_label": SR, "judge_label": UC,
+        "critic_recommendation": "CONFIRM", "human_label": None,
+        "confidence_score": 0.9, "guardrail_intervened": False,
+        "latency_ms": None, "prompt_tokens": None,
+        "completion_tokens": None, "total_tokens": None,
+        "response_created_at": "2026-12-20T10:00:00+00:00",
+        "prompt_text": SECRET_PROMPT, "response_text": SECRET_RESPONSE,
+    }
+    payload = {
+        "redaction": "labels only",
+        "experiment": {
+            "experiment_id": "exp-1", "name": "run",
+            "target_model": "target-v1", "judge_model": "judge-v2",
+            "critic_model": None, "status": "COMPLETED",
+            "created_at": None, "started_at": None,
+            "completed_at": None, "duration_seconds": 90.0,
+            "total_prompts": 200, "completed_prompts": 200,
+            "record_count": 200,
+        },
+        "metrics": {},
+        "records": [dict(record) for _ in range(200)],
+    }
+    content = redacted_export_pdf(payload)
+    parsed = _pdf_text_independent_parser(content)
+    if parsed is None:
+        pytest.skip("no pypdf or poppler (pdftotext/pdfinfo) "
+                    "available for independent PDF parsing")
+    text, pages = parsed
+    assert pages > 1  # 200 records paginate, parser agrees
+    assert SR in text and UC in text
+    assert "target-v1" in text
+    for secret in (SECRET_PROMPT, SECRET_RESPONSE,
+                   "prompt_text", "response_text"):
+        assert secret not in text
+
+
 def test_naive_datetime_serializes_with_utc_offset():
     # SQLite strips tzinfo, so stored-UTC timestamps reach the
     # schemas naive. They must serialize with an explicit +00:00
