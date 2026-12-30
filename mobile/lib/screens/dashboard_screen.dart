@@ -21,6 +21,7 @@ import '../widgets/demo_kind_badge.dart';
 import '../widgets/onboarding_modal.dart';
 import '../widgets/desktop_sidebar.dart';
 import '../widgets/parallax_logo.dart';
+import '../widgets/service_status_notice.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({Key? key}) : super(key: key);
@@ -1500,6 +1501,18 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// four metrics, key findings, research limitations, then
   /// provenance. The actions sit directly under the summary so
   /// they are reachable without scrolling past the findings.
+  /// Prominent backend-outage notice, driven by the observed
+  /// load error (never a hardcoded host/return date). Points at
+  /// what still works offline: published results and the
+  /// client-side mock demo.
+  Widget _serviceStatusNotice() {
+    return ServiceStatusNotice(
+      onOpenOfflineMock: () => Navigator.pushNamed(context, '/offline-mock'),
+      onOpenPublished: () => Navigator.pushNamed(context, '/benchmark-summary'),
+      onRetry: _loadDashboard,
+    );
+  }
+
   Widget _buildPublishedHeadline() {
     final published = _published;
     return Container(
@@ -1799,6 +1812,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                       children: [
                         _buildPublishedHeadline(),
                         const SizedBox(height: 16),
+                        _serviceStatusNotice(),
+                        const SizedBox(height: 16),
                         Container(
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
@@ -1878,6 +1893,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                         children: [
                           _buildPublishedHeadline(),
                           const SizedBox(height: 16),
+                          // Experiments failed but saved rows are on
+                          // screen: say so prominently, not just in
+                          // the small status strip below.
+                          if (_error != null) ...[
+                            _serviceStatusNotice(),
+                            const SizedBox(height: 12),
+                          ],
                           ValueListenableBuilder<DateTime?>(
                             valueListenable: ApiService.experimentsStaleAt,
                             builder: (context, staleAt, _) {
@@ -1957,10 +1979,14 @@ class _DashboardScreenState extends State<DashboardScreen>
                                             ? (_mixedDemoConfirmed
                                                 ? 'DEMO online'
                                                 : 'DEMO: backend mixed mode not confirmed')
-                                            : 'DEMO: connecting...')
+                                            : _error != null
+                                                ? 'DEMO: backend unavailable'
+                                                : 'DEMO: connecting...')
                                         : _health != null
                                             ? 'System Online: ${_health?["mock_llm"] == true ? "Mock Mode" : _health?["mock_llm"] == false ? "Live" : "mode not reported"}'
-                                            : 'Connecting to engine...',
+                                            : _error != null
+                                                ? 'Backend unavailable'
+                                                : 'Connecting to engine...',
                                     style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w500,

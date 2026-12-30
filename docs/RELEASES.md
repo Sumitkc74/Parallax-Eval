@@ -1,17 +1,15 @@
 # Versioned releases — Parallax-Eval
 
 How software versions are numbered, recorded, and tagged. This is
-preparation only: **no tag, GitHub Release, or package has been cut
-by writing this document.** Cutting the first release is an owner
-decision (see "First release" below).
+**`v0.1.0` was tagged and published as a GitHub Release on
+2026-12-30** (commit `2631182`); no package or DOI exists yet.
 
-## Current version state (honest, as of 2026-12-29)
+## Current version state (honest, as of 2026-12-30)
 
-- **No tagged software releases exist yet**: no git tags in this
-  repository, no GitHub Releases, no DOI, and no published package
-  or container image. The software is versioned by commit on
-  `main`. Do not cite a software version number that does not
-  exist; cite the commit hash instead (see `CHANGELOG.md`).
+- **First tagged release `v0.1.0` exists** (GitHub Release,
+  2026-12-30, commit `2631182`); no DOI and no published package
+  or container image. `main` may be ahead of the tag; cite the
+  deployed commit alongside the version (see `CHANGELOG.md`).
 - The in-code version strings are **aligned to `0.1.0`** in
   preparation for the planned first release (step 3 below, done
   locally 2026-12-29):
@@ -140,9 +138,9 @@ manual. Automating them (for example a tag-triggered workflow)
 needs a workflow file installed by the owner and is out of scope
 for this preparation.
 
-## First release (planned `v0.1.0`; tag not yet cut)
+## First release (`v0.1.0`, published 2026-12-30)
 
-Planned first tag: **`v0.1.0`** — it matches the backend's
+First tag: **`v0.1.0`** (published, commit `2631182`) — it matches the backend's
 existing version string, and pre-1.0 honestly signals
 research/demo software with known pending work (independent
 validation, ablation, multi-model runs; see `EVALUATION.md` §8)
@@ -157,13 +155,9 @@ benchmark run, result, or human label.
 
 Blocked/partial, named:
 
-- **No release cut** — tagging `v0.1.0`, pushing the tag, and
-  creating a GitHub Release all wait for the owner's explicit
-  word. Nothing has been tagged, pushed, or published by the
-  alignment above.
-- **Changelog not finalised for a release** — the alignment is
-  recorded under Unreleased in `CHANGELOG.md`; dating a
-  `[0.1.0]` section happens at tag time (step 4).
+- **Changelog dating** — the alignment remains under Unreleased
+  in `CHANGELOG.md`; a dated `[0.1.0]` section was not cut with
+  the tag and should be added with the next release.
 - **No DOI / archival deposit** (for example Zenodo) — needs an
   owner account and a decision on what is archived; not created.
 - **No published package or container image** — releases would be

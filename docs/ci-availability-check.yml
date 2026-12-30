@@ -1,23 +1,40 @@
-# PROPOSED workflow addition — NOT installed, and NOT a schedule yet.
-# This file lives under docs/ on purpose: the GitHub connector used
-# for pushes cannot write .github/workflows/ (403), so a normal push
-# will not install it. Nothing runs on a schedule until the owner
-# installs it by hand (exact steps: docs/AVAILABILITY_MONITORING.md,
-# "Installing the GitHub Actions schedule"):
-#   create .github/workflows/availability-check.yml with exactly the
-#   content below the marker line, committed to the default branch
-#   (main). Scheduled workflows only run from the default branch.
+# PREPARED workflow copy — the schedule IS installed, but this copy
+# has since been revised and the installed copy has NOT.
+#
+# History: the owner installed this workflow by hand as
+# .github/workflows/availability-check.yml in commit 4176580 (the
+# GitHub connector used for pushes cannot write .github/workflows/,
+# 403), polling every 15 minutes. The release v0.1.0 also exists.
+#
+# This prepared copy now differs from the installed one in two ways,
+# and neither takes effect until the owner updates the installed
+# workflow (exact steps: docs/AVAILABILITY_MONITORING.md, "Updating
+# the installed workflow"):
+#   1. Polling every 6 hours instead of every 15 minutes. A Render
+#      free web service sleeps after ~15 minutes idle and each wake
+#      keeps it awake at least that long, so 15-minute polling
+#      effectively never lets it sleep: ~24 h/day, ~720 h/month for
+#      this one service — nearly the whole shared 750 h/month free
+#      allowance whose exhaustion suspended the demo on 2026-12-29.
+#      Every 6 hours is 4 wakes/day, roughly 1 awake-hour/day
+#      (~30 h/month) plus real visitor traffic. Ideally make this
+#      change before the service resumes on 2027-01-01.
+#   2. An explicit --ready-url, so the run checks /ready (database)
+#      as its own line, separately from /health (process alive).
+#      (The script also derives /ready from --api-url by default.)
 #
 # Known Render suspension: the demo API is suspended until
 # 2027-01-01 (free-plan hours used up), so the run passes
 # --expect-api-down-until 2027-01-01. Before 00:00 UTC that day an
-# API failure is reported as WAIT and the run stays green (a UI
-# failure still fails it); on/after that day the flag stops having
-# any effect by itself, so the schedule starts alerting on a still-
-# down API with nothing to edit or remove. If Render's actual resume
-# moment turns out to be later on 2027-01-01 and the first runs that
-# day fail for that reason alone, bump the date in the installed
-# workflow by a day; do not just silence the workflow.
+# API failure (and a READY failure while the API is also down) is
+# reported as WAIT and the run stays green (a UI failure, or READY
+# failing while the API passes, still fails it); on/after that day
+# the flag stops having any effect by itself, so the schedule
+# starts alerting on a still-down API with nothing to edit or
+# remove. If Render's actual resume moment turns out to be later on
+# 2027-01-01 and the first runs that day fail for that reason
+# alone, bump the date in the installed workflow by a day; do not
+# just silence the workflow.
 #
 # What a failure means: the job exits 1, GitHub marks the run failed
 # and notifies the owner per their GitHub notification settings
@@ -31,9 +48,10 @@ name: Availability Check
 
 "on":
   schedule:
-    # Every 15 minutes (UTC). Plenty for a portfolio demo; each run
-    # is two plain GETs and spends no provider quota.
-    - cron: "*/15 * * * *"
+    # Every 6 hours (UTC), offset from the top of the hour. More
+    # frequent polling keeps the Render free service awake and
+    # burns the shared 750 h/month allowance (see header above).
+    - cron: "17 */6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -58,13 +76,18 @@ jobs:
           python-version: "3.12"
 
       # Stdlib only: no dependency install, no API key, no AI or
-      # experiment endpoint. Exit 1 = UI down, or API down outside
-      # the known suspension window below; the plain OK/WAIT/DOWN
-      # lines in the log say which half failed.
+      # experiment endpoint. Three strict checks: UI (HTTP 2xx),
+      # API /health (JSON status exactly "ok"), READY /ready (JSON
+      # status exactly "ready") — a generic HTTP 200 never passes
+      # the API or READY check. Exit 1 = UI down, READY down while
+      # the API is up, or API down outside the known suspension
+      # window below; the plain OK/WAIT/DOWN lines in the log say
+      # which part failed.
       # --timeout 30: a sleeping free-tier API can be slow to wake;
       # a slow wake is not downtime.
       - name: Check demo UI and API
         run: >-
           python scripts/check_availability.py
           --timeout 30
+          --ready-url https://parallax-eval-demo.onrender.com/ready
           --expect-api-down-until 2027-01-01

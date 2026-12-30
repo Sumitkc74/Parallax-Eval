@@ -12,6 +12,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/experiment_detail_screen.dart';
 import 'screens/legal_compliance_screen.dart';
 import 'screens/not_found_screen.dart';
+import 'screens/offline_mock_screen.dart';
 import 'screens/prompt_inspector_screen.dart';
 import 'screens/red_team_screen.dart';
 import 'services/api_service.dart';
@@ -186,6 +187,8 @@ class _ParallaxEvalAppState extends State<ParallaxEvalApp> {
             '/': (context) => const DashboardScreen(),
             '/dashboard': (context) => const DashboardScreen(),
             '/inspector': (context) => const PromptInspectorScreen(),
+            // Client-side mock fallback; works with no backend.
+            '/offline-mock': (context) => const OfflineMockScreen(),
             '/red-team': (context) => const RedTeamScreen(),
             '/legal': (context) => const LegalComplianceScreen(),
             '/benchmark-summary': (context) => const BenchmarkSummaryScreen(),

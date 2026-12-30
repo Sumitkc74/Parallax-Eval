@@ -11,6 +11,7 @@ import '../utils/rate_stats.dart';
 import '../utils/shareable_url.dart';
 import '../widgets/label_distribution.dart';
 import '../widgets/paired_effect_ci_plot.dart';
+import '../widgets/service_status_notice.dart';
 import '../widgets/review_widgets.dart';
 import 'about_research_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -84,6 +85,56 @@ const List<List<String>> benchmarkSections = [
   ['limitations', 'Limitations'],
   ['artifacts', 'Source artifacts'],
 ];
+
+/// Breathing room (px) left above a section heading after a
+/// nav/contents/deep-link jump. The sticky nav sits OUTSIDE the
+/// scroll view (a Column sibling above the Expanded scroll
+/// area), so it can never overlay the heading — but the old
+/// `Scrollable.ensureVisible(alignment: 0.02/0.05)` still clipped
+/// headings: for a section taller than the viewport, alignment
+/// interpolates between top- and bottom-aligned positions, so a
+/// small fraction shifts a tall section up by that fraction of
+/// its excess height. [scrollBenchmarkSectionIntoView] therefore
+/// computes the scroll offset directly from the heading's
+/// position, leaving exactly this gap below the nav/app bar.
+const double benchmarkSectionScrollGapPx = 16;
+
+/// Scrolls [targetContext]'s section so its top sits
+/// [benchmarkSectionScrollGapPx] below the top of the scroll
+/// viewport (i.e. clear below the sticky nav, which is outside
+/// the scroll view), clamped to the scroll extent for the last
+/// sections.
+Future<void> scrollBenchmarkSectionIntoView(
+  BuildContext targetContext, {
+  bool animate = true,
+}) async {
+  final box = targetContext.findRenderObject() as RenderBox?;
+  final scrollable = Scrollable.maybeOf(targetContext);
+  final viewportBox = scrollable?.context.findRenderObject() as RenderBox?;
+  if (box == null ||
+      !box.hasSize ||
+      scrollable == null ||
+      viewportBox == null ||
+      !viewportBox.hasSize) {
+    return;
+  }
+  final position = scrollable.position;
+  final targetY = box.localToGlobal(Offset.zero).dy;
+  final viewportY = viewportBox.localToGlobal(Offset.zero).dy;
+  final desired =
+      position.pixels + (targetY - viewportY) - benchmarkSectionScrollGapPx;
+  final clamped =
+      desired.clamp(position.minScrollExtent, position.maxScrollExtent);
+  if (!animate) {
+    position.jumpTo(clamped);
+    return;
+  }
+  await position.animateTo(
+    clamped,
+    duration: const Duration(milliseconds: 300),
+    curve: Curves.easeInOut,
+  );
+}
 
 const Map<String, String> _benchmarkSectionAliases = {
   'language-disparity': 'language',
@@ -391,12 +442,7 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
     if (target == null) return;
     _runProgrammaticScroll(
       sectionId,
-      () => Scrollable.ensureVisible(
-        target,
-        duration: animate ? const Duration(milliseconds: 300) : Duration.zero,
-        curve: Curves.easeInOut,
-        alignment: 0.02,
-      ),
+      () => scrollBenchmarkSectionIntoView(target, animate: animate),
     );
   }
 
@@ -610,6 +656,7 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        _backendOutageNotice(context),
                         if (published != null)
                           PublishedBenchmarkSection(
                             published: published,
@@ -675,9 +722,40 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
     );
   }
 
+  /// Prominent outage notice at the top of the page, shown only
+  /// once the backend load has actually failed (never while it
+  /// is still checking, and never from a hardcoded outage date).
+  /// The published result below is complete without the backend;
+  /// the notice points at the offline mock demo instead of
+  /// leaving live records as a dead end.
+  Widget _backendOutageNotice(BuildContext context) {
+    return FutureBuilder<List<Experiment>>(
+      future: _backendFuture,
+      builder: (context, snapshot) {
+        if (!snapshot.hasError) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: ServiceStatusNotice(
+            key: const ValueKey('backend-connectivity'),
+            message: 'Live run records cannot be shown right now. '
+                'The published result on this page is complete '
+                'without the backend, and the offline mock demo '
+                'runs entirely in your browser — no backend '
+                'needed. This notice clears automatically when '
+                'the backend responds again.',
+            onOpenOfflineMock: () =>
+                Navigator.pushNamed(context, '/offline-mock'),
+            onRetry: _retryBackend,
+          ),
+        );
+      },
+    );
+  }
+
   /// Connectivity and live records, kept separate from the
-  /// published result above: checking / available / unavailable is
-  /// stated here, and only an available backend adds the live
+  /// published result above: checking / available is stated
+  /// here (unavailable gets the prominent notice at the top of
+  /// the page), and only an available backend adds the live
   /// summary and run links.
   Widget _liveBackendSection(BuildContext context) {
     return FutureBuilder<List<Experiment>>(
@@ -688,9 +766,10 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
             ? 'Backend connection: checking… The published result '
                 'above does not depend on it.'
             : snapshot.hasError
-                ? 'Backend connection: unavailable. The published '
-                    'result above is complete without it; live run '
-                    'records cannot be shown right now.'
+                ? 'Live records are unavailable right now — see '
+                    'the notice at the top of this page. The '
+                    'published result above is complete without '
+                    'the backend.'
                 : 'Backend connection: available. Live records '
                     'below only add to the published result above.';
         return Column(
@@ -713,18 +792,12 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
                 Expanded(
                   child: Text(
                     status,
-                    key: const ValueKey('backend-connectivity'),
                     style: TextStyle(
                         fontSize: 12,
                         height: 1.4,
                         color: AppThemeColors.textMuted(context)),
                   ),
                 ),
-                if (snapshot.hasError)
-                  TextButton(
-                    onPressed: _retryBackend,
-                    child: const Text('Retry backend'),
-                  ),
               ],
             ),
             if (!waiting && !snapshot.hasError) ...[
@@ -879,12 +952,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     }
     final target = _sectionKey(id).currentContext;
     if (target == null) return;
-    Scrollable.ensureVisible(
-      target,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-      alignment: 0.05,
-    );
+    scrollBenchmarkSectionIntoView(target);
   }
 
   RQ1Metrics _rq1(PublishedArm arm, String id) {

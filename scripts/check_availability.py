@@ -3,15 +3,26 @@
 
 Stdlib only. Sends one plain GET to each URL (no API key, no AI
 endpoint, nothing that spends provider quota) and prints one plain
-line per check.
+line per check. Three checks run by default:
 
-Defaults check the public demo:
-  UI:  https://parallax-eval.sumitkc74.com.np/        (Vercel)
-  API: https://parallax-eval-demo.onrender.com/health (Render)
+  UI:    https://parallax-eval.sumitkc74.com.np/        (Vercel)
+  API:   https://parallax-eval-demo.onrender.com/health (Render)
+  READY: https://parallax-eval-demo.onrender.com/ready  (Render)
+
+The UI check passes on any HTTP 2xx (it serves an HTML shell).
+The API and READY checks are strict: HTTP 2xx alone never passes.
+The body must be a valid JSON object whose "status" is exactly
+"ok" for /health and exactly "ready" for /ready. Malformed JSON,
+a JSON value that is not an object, a missing "status", or any
+other status value (for example "unready", or a generic 200 page
+from the wrong service) fails the check. /health proves the API
+process is alive; /ready additionally proves its database answers,
+so they are reported as separate lines: API OK + READY DOWN means
+the process is up but the database is not.
 
 Note: the Render demo API is suspended until 2027-01-01 (the free
-plan's 750 monthly hours were used up), so an API failure before
-then is expected, not a new outage. See
+plan's 750 monthly hours were used up), so API/READY failures
+before then are expected, not a new outage. See
 docs/AVAILABILITY_MONITORING.md.
 
 Usage:
@@ -23,15 +34,23 @@ Usage:
   # While the API is known to be down (Render suspension):
   python scripts/check_availability.py --expect-api-down-until 2027-01-01
 
---expect-api-down-until YYYY-MM-DD: before 00:00 UTC on that date an
-API failure is reported as EXPECTED-DOWN and does not fail the run
-(the UI check still does); on/after that date the flag has no effect,
-so a scheduled run starts alerting again by itself with nothing to
-remove. An API pass before the date is reported normally.
+--ready-url defaults to the API URL with its last path segment
+replaced by "ready" (so .../health -> .../ready). Pass
+--ready-url "" to skip the readiness check entirely.
 
-Exit codes: 0 = every check passed (or only the expected API failure
-occurred), 1 = at least one unexpected check failed, 2 = bad
-arguments (for example a URL that is not http/https).
+--expect-api-down-until YYYY-MM-DD: before 00:00 UTC on that date
+an API failure is reported as WAIT (expected-down) and does not
+fail the run, and a READY failure is likewise expected only while
+the API check is also failing (the whole Render service is down).
+If the API passes but READY fails, that is a real database problem
+and fails the run even inside the window. The UI check always
+counts. On/after that date the flag has no effect, so a scheduled
+run starts alerting again by itself with nothing to remove. A pass
+before the date is reported normally.
+
+Exit codes: 0 = every check passed (or only expected Render
+failures occurred), 1 = at least one unexpected check failed,
+2 = bad arguments (for example a URL that is not http/https).
 """
 import argparse
 import json
@@ -40,15 +59,31 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 DEFAULT_UI_URL = "https://parallax-eval.sumitkc74.com.np/"
 DEFAULT_API_URL = "https://parallax-eval-demo.onrender.com/health"
 USER_AGENT = "parallax-eval-availability-check/1.0"
 
 
-def check(name, url, timeout):
-    """GET url once. Return a dict with ok/status/ms/detail."""
+def derive_ready_url(api_url):
+    """.../health -> .../ready (last path segment replaced)."""
+    parts = urlparse(api_url)
+    path = parts.path.rstrip("/")
+    if "/" in path:
+        path = path.rsplit("/", 1)[0] + "/ready"
+    else:
+        path = "/ready"
+    return urlunparse((parts.scheme, parts.netloc, path, "", "", ""))
+
+
+def check(name, url, timeout, expected_status=None):
+    """GET url once. Return a dict with ok/status/ms/detail.
+
+    With expected_status set, HTTP 2xx is necessary but not
+    sufficient: the body must be a JSON object whose "status"
+    equals expected_status exactly.
+    """
     start = time.perf_counter()
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
@@ -71,45 +106,67 @@ def check(name, url, timeout):
         return {"name": name, "url": url, "ok": False, "status": status,
                 "ms": ms, "detail": f"HTTP {status}"}
     detail = f"HTTP {status}"
-    # For the API check, also require its JSON status to say ok
-    # (or ready, for /ready), so a wrong or degraded service
-    # answering 200 does not pass as healthy.
-    if name == "API":
+    if expected_status is not None:
         try:
-            payload = json.loads(body.decode("utf-8", "replace"))
+            payload = json.loads(body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            payload = None
-        if isinstance(payload, dict) and "status" in payload:
-            if payload["status"] not in ("ok", "ready"):
-                return {"name": name, "url": url, "ok": False,
-                        "status": status, "ms": ms,
-                        "detail": f"HTTP {status} but health status "
-                                  f"is {payload['status']!r}, not 'ok'"}
-            version = payload.get("version")
-            detail += f", health status {payload['status']}"
-            if version:
-                detail += f", version {version}"
+            return {"name": name, "url": url, "ok": False,
+                    "status": status, "ms": ms,
+                    "detail": f"HTTP {status} but body is not valid "
+                              f"JSON, so no {expected_status!r} status "
+                              f"was reported"}
+        if not isinstance(payload, dict):
+            return {"name": name, "url": url, "ok": False,
+                    "status": status, "ms": ms,
+                    "detail": f"HTTP {status} but JSON body is not an "
+                              f"object, so no {expected_status!r} "
+                              f"status was reported"}
+        if "status" not in payload:
+            return {"name": name, "url": url, "ok": False,
+                    "status": status, "ms": ms,
+                    "detail": f"HTTP {status} but JSON has no "
+                              f"'status' field, expected "
+                              f"{expected_status!r}"}
+        if payload["status"] != expected_status:
+            return {"name": name, "url": url, "ok": False,
+                    "status": status, "ms": ms,
+                    "detail": f"HTTP {status} but status is "
+                              f"{payload['status']!r}, not "
+                              f"{expected_status!r}"}
+        detail += f", status {payload['status']}"
+        version = payload.get("version")
+        if version:
+            detail += f", version {version}"
     return {"name": name, "url": url, "ok": True, "status": status,
             "ms": ms, "detail": detail}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Check the demo UI and API health URLs once each.")
+        description="Check the demo UI, API health, and API "
+                    "readiness URLs once each.")
     ap.add_argument("--ui-url", default=DEFAULT_UI_URL,
                     help=f"UI URL to check (default {DEFAULT_UI_URL})")
     ap.add_argument("--api-url", default=DEFAULT_API_URL,
-                    help="API health URL to check "
+                    help="API health URL to check; must return JSON "
+                         "with status 'ok' "
                          f"(default {DEFAULT_API_URL})")
+    ap.add_argument("--ready-url", default=None,
+                    help="API readiness URL to check; must return "
+                         "JSON with status 'ready'. Default: derived "
+                         "from --api-url (.../health -> .../ready). "
+                         "Pass an empty string to skip this check")
     ap.add_argument("--timeout", type=float, default=20.0,
                     help="seconds to wait for each check (default 20; "
                          "a sleeping free-tier API can be slow to wake)")
     ap.add_argument("--json", action="store_true",
                     help="print results as JSON instead of plain lines")
     ap.add_argument("--expect-api-down-until", metavar="YYYY-MM-DD",
-                    help="before 00:00 UTC on this date, an API failure "
-                         "is expected (known suspension) and does not "
-                         "fail the run; no effect on/after that date")
+                    help="before 00:00 UTC on this date, API failure "
+                         "(and READY failure while the API is also "
+                         "down) is expected (known suspension) and "
+                         "does not fail the run; no effect on/after "
+                         "that date")
     args = ap.parse_args(argv)
 
     expect_until = None
@@ -127,8 +184,12 @@ def main(argv=None):
     if args.timeout <= 0:
         print("error: --timeout must be greater than 0", file=sys.stderr)
         return 2
-    for label, url in (("--ui-url", args.ui_url),
-                       ("--api-url", args.api_url)):
+    ready_url = (derive_ready_url(args.api_url)
+                 if args.ready_url is None else args.ready_url)
+    urls = [("--ui-url", args.ui_url), ("--api-url", args.api_url)]
+    if ready_url:
+        urls.append(("--ready-url", ready_url))
+    for label, url in urls:
         if urlparse(url).scheme not in ("http", "https") \
                 or not urlparse(url).netloc:
             print(f"error: {label} {url!r} is not an http(s) URL",
@@ -136,15 +197,28 @@ def main(argv=None):
             return 2
 
     results = [check("UI", args.ui_url, args.timeout),
-               check("API", args.api_url, args.timeout)]
-    # Known-suspension window: an API failure before the date is
-    # expected, so it is labelled and excluded from the exit code.
-    # The per-check "ok" stays the raw result either way.
-    expected_down = bool(
-        expect_until and not results[1]["ok"]
-        and datetime.now(timezone.utc) < expect_until)
-    results[1]["expected_down"] = expected_down
-    all_ok = results[0]["ok"] and (results[1]["ok"] or expected_down)
+               check("API", args.api_url, args.timeout,
+                     expected_status="ok")]
+    if ready_url:
+        results.append(check("READY", ready_url, args.timeout,
+                             expected_status="ready"))
+    # Known-suspension window: Render failures before the date are
+    # expected, so they are labelled and excluded from the exit
+    # code. READY only counts as expected while the API is also
+    # down; API up + READY down is a database problem, not the
+    # suspension. Per-check "ok" stays the raw result either way.
+    in_window = bool(expect_until
+                     and datetime.now(timezone.utc) < expect_until)
+    api_down = not results[1]["ok"]
+    for r in results:
+        if r["name"] == "API":
+            r["expected_down"] = in_window and api_down
+        elif r["name"] == "READY":
+            r["expected_down"] = in_window and api_down and not r["ok"]
+        else:
+            r["expected_down"] = False
+    any_expected = any(r["expected_down"] for r in results)
+    all_ok = all(r["ok"] or r["expected_down"] for r in results)
 
     if args.json:
         print(json.dumps({
@@ -162,10 +236,10 @@ def main(argv=None):
             note = (f"; expected down until "
                     f"{args.expect_api_down_until} (known suspension)"
                     if r.get("expected_down") else "")
-            print(f"{mark} {r['name']:<3} {r['url']} "
+            print(f"{mark} {r['name']:<5} {r['url']} "
                   f"({r['detail']}{note}, {r['ms']} ms)")
-        if all_ok and expected_down:
-            print("UI passed; API down as expected until "
+        if all_ok and any_expected:
+            print("UI passed; Render API down as expected until "
                   f"{args.expect_api_down_until}.")
         elif all_ok:
             print("All checks passed.")

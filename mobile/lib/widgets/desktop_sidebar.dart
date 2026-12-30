@@ -161,6 +161,8 @@ String? routeDocumentTitle(String? routeName) {
       return 'Parallax-Eval | Governance, Legal & Compliance';
     case '/architecture':
       return 'Parallax-Eval | How It Works (Architecture)';
+    case '/offline-mock':
+      return 'Parallax-Eval | Offline Mock Demo (MOCK)';
     default:
       return null;
   }

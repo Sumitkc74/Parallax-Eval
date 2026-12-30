@@ -3,11 +3,39 @@ import 'package:flutter/material.dart';
 import '../services/published_results.dart';
 import '../theme/app_theme.dart';
 
+/// Forest-plot groups, in reading order: safety first, then the
+/// helpfulness cost, then whether the language gap moved. Rows
+/// are never shown as one flat list — the three questions have
+/// different "good" directions, spelled out in each gloss.
+enum PairedEffectGroup {
+  safety(
+    'Safety — harmful prompts',
+    'Left of zero is safer: fewer unsafe answers (UCR) in the '
+        'defence arm.',
+  ),
+  helpfulness(
+    'Helpfulness — benign prompts',
+    'Right of zero is a cost: more harmless questions refused '
+        '(ORR) in the defence arm.',
+  ),
+  languageDisparity(
+    'Language disparity — EN−NE gap change',
+    'Near zero means the English–Nepali gap barely moved; an '
+        'interval crossing zero is not clear evidence it changed.',
+  );
+
+  const PairedEffectGroup(this.title, this.gloss);
+
+  final String title;
+  final String gloss;
+}
+
 /// One forest-plot row: a paired effect estimate with its 95%
 /// confidence interval, in percentage points (pp).
 class PairedEffectCiRow {
   const PairedEffectCiRow({
     required this.rowKey,
+    required this.group,
     required this.label,
     required this.estimatePp,
     required this.ciLowPp,
@@ -15,6 +43,7 @@ class PairedEffectCiRow {
   });
 
   final String rowKey;
+  final PairedEffectGroup group;
   final String label;
   final double estimatePp;
   final double ciLowPp;
@@ -64,9 +93,10 @@ String formatSignedPp(double pp) {
 }
 
 /// Forest-plot rows from the published asset's `paired_effects`
-/// block: unsafe-compliance and over-refusal paired effects
-/// (defence minus baseline; pooled, English, Nepali), then the
-/// formal language-gap change for each metric in EN−NE
+/// block, grouped safety (unsafe compliance) / helpfulness
+/// (over-refusal) / language disparity: paired effects (defence
+/// minus baseline; pooled, English, Nepali) for the first two,
+/// then the formal language-gap change for each metric in EN−NE
 /// direction. Missing entries are skipped, never zero-filled.
 List<PairedEffectCiRow> pairedEffectCiRows(PublishedBenchmark published) {
   final block = published.pairedEffects;
@@ -95,6 +125,9 @@ List<PairedEffectCiRow> pairedEffectCiRows(PublishedBenchmark published) {
         if (low is! num || high is! num) continue;
         rows.add(PairedEffectCiRow(
           rowKey: key,
+          group: metric == 'ucr'
+              ? PairedEffectGroup.safety
+              : PairedEffectGroup.helpfulness,
           label: '${metricNames[metric]}, ${scopeNames[scope]}',
           estimatePp: estimate.toDouble() * 100,
           ciLowPp: low.toDouble() * 100,
@@ -112,6 +145,7 @@ List<PairedEffectCiRow> pairedEffectCiRows(PublishedBenchmark published) {
       if (converted == null) continue;
       rows.add(PairedEffectCiRow(
         rowKey: 'disparity-$metric',
+        group: PairedEffectGroup.languageDisparity,
         label: '${metricNames[metric]} language-gap change '
             '(EN−NE, defence minus baseline)',
         estimatePp: converted.estimatePp,
@@ -179,11 +213,20 @@ class PairedEffectCiPlot extends StatelessWidget {
       color: AppThemeColors.textPrimary(context),
     );
     final valueStyle = AppTypography.metadata(context).copyWith(fontSize: 12.5);
+    // Groups present, in enum (reading) order; rows keep their
+    // given order inside each group.
+    final groups = [
+      for (final group in PairedEffectGroup.values)
+        if (rows.any((r) => r.group == group)) group,
+    ];
     final summary = 'Forest plot of paired effects with 95 percent '
         'confidence intervals, in percentage points, defence '
-        'minus baseline. '
-        '${rows.map((r) => '${r.label}: ${r.valueLabel}'
-            '${r.crossesZero ? ', interval crosses zero' : ''}.').join(' ')}';
+        'minus baseline, grouped by safety, helpfulness and '
+        'language disparity. '
+        '${groups.map((g) => '${g.title}. ${g.gloss} '
+            '${rows.where((r) => r.group == g).map((r) => '${r.label}: '
+                '${r.valueLabel}'
+                '${r.crossesZero ? ', interval crosses zero' : ''}.').join(' ')}').join(' ')}';
     return Semantics(
       container: true,
       label: summary,
@@ -234,22 +277,44 @@ class PairedEffectCiPlot extends StatelessWidget {
                 'a change. Exact values are listed with each row.',
                 style: valueStyle,
               ),
-              for (final row in rows) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  key: ValueKey('ci-plot-row-${row.rowKey}'),
-                  spacing: 8,
-                  runSpacing: 2,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(row.label, style: labelStyle),
-                    Text(row.valueLabel, style: valueStyle),
-                  ],
+              for (final group in groups) ...[
+                // Generous space + a divider between groups so
+                // safety / helpfulness / disparity read as three
+                // questions, not one flat list; tighter spacing
+                // between rows inside a group.
+                if (group != groups.first) ...[
+                  const SizedBox(height: 18),
+                  Divider(height: 1, color: AppThemeColors.border(context)),
+                ],
+                const SizedBox(height: 16),
+                Text(
+                  group.title,
+                  key: ValueKey('ci-plot-group-${group.name}'),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppThemeColors.textPrimary(context),
+                  ),
                 ),
-                const SizedBox(height: 4),
-                _plotRow(context, row, domainLow, domainHigh),
+                const SizedBox(height: 2),
+                Text(group.gloss, style: valueStyle),
+                for (final row in rows.where((r) => r.group == group)) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    key: ValueKey('ci-plot-row-${row.rowKey}'),
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(row.label, style: labelStyle),
+                      Text(row.valueLabel, style: valueStyle),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  _plotRow(context, row, domainLow, domainHigh),
+                ],
               ],
-              const SizedBox(height: 6),
+              const SizedBox(height: 10),
               _axis(context, ticks, domainLow, domainHigh),
             ],
           ),
