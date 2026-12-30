@@ -2,30 +2,32 @@
 
 ## Versioning policy
 
-- **No tagged software releases exist yet** (no git tags, no
-  GitHub Releases, no DOI). The software is versioned by commit on
-  `main`; do not cite a software version number that does not exist.
+- **First tagged release: `v0.1.0`** (2026-12-30, commit
+  `2631182`, GitHub Release; no DOI). Between releases the software
+  is versioned by commit on `main`.
 - **Benchmark results are versioned by frozen protocol**, and each
   protocol's labels-only artifact is kept in `docs/results/` so
   headline metrics can be recomputed from the repository. Raw
   bundles are archived privately by the owner.
-- When a first tagged release is cut, record it here with date,
-  tag, and the benchmark protocols/artifacts it contains.
+- Record each tagged release here with date, tag, and the
+  benchmark protocols/artifacts it contains.
 
 ## Unreleased
+
+## [0.1.0] - 2026-12-30
 
 ### Changed
 
 - Version strings aligned to **`0.1.0`** in preparation for the
-  planned first software release `v0.1.0` (see `RELEASES.md`):
+  first software release `v0.1.0` (see `RELEASES.md`):
   backend `VERSION = "0.1.0"` (`backend/app/core/config.py`,
   unchanged; `GET /legal/summary` now reads it instead of a
   second hardcoded copy), `mobile/pubspec.yaml` `0.1.0+2` (was
   the `1.0.0+1` placeholder; build number increased), UI footer
   source `AppVersion.version = '0.1.0'`, and matching Android /
-  Windows fallback defaults. **No release has been cut**: no
-  tag, no GitHub Release, nothing published — tagging waits for
-  the owner. **No new benchmark run, result, or human label**;
+  Windows fallback defaults. Released as tag `v0.1.0` on
+  2026-12-30 (commit `2631182`) with a GitHub Release.
+  **No new benchmark run, result, or human label**;
   benchmark protocol versions (`parallax-benchmark-v1`, `-v2`,
   `-v2-defence`) are unchanged and are not software versions.
 
