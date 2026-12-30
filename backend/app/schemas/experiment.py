@@ -204,6 +204,12 @@ class ExperimentRead(BaseModel):
     artifact_published_at: Optional[UtcDatetime] = None
     artifact_exported_at: Optional[UtcDatetime] = None
     database_imported_at: Optional[UtcDatetime] = None
+    # Execution source commit captured at run start; null = not
+    # recorded (never the later export commit). Dirty null = unknown.
+    execution_source_commit: Optional[str] = None
+    execution_source_commit_source: Optional[str] = None
+    execution_working_tree_dirty: Optional[bool] = None
+    execution_source_commit_captured_at: Optional[UtcDatetime] = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
 

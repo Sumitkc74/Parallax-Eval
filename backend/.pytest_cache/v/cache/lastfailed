@@ -1,0 +1,4 @@
+{
+  "tests/test_dbg_tmp.py::test_dbg": true,
+  "tests/test_snapshot_lease_migrations.py::test_alembic_offline_percent_encoded_credentials": true
+}

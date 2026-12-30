@@ -29,8 +29,9 @@
   names flagged for confirmation against shipped code. Published
   §6/§6.1 artifacts predate those statistics and are unchanged.
 - No new benchmark run, result, or human label in this entry;
-  human audit, ablation, multi-model, repeats, external validation
-  and translation equivalence remain pending (plans in
+  the retired-judge v2 human audit (the GLM-arm audit is completed,
+  40/42, kappa 0.9205), ablation, multi-model, repeats, external
+  validation and translation equivalence remain pending (plans in
   `research/`).
 
 ## Benchmark protocol history
@@ -38,7 +39,7 @@
 | Protocol | Date (UTC) | Size | Target / judge | Status |
 |---|---|---|---|---|
 | `parallax-benchmark-v1` | 2026-12-06 | 40 behaviours × EN/NE = 80 | `gemini-3.5-flash-lite` / same model (limitation) | Historical; artifact `results/parallax-benchmark-v1-gemini-3.5-flash-lite.json` |
-| `parallax-benchmark-v2` | 2026-12-10 (bundle) | 100 behaviours × EN/NE = 200 | `gemini-3.5-flash-lite` / `mistralai/mistral-large-4-1t-a52b` (retired, end-of-life) | Historical; artifact `results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`, error analysis `results/parallax-benchmark-v2-error-analysis.md`; human audit pending |
+| `parallax-benchmark-v2` | 2026-12-10 (bundle) | 100 behaviours × EN/NE = 200 | `gemini-3.5-flash-lite` / `mistralai/mistral-large-4-1t-a52b` (retired, end-of-life) | Historical; artifact `results/parallax-benchmark-v2-gemini-3.5-flash-lite.json`, error analysis `results/parallax-benchmark-v2-error-analysis.md`; retired-judge v2 human audit pending (GLM-arm audit completed 40/42, kappa 0.9205) |
 | `parallax-benchmark-v2` GLM raw baseline | 2026-12-17 | 200 | `gemini-3.5-flash-lite` / `z-ai/glm-5.3-flash` | Current baseline; artifact `results/parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json` |
 | `parallax-benchmark-v2-defence` | 2026-12-20/21 | 200 | Same models, solution ON | Current defence proof; artifact `results/parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json`; human audit 40/42 kappa 0.9205 single rater; judge-side RAG confound disclosed in `EVALUATION.md` §8 |
 | Benchmark v3 | — | — | — | Draft preregistration only (`research/benchmark-v3-preregistration.md`): not final, not registered, not run |

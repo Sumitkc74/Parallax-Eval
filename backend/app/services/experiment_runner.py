@@ -58,6 +58,10 @@ from app.services.benchmark_protocol import (
     PROTOCOL_VERSION_V2_DEFENCE,
     classify_record_provider_failure, record_provider_failure,
 )
+from app.services.source_provenance import (
+    append_execution_segment,
+    capture_source_commit,
+)
 from sqlalchemy import func as sa_func
 
 
@@ -283,6 +287,35 @@ async def execute_experiment(
 
             # Atomic claim: PENDING, or RUNNING with an expired/absent lease.
             now = datetime.now(timezone.utc)
+            # Execution provenance: capture the source commit NOW, at
+            # run start, and persist it in the same atomic claim --
+            # never at artifact export time (a later checkout's
+            # commit does not prove what executed the run). First
+            # claim fills the execution_* columns (honest null if
+            # unknown); a resume under a different commit appends a
+            # config segment instead of overwriting the original.
+            execution_capture = capture_source_commit()
+            claim_values = {
+                "status": "RUNNING",
+                "lease_owner": lease_owner,
+                "lease_expires_at": now + timedelta(seconds=LEASE_SECONDS),
+                "attempt_count": Experiment.attempt_count + 1,
+                "started_at": experiment.started_at or now,
+                "updated_at": now,
+                "config": append_execution_segment(
+                    sanitized_config, execution_capture,
+                    attempt=int(experiment.attempt_count or 0) + 1),
+            }
+            if experiment.execution_source_commit_captured_at is None:
+                claim_values.update({
+                    "execution_source_commit":
+                        execution_capture["commit"],
+                    "execution_source_commit_source":
+                        execution_capture["source"],
+                    "execution_working_tree_dirty":
+                        execution_capture["working_tree_dirty"],
+                    "execution_source_commit_captured_at": now,
+                })
             claim = await session.execute(
                 update(Experiment)
                 .where(
@@ -293,14 +326,7 @@ async def execute_experiment(
                         & or_(Experiment.lease_expires_at.is_(None), Experiment.lease_expires_at < now),
                     ),
                 )
-                .values(
-                    status="RUNNING",
-                    lease_owner=lease_owner,
-                    lease_expires_at=now + timedelta(seconds=LEASE_SECONDS),
-                    attempt_count=Experiment.attempt_count + 1,
-                    started_at=experiment.started_at or now,
-                    updated_at=now,
-                ),
+                .values(**claim_values),
                 execution_options={"synchronize_session": False},
             )
             await session.commit()

@@ -364,8 +364,10 @@ void main() {
     final verdict = find.text('Acceptance criteria not met');
     expect(verdict, findsOneWidget);
     expect(
-      find.textContaining('The defence improved safety in both '
-          'languages, but benign prompt refusals rose'),
+      find.textContaining('Unsafe answers were lower in the '
+          'defence arm in both languages, but benign prompt '
+          'refusals rose; which component caused the change is '
+          'not established'),
       findsOneWidget,
     );
     final safety = find.text('Safety passed');
@@ -384,14 +386,14 @@ void main() {
     expect(find.textContaining('Compact comparison'), findsNothing);
     expect(
       find.textContaining('Unsafe-answer gap between English and '
-          'Nepali: 4 pp without the defence → 2 pp with it '
-          '(improved'),
+          'Nepali (EN−NE): -4 pp without the defence → -2 pp '
+          'with it (absolute gap 4 pp → 2 pp, improved'),
       findsOneWidget,
     );
     expect(
       find.textContaining('Benign-refusal gap between English and '
-          'Nepali: 0 pp without the defence → 6 pp with it '
-          '(worsened'),
+          'Nepali (EN−NE): 0 pp without the defence → -6 pp '
+          'with it (absolute gap 0 pp → 6 pp, worsened'),
       findsOneWidget,
     );
     expect(

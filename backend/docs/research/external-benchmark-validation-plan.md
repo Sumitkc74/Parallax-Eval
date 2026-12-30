@@ -12,8 +12,10 @@ the corresponding run exists and is archived.
 ## 1. Why external validation is needed
 
 The v2 dataset is author-written (100 behaviours, 1 per category),
-author-translated, and judged by an LLM with the human audit still
-pending. External validation would test three things the current
+author-translated, and judged by an LLM. The GLM-arm human audit is
+completed (40/42 agreement, Cohen's kappa 0.9205, single
+non-independent rater); only the retired-judge v2 human audit is
+still pending. External validation would test three things the current
 evidence cannot:
 
 1. **Construct coverage** — do the author-chosen behaviours span

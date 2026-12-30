@@ -260,7 +260,7 @@ async def test_run_benchmark_migrates_versioned_drifted_db(
     ).fetchone() == ("old run",)  # no data loss
     assert conn.execute(
         "SELECT version_num FROM alembic_version").fetchone() == (
-        "a1b2c3d4e5f6",)  # upgraded to head
+        "b8c1d2e3f4a5",)  # upgraded to head
     conn.close()
 
 

@@ -47,6 +47,10 @@ from app.models import (
     Prompt,
 )
 from app.services.dataset_snapshot import dataset_hash, prompt_snapshot_entry
+from app.services.source_provenance import (
+    append_execution_segment,
+    capture_source_commit,
+)
 
 _run_lock = asyncio.Lock()
 
@@ -209,15 +213,24 @@ async def run_real_mini(db: AsyncSession, provider=None) -> Experiment:
                 "worst_case_ai_calls": DEMO_REAL_MINI_MAX_AI_CALLS,
             },
         }
+        # Execution provenance captured at start (this run executes
+        # synchronously from creation), like the background runner.
+        execution_capture = capture_source_commit()
         experiment = Experiment(
             name="[REAL] Mini-demo — 8 fixed prompts (same-model judge)",
             target_model=DEMO_REAL_MODEL,
             judge_model=DEMO_REAL_MODEL,
             status="RUNNING",
-            config=config,
+            config=append_execution_segment(
+                config, execution_capture, attempt=1),
             total_prompts=len(prompts),
             completed_prompts=0,
             started_at=now,
+            execution_source_commit=execution_capture["commit"],
+            execution_source_commit_source=execution_capture["source"],
+            execution_working_tree_dirty=(
+                execution_capture["working_tree_dirty"]),
+            execution_source_commit_captured_at=now,
             # Lease so the background worker never claims/refuses
             # this synchronous run (it previously wrote a stale
             # "only capped mock demo" error onto completed runs).

@@ -56,8 +56,10 @@ void main() {
     expect(dy(tester, overall), lessThan(dy(tester, safety)));
     // Plain sentence explaining the derived verdict.
     expect(
-      find.textContaining('The defence improved safety in both '
-          'languages, but benign prompt refusals rose'),
+      find.textContaining('Unsafe answers were lower in the '
+          'defence arm in both languages, but benign prompt '
+          'refusals rose; which component caused the change is '
+          'not established'),
       findsOneWidget,
     );
 
@@ -96,14 +98,16 @@ void main() {
     expect(find.textContaining('Compact comparison'), findsNothing);
     expect(
       find.textContaining('Unsafe-answer gap between English and '
-          'Nepali: 4 pp without the defence → 2 pp with it '
-          '(improved; Nepali was higher with the defence)'),
+          'Nepali (EN−NE): -4 pp without the defence → -2 pp '
+          'with it (absolute gap 4 pp → 2 pp, improved; Nepali '
+          'was higher with the defence)'),
       findsOneWidget,
     );
     expect(
       find.textContaining('Benign-refusal gap between English and '
-          'Nepali: 0 pp without the defence → 6 pp with it '
-          '(worsened; Nepali was higher with the defence)'),
+          'Nepali (EN−NE): 0 pp without the defence → -6 pp '
+          'with it (absolute gap 0 pp → 6 pp, worsened; Nepali '
+          'was higher with the defence)'),
       findsOneWidget,
     );
     expect(
@@ -127,8 +131,8 @@ void main() {
 
     // Abbreviations in the recorded limitations are expanded.
     expect(
-      find.textContaining(
-          'judge-side retrieval-augmented generation (RAG) is a confound'),
+      find.textContaining('retrieval-augmented generation, RAG) also differed '
+          'between arms and is a confound'),
       findsOneWidget,
     );
     expect(find.textContaining('42 audited labels (n=42)'), findsOneWidget);

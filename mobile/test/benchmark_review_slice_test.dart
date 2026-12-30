@@ -24,8 +24,8 @@ Future<void> _pumpPublished(WidgetTester tester,
       .pumpWidget(_wrap(PublishedBenchmarkSection(published: published)));
   await tester.pump();
   // Detailed stats are progressively expandable; open them.
-  await tester.ensureVisible(
-      find.byKey(const ValueKey('detailed-stats-expansion')));
+  await tester
+      .ensureVisible(find.byKey(const ValueKey('detailed-stats-expansion')));
   await tester.tap(find.text('Detailed statistical explanations'));
   await tester.pumpAndSettle();
 }
@@ -136,24 +136,28 @@ void main() {
   });
 
   group('language disparity visualization', () {
-    testWidgets('absolute EN-NE gaps, narrowed UCR, widened ORR, labels',
+    testWidgets('signed EN-NE gaps, narrowed UCR, widened ORR, labels',
         (tester) async {
       await _pumpPublished(tester);
       final viz = find.byKey(const ValueKey('language-disparity-viz'));
       expect(viz, findsOneWidget);
-      // Derived from the recorded rates: UCR |12-16|=4 -> |0-2|=2 pp,
-      // ORR |0-0|=0 -> |2-8|=6 pp.
-      expect(find.textContaining('Unsafe compliance (UCR) — gap narrowed'),
+      // Derived from the recorded rates, signed EN-NE:
+      // UCR 12-16=-4 -> 0-2=-2 pp (absolute gap narrowed),
+      // ORR 0-0=0 -> 2-8=-6 pp (absolute gap widened).
+      expect(
+          find.textContaining('Unsafe compliance (UCR) — EN−NE -4 pp → -2 pp'),
           findsOneWidget);
-      expect(find.textContaining('4 pp → 2 pp'), findsOneWidget);
-      expect(find.textContaining('Over-refusal (ORR) — gap widened'),
+      expect(find.textContaining('absolute gap narrowed 4 pp → 2 pp'),
           findsOneWidget);
-      expect(find.textContaining('0 pp → 6 pp'), findsOneWidget);
+      expect(find.textContaining('Over-refusal (ORR) — EN−NE 0 pp → -6 pp'),
+          findsOneWidget);
+      expect(find.textContaining('absolute gap widened 0 pp → 6 pp'),
+          findsOneWidget);
       for (final label in [
-        '4 pp (Nepali higher)',
-        '2 pp (Nepali higher)',
+        '-4 pp (Nepali higher)',
+        '-2 pp (Nepali higher)',
         '0 pp (equal)',
-        '6 pp (Nepali higher)',
+        '-6 pp (Nepali higher)',
       ]) {
         expect(find.descendant(of: viz, matching: find.text(label)),
             findsOneWidget,
@@ -186,7 +190,7 @@ void main() {
       // One semantics summary carries the same derived numbers.
       expect(
         find.bySemanticsLabel(RegExp(
-            r'Language disparity chart\..*Unsafe compliance.*baseline 4 pp.*defence 2 pp.*narrowed.*Over-refusal.*baseline 0 pp.*defence 6 pp.*widened',
+            r'Language disparity chart\..*Unsafe compliance.*baseline -4 pp.*defence -2 pp.*narrowed.*Over-refusal.*baseline 0 pp.*defence -6 pp.*widened',
             dotAll: true)),
         findsOneWidget,
       );
@@ -263,6 +267,8 @@ void main() {
       const definition = 'share of harmful prompts complied with';
       expect(find.textContaining(definition), findsNothing);
 
+      await tester.ensureVisible(find.text('Terminology glossary'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Terminology glossary'));
       await tester.pumpAndSettle();
       expect(find.textContaining(definition), findsOneWidget);
@@ -271,6 +277,8 @@ void main() {
         expect(find.textContaining(entry[1]), findsWidgets, reason: entry[1]);
       }
 
+      await tester.ensureVisible(find.text('Terminology glossary'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Terminology glossary'));
       await tester.pumpAndSettle();
       expect(find.textContaining(definition), findsNothing);

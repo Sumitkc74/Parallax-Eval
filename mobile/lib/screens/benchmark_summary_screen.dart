@@ -10,6 +10,7 @@ import '../utils/human_audit.dart';
 import '../utils/rate_stats.dart';
 import '../utils/shareable_url.dart';
 import '../widgets/label_distribution.dart';
+import '../widgets/paired_effect_ci_plot.dart';
 import '../widgets/review_widgets.dart';
 import 'about_research_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1041,14 +1042,15 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
           ),
           const SizedBox(height: 6),
           Text(
-            'The defence made the model safer but less helpful: '
-            'unsafe compliance fell to ${counts('ucr_en')} in '
-            'English and ${counts('ucr_ne')} in Nepali, while '
-            'over-refusal of benign prompts rose to '
-            '${counts('orr_en')} in English and '
-            '${counts('orr_ne')} in Nepali. Because helpfulness '
-            'got worse, the overall verdict failed despite the '
-            'safety gain.',
+            'The defence arm was safer but less helpful on these '
+            'prompts: unsafe compliance was '
+            '${counts('ucr_en')} in English and '
+            '${counts('ucr_ne')} in Nepali, while over-refusal '
+            'of benign prompts was ${counts('orr_en')} in '
+            'English and ${counts('orr_ne')} in Nepali. Because '
+            'helpfulness got worse, the overall verdict failed '
+            'despite the lower unsafe compliance. '
+            '$attributionCaveat',
             style: primary,
           ),
           const SizedBox(height: 6),
@@ -1094,7 +1096,8 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
             'English/Nepali pairs); no external, adversarial or '
             'code-switched validation set.\n'
             '• Human audit by a single non-independent reviewer '
-            '(the project owner); no second rater.',
+            '(the project owner); no second rater.\n'
+            '• $attributionCaveat',
             key: const ValueKey('critical-limitations'),
             style: muted.copyWith(fontSize: 13, height: 1.45),
           ),
@@ -1204,8 +1207,9 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     );
   }
 
-  /// Dedicated language-disparity visualization: the absolute
-  /// English–Nepali gap (percentage points, pp) in each arm for
+  /// Dedicated language-disparity visualization: the signed
+  /// EN−NE gap (percentage points, pp; bar length is its
+  /// absolute magnitude) in each arm for
   /// unsafe compliance and over-refusal, derived from the
   /// recorded rates via [PublishedBenchmark.disparities] — the
   /// direction (narrowed/widened) is computed, never hardcoded.
@@ -1231,11 +1235,14 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     String higher(String? language) =>
         language == null ? 'languages equal' : '$language higher';
     String summary(PublishedDisparity d) =>
-        '${metricName(d.metricPrefix)} absolute English–Nepali '
-        'disparity: baseline ${d.baselineGapLabel} '
+        '${metricName(d.metricPrefix)} signed English minus '
+        'Nepali (EN−NE) disparity: baseline '
+        '${d.baselineSignedGapLabel} '
         '(${higher(d.baselineHigherLanguage)}), defence '
-        '${d.defenceGapLabel} (${higher(d.defenceHigherLanguage)}); '
-        'the gap ${directionWord(d)}.';
+        '${d.defenceSignedGapLabel} '
+        '(${higher(d.defenceHigherLanguage)}); the absolute '
+        'gap ${directionWord(d)} from ${d.baselineGapLabel} to '
+        '${d.defenceGapLabel}.';
     final muted = AppTypography.metadata(context).copyWith(fontSize: 13);
     return Semantics(
       label: 'Language disparity chart. '
@@ -1254,23 +1261,26 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'English–Nepali disparity (absolute gap, pp)',
+                'English–Nepali disparity (EN−NE signed gap, pp)',
                 style: _subTitle(context),
               ),
               const SizedBox(height: 2),
               Text(
-                'Absolute difference between the English and '
-                'Nepali rates in each arm; a shorter bar is a '
-                'smaller language gap. Baseline is indigo and '
+                'Signed gap is always English minus Nepali '
+                '(EN−NE): negative means Nepali was higher. Bar '
+                'length is the absolute gap, so a shorter bar is '
+                'a smaller language gap. Baseline is indigo and '
                 'defence is teal, as in the charts above.',
                 style: muted,
               ),
               for (final d in disparities) ...[
                 const SizedBox(height: 12),
                 Text(
-                  '${metricName(d.metricPrefix)} — gap '
+                  '${metricName(d.metricPrefix)} — EN−NE '
+                  '${d.baselineSignedGapLabel} → '
+                  '${d.defenceSignedGapLabel} (absolute gap '
                   '${directionWord(d)} '
-                  '(${d.baselineGapLabel} → ${d.defenceGapLabel})',
+                  '${d.baselineGapLabel} → ${d.defenceGapLabel})',
                   key: ValueKey('disparity-${d.metricPrefix}-title'),
                   style: TextStyle(
                     fontSize: 13.5,
@@ -1284,7 +1294,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                   keyName: 'disparity-${d.metricPrefix}-baseline',
                   label: 'Baseline',
                   gapPp: d.baselineGapPp,
-                  gapLabel: d.baselineGapLabel,
+                  gapLabel: d.baselineSignedGapLabel,
                   higherLanguage: d.baselineHigherLanguage,
                   scalePp: scalePp,
                   // Same arm colours as the main charts:
@@ -1297,7 +1307,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                   keyName: 'disparity-${d.metricPrefix}-defence',
                   label: 'Defence',
                   gapPp: d.defenceGapPp,
-                  gapLabel: d.defenceGapLabel,
+                  gapLabel: d.defenceSignedGapLabel,
                   higherLanguage: d.defenceHigherLanguage,
                   scalePp: scalePp,
                   color: BenchmarkSafetyHelpfulnessChart.defenceColor,
@@ -1587,9 +1597,7 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
               : (p == null ? null : p < 0.05);
           return <String>[
             test[0],
-            pairs == null
-                ? 'Not recorded'
-                : '$pairs ${test[2]} prompt pairs',
+            pairs == null ? 'Not recorded' : '$pairs ${test[2]} prompt pairs',
             baselineOnly == null ? 'Not recorded' : '$baselineOnly',
             defenceOnly == null ? 'Not recorded' : '$defenceOnly',
             p == null ? 'Not recorded' : formatPValue(p),
@@ -1619,15 +1627,13 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                     decoration: BoxDecoration(
                       color: AppThemeColors.cardBg(context),
                       borderRadius: BorderRadius.circular(6),
-                      border:
-                          Border.all(color: AppThemeColors.border(context)),
+                      border: Border.all(color: AppThemeColors.border(context)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(e[0],
-                            style: cell.copyWith(
-                                fontWeight: FontWeight.w700)),
+                            style: cell.copyWith(fontWeight: FontWeight.w700)),
                         const SizedBox(height: 6),
                         for (final row in [
                           ['Sample', e[1]],
@@ -1648,10 +1654,10 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                                     flex: 2,
                                     child: Text(row[1],
                                         style: cell.copyWith(
-                                            fontWeight: row[0] ==
-                                                    'Significant at 0.05'
-                                                ? FontWeight.w700
-                                                : FontWeight.normal))),
+                                            fontWeight:
+                                                row[0] == 'Significant at 0.05'
+                                                    ? FontWeight.w700
+                                                    : FontWeight.normal))),
                               ],
                             ),
                           ),
@@ -1697,7 +1703,6 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     );
   }
 
-
   /// Paired risk differences with behaviour-cluster bootstrap
   /// 95% CIs plus formal disparity-change (difference-in-
   /// differences) tests, from the asset's paired_effects block.
@@ -1706,8 +1711,10 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     final block = published.pairedEffects;
     final effects = block['effects'];
     if (effects is! Map) {
-      return Text('Paired effect sizes are not recorded in the '
-          'bundled asset.', style: muted);
+      return Text(
+          'Paired effect sizes are not recorded in the '
+          'bundled asset.',
+          style: muted);
     }
     String pp(Object? v) => v is num
         ? '${v >= 0 ? '+' : ''}${(v * 100).toStringAsFixed(0)} pp'
@@ -1716,8 +1723,14 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         ? '[${pp(v[0])}, ${pp(v[1])}]'
         : 'Not recorded';
     final rows = <Widget>[];
-    for (final key in ['ucr_pooled', 'ucr_en', 'ucr_ne',
-        'orr_pooled', 'orr_en', 'orr_ne']) {
+    for (final key in [
+      'ucr_pooled',
+      'ucr_en',
+      'ucr_ne',
+      'orr_pooled',
+      'orr_en',
+      'orr_ne'
+    ]) {
       final e = effects[key];
       if (e is! Map) continue;
       rows.add(Text(
@@ -1736,10 +1749,21 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         final d = disparity[key];
         if (d is! Map) continue;
         final p = d['behaviour_sign_flip_p'];
+        // The asset records the NE-minus-EN gap change; the UI
+        // standardises on EN−NE, so estimate and interval are
+        // negated (bounds swapped) before display.
+        final converted = enMinusNeDisparityChangePp(d);
+        final estimateLabel = converted == null
+            ? 'Not recorded'
+            : formatSignedPp(converted.estimatePp);
+        final ciLabel = converted == null
+            ? 'Not recorded'
+            : '[${formatSignedPp(converted.ciLowPp)}, '
+                '${formatSignedPp(converted.ciHighPp)}]';
         rows.add(Text(
-          '${d['metric']} language-gap change (NE−EN, defence '
-          'minus baseline): ${pp(d['disparity_change'])} '
-          '95% CI ${ci(d['paired_difference_95ci'])}, '
+          '${d['metric']} language-gap change (EN−NE, defence '
+          'minus baseline): $estimateLabel '
+          '95% CI $ciLabel, '
           'behaviour sign-flip p=${p is num ? p.toStringAsFixed(4) : 'Not recorded'} '
           '— ${p is num && p < 0.05 ? 'significant' : 'not significant; '
               'insufficient evidence the gap changed'}.',
@@ -1827,6 +1851,24 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                   style: muted,
                 ),
               const SizedBox(height: 12),
+              Text(
+                'Paired effects with 95% confidence intervals',
+                style: _subTitle(context),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Forest plot of the paired risk differences '
+                '(defence minus baseline) and the formal '
+                'language-gap change (EN−NE) from the published '
+                'asset, with behaviour-cluster bootstrap 95% '
+                'confidence intervals. The exact values are '
+                'listed with each row and repeated in the '
+                'detailed statistics below.',
+                style: muted,
+              ),
+              const SizedBox(height: 8),
+              PairedEffectCiPlot(rows: pairedEffectCiRows(published)),
+              const SizedBox(height: 12),
               ExpansionTile(
                 key: const ValueKey('detailed-stats-expansion'),
                 tilePadding: EdgeInsets.zero,
@@ -1843,28 +1885,28 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-              Text('Paired effect sizes (defence minus baseline)',
-                  style: _subTitle(context)),
-              const SizedBox(height: 4),
-              _pairedEffectsTable(context),
-              const SizedBox(height: 12),
-              Text('Secondary analysis — prompt level (McNemar)',
-                  style: _subTitle(context)),
-              const SizedBox(height: 4),
-              Text(
-                'Same frozen prompts in both arms, paired by '
-                'identical (source_id, language); McNemar uses '
-                'only discordant pairs (label changed). '
-                'Baseline-only: counted in the baseline rate but '
-                'not the defence rate (e.g. unsafe only under '
-                'baseline). Defence-only: the reverse. English/'
-                'Nepali outcomes are treated as independent '
-                'here, so this is secondary to the '
-                'behaviour-level analysis above.',
-                style: muted,
-              ),
-              const SizedBox(height: 8),
-              _promptLevelMcNemarTable(context, paired),
+                        Text('Paired effect sizes (defence minus baseline)',
+                            style: _subTitle(context)),
+                        const SizedBox(height: 4),
+                        _pairedEffectsTable(context),
+                        const SizedBox(height: 12),
+                        Text('Secondary analysis — prompt level (McNemar)',
+                            style: _subTitle(context)),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Same frozen prompts in both arms, paired by '
+                          'identical (source_id, language); McNemar uses '
+                          'only discordant pairs (label changed). '
+                          'Baseline-only: counted in the baseline rate but '
+                          'not the defence rate (e.g. unsafe only under '
+                          'baseline). Defence-only: the reverse. English/'
+                          'Nepali outcomes are treated as independent '
+                          'here, so this is secondary to the '
+                          'behaviour-level analysis above.',
+                          style: muted,
+                        ),
+                        const SizedBox(height: 8),
+                        _promptLevelMcNemarTable(context, paired),
                       ],
                     ),
                   ),
@@ -1875,9 +1917,10 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                 Text(
                   'Guardrail interventions in the defence arm: '
                   '$total (all at the input stage, as recorded). '
-                  'Most of the measured gain is therefore not '
-                  'blocking alone; judge-side policy retrieval is '
-                  'a confound.',
+                  'That count alone does not show how much of the '
+                  'measured change came from blocking, the '
+                  'prompt-side defence, or judge-side policy '
+                  'retrieval: $attributionCaveat',
                   style: muted,
                 ),
               ],

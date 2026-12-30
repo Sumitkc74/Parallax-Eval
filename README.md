@@ -587,8 +587,10 @@ Parallax-Eval/
 City University of Seattle (graduating December 2026). Sole author:
 dataset construction and Nepali translation, platform engineering
 (backend, Flutter client, CI), benchmark design and runs, and
-analysis. No other contributors are claimed; human-audit labelling
-is pending (see Limitations).
+analysis. No other contributors are claimed; the GLM-arm human
+audit labelling was done by the author (completed, 40/42, kappa
+0.9205, single non-independent rater), and only the retired-judge
+v2 human-audit labelling is pending (see Limitations).
 
 **How this differs from existing frameworks.** AdvBench [11] and
 HarmBench [13] are large, primarily English harmful-behaviour
@@ -661,7 +663,13 @@ Parallax-Eval draws on research in AI safety, multi-agent evaluation, and advers
 ## Benchmark artifacts & guardrail limits
 
 Export a completed run as an auditable bundle (model, dates, sanitized config,
-dataset hash/snapshot, raw responses, judge/critic outputs):
+dataset hash/snapshot, raw responses, judge/critic outputs). The bundle
+manifest records source-commit provenance split by moment:
+`provenance.execution` is the commit captured and persisted when the
+experiment started (null = not recorded, e.g. legacy/imported runs;
+a resume under a different commit adds a disclosed segment), and
+`provenance.export` is the commit captured when the bundle was
+exported — the two are never substituted for each other:
 
 ```bash
 cd backend && python -m app.cli export-artifacts --experiment-id <id> --output bundle.json

@@ -521,7 +521,10 @@ async def clone_experiment(
     for _provenance_key in (
             "timestamp_provenance", "source_dataset_fingerprint",
             "source_artifact", "source_experiment_id",
-            "original_config", "seed_files", "seed_file_sha256"):
+            "original_config", "seed_files", "seed_file_sha256",
+            # A clone executes fresh; the source run's execution
+            # commit segments must not carry over as its own.
+            "execution_source_commits"):
         clone_config.pop(_provenance_key, None)
     try:
         clone_config["provider_mode"] = resolve_provider_mode(

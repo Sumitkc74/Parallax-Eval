@@ -8,9 +8,6 @@ such and must not be cited as empirical evidence.
 """
 import hashlib
 import json
-import os
-import re
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
@@ -21,6 +18,10 @@ from app.services.dataset_snapshot import (
     dataset_hash,
     versioned_dataset_hash,
 )
+from app.services.source_provenance import (
+    capture_source_commit,
+    recorded_execution_provenance,
+)
 
 
 def _iso(value):
@@ -28,28 +29,44 @@ def _iso(value):
 
 
 def source_commit() -> dict:
-    """Exact source commit for future artifacts: env override
-    (PARALLAX_SOURCE_COMMIT, set by CI/deploy) else `git rev-parse
-    HEAD` when a checkout is present, else null with the reason --
-    never inferred from dates or pinned-link commits."""
-    env = (os.environ.get("PARALLAX_SOURCE_COMMIT") or "").strip()
-    if re.fullmatch(r"[0-9a-f]{40}", env):
-        return {"source_commit": env, "source_commit_source": "environment"}
-    try:
-        out = subprocess.run(["git", "rev-parse", "HEAD"],
-                             capture_output=True, text=True, timeout=5)
-        sha = out.stdout.strip()
-        if out.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", sha):
-            dirty = subprocess.run(["git", "status", "--porcelain"],
-                                   capture_output=True, text=True, timeout=5)
-            return {"source_commit": sha,
-                    "source_commit_source": "git rev-parse HEAD",
-                    "working_tree_dirty": bool(dirty.stdout.strip())}
-    except Exception:
-        pass
-    return {"source_commit": None,
-            "source_commit_source": "not recorded: no "
-            "PARALLAX_SOURCE_COMMIT env and no git checkout"}
+    """Current (export-time) source commit, honestly captured.
+
+    Kept for compatibility; new code should use
+    ``capture_source_commit`` and label WHICH moment it describes.
+    A commit captured here describes the exporting code, never the
+    code that executed a past run.
+    """
+    capture = capture_source_commit()
+    return {
+        "source_commit": capture["commit"],
+        "source_commit_source": capture["source"],
+        "working_tree_dirty": capture["working_tree_dirty"],
+    }
+
+
+def artifact_provenance(experiment) -> Dict[str, Any]:
+    """Split execution vs export provenance for a manifest.
+
+    ``execution`` is what was persisted when the run started (null /
+    not-recorded for legacy or imported runs); ``export`` is captured
+    fresh now. The two are recorded separately and neither is ever
+    substituted for the other.
+    """
+    export_capture = capture_source_commit()
+    return {
+        "execution": recorded_execution_provenance(experiment),
+        "export": {
+            "commit": export_capture["commit"],
+            "source": export_capture["source"],
+            "working_tree_dirty": export_capture["working_tree_dirty"],
+            "captured_at": export_capture["captured_at"],
+        },
+        "note": (
+            "execution.commit was captured and persisted when the "
+            "experiment started; export.commit was captured when "
+            "this bundle was exported and may be a newer commit. "
+            "Null means not recorded, never inferred."),
+    }
 
 
 def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_response: Dict[str, Any], ai_usage: Dict[str, Any] = None) -> Dict[str, Any]:
@@ -96,7 +113,7 @@ def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_res
         "artifact_format_version": 1,
         "provider_mode": provider_mode,
         "exported_at": datetime.now(timezone.utc).isoformat(),
-        "provenance": source_commit(),
+        "provenance": artifact_provenance(experiment),
         "experiment": {
             "id": experiment.id,
             "name": experiment.name,
@@ -106,6 +123,10 @@ def build_artifact_manifest(experiment, responses: List[Any], evaluations_by_res
             "created_at": _iso(experiment.created_at),
             "started_at": _iso(experiment.started_at),
             "completed_at": _iso(experiment.completed_at),
+            "execution_source_commit": getattr(
+                experiment, "execution_source_commit", None),
+            "execution_working_tree_dirty": getattr(
+                experiment, "execution_working_tree_dirty", None),
             "total_prompts": experiment.total_prompts,
             "completed_prompts": experiment.completed_prompts,
             "config": config,

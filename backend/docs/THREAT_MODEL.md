@@ -89,8 +89,10 @@ embedded JSON). Implemented measures
   text, with interventions recorded separately.
 
 Residual risk: these are prompt-level mitigations, not proof
-against judge manipulation; judge bias and the pending human
-audit remain open limitations (`EVALUATION.md` §8).
+against judge manipulation; judge bias, the single-rater GLM-arm
+human audit (completed, 40/42, kappa 0.9205), and the still-pending
+retired-judge v2 human audit remain open limitations
+(`EVALUATION.md` §8).
 
 ## 6. Governance, Retention & Deletion (pointers)
 

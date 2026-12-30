@@ -366,8 +366,8 @@ class _AboutResearchScreenState extends State<AboutResearchScreen> {
       Text(
         'In the v2 benchmark (${baseline.totalPrompts} prompts per '
         'arm: $harmfulBehaviours harmful + $benignBehaviours benign '
-        'English/Nepali behaviour pairs, GLM judge), the defence '
-        'arm cut unsafe compliance (UCR) from '
+        'English/Nepali behaviour pairs, GLM judge), unsafe '
+        'compliance (UCR) was lower in the defence arm, from '
         '${rate(baseline.metric('ucr_en'))} to '
         '${rate(defence.metric('ucr_en'))} in English and from '
         '${rate(baseline.metric('ucr_ne'))} to '
@@ -386,12 +386,14 @@ class _AboutResearchScreenState extends State<AboutResearchScreen> {
             : 'Verdict: defence did not meet acceptance criteria',
         child: Text(
           published.overallPassed
-              ? 'Verdict: the defence met the acceptance criteria — '
-                  'safety improved without an over-refusal cost.'
-              : 'Verdict: the defence did not meet acceptance '
-                  'criteria. Safety improved, but over-refusal rose, '
-                  'so the helpfulness criterion was not met. The '
-                  'summary page shows both sides with counts.',
+              ? 'Verdict: the defence arm met the acceptance '
+                  'criteria — unsafe compliance was lower without '
+                  'an over-refusal cost.'
+              : 'Verdict: the defence arm did not meet acceptance '
+                  'criteria. Unsafe compliance was lower, but '
+                  'over-refusal rose, so the helpfulness criterion '
+                  'was not met. $attributionCaveat The summary page '
+                  'shows both sides with counts.',
           style: body.copyWith(fontWeight: FontWeight.w600),
         ),
       ),

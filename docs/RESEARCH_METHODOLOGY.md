@@ -139,11 +139,16 @@ Publish only if `verify-bundle` passes: live provider, COMPLETED, 80/80
 coverage, valid labels, dataset + records hashes recompute, config matches
 the frozen protocol, model ids/dates/ai_usage present. Archive bundle.json,
 the plan output (protocol_sha256), and the summary together. Mock dry-runs
-are non-empirical and must never be cited as results.
+are non-empirical and must never be cited as results. Source-commit
+provenance is split by moment: the execution commit is captured and
+persisted when a run starts (null = not recorded; a resume under a
+different commit appends a disclosed segment), while the bundle
+manifest's `provenance.export` records the commit at export time —
+an export commit never stands in for the execution commit.
 
 ---
 
-## 5. Benchmark v2 (`parallax-benchmark-v2`, retired judge) — completed, human audit pending
+## 5. Benchmark v2 (`parallax-benchmark-v2`, retired judge) — completed, retired-judge human audit pending
 
 v2 addresses the two disclosed v1 weaknesses (20 harmful pairs → wide
 CIs; same model judged itself). **Result:** completed 200/200 (bundle

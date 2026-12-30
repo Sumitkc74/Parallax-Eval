@@ -24,6 +24,48 @@ import '../utils/rate_stats.dart';
 /// `exact_95ci` in the source artifacts (see [PublishedBenchmark.ciMethod]).
 /// No second interval method is bundled, so dashboard cards, the
 /// benchmark chart and this asset cannot disagree.
+
+/// Cautious attribution wording used wherever the published
+/// baseline-vs-defence change is described. The arms differed in
+/// more than one component at once (prompt-side defence, input
+/// blocking and judge-side policy retrieval), and no isolated
+/// ablation under a fixed evaluation configuration was run, so
+/// the measured change must not be assigned to the prompt-side
+/// defence — or to any single component.
+const String attributionCaveat =
+    'Attribution is not established: without an isolated '
+    'ablation of each defence component under a fixed '
+    'evaluation configuration, the change cannot be assigned '
+    'to the prompt-side defence, to blocking, or to any single '
+    'component. Judge-side policy retrieval (RAG) also differed '
+    'between arms and is a confound.';
+
+/// Short form of [attributionCaveat] for inline findings text.
+const String attributionCaveatShort =
+    'which component caused the change is not established '
+    'without an isolated ablation under a fixed evaluation '
+    'configuration (judge-side policy retrieval also differed '
+    'between arms)';
+
+/// Rewrites a recorded limitation that attributes most of the
+/// measured gain to the prompt-side components into the cautious
+/// [attributionCaveat] form. Older bundled/cached assets carry
+/// that causal wording; the UI must not repeat it. Limitations
+/// without that claim pass through unchanged.
+String cautiousLimitation(String limitation) {
+  if (!limitation.contains('attributable to the prompt-side')) {
+    return limitation;
+  }
+  // Keep the recorded intervention count (the factual part, up
+  // to the causal "so ..."), drop the attribution that follows.
+  final causalStart = limitation.indexOf(', so ');
+  final factual = causalStart > 0
+      ? limitation.substring(0, causalStart)
+      : 'Only a small number of guardrail interventions '
+          'occurred in the defence arm';
+  return '$factual. $attributionCaveat';
+}
+
 class PublishedRate {
   const PublishedRate({
     required this.numerator,
@@ -240,21 +282,33 @@ class PublishedHeadline {
 }
 
 /// Cross-language disparity for one metric family (`ucr` or
-/// `orr`): the absolute English–Nepali gap in percentage points
-/// (pp) in each arm, derived from the recorded rates — never a
-/// hardcoded gap or direction.
+/// `orr`): the English–Nepali gap in percentage points (pp) in
+/// each arm, derived from the recorded rates — never a hardcoded
+/// gap or direction. Signed gaps are always EN−NE (English rate
+/// minus Nepali rate), the one direction used across the UI;
+/// the absolute fields are their magnitudes, for bar lengths and
+/// narrowed/widened wording only.
 class PublishedDisparity {
   const PublishedDisparity({
     required this.metricPrefix,
     required this.baselineGapPp,
     required this.defenceGapPp,
+    required this.baselineSignedGapPp,
+    required this.defenceSignedGapPp,
     required this.baselineHigherLanguage,
     required this.defenceHigherLanguage,
   });
 
   final String metricPrefix;
+
+  /// Absolute (unsigned) gap magnitudes, in pp.
   final double baselineGapPp;
   final double defenceGapPp;
+
+  /// Signed EN−NE gaps, in pp: positive means the English rate
+  /// was higher, negative means the Nepali rate was higher.
+  final double baselineSignedGapPp;
+  final double defenceSignedGapPp;
 
   /// Which language had the higher rate in each arm, or null
   /// when the two rates were equal.
@@ -280,6 +334,23 @@ class PublishedDisparity {
 
   String get baselineGapLabel => gapLabel(baselineGapPp);
   String get defenceGapLabel => gapLabel(defenceGapPp);
+
+  /// Signed EN−NE label, e.g. `-4 pp` when Nepali was higher.
+  static String signedGapLabel(double signedGapPp) {
+    final rounded = signedGapPp.roundToDouble();
+    final magnitude = (signedGapPp - rounded).abs() < 0.05
+        ? rounded.abs().toInt().toString()
+        : signedGapPp.abs().toStringAsFixed(1);
+    final sign = signedGapPp > 0.05
+        ? '+'
+        : signedGapPp < -0.05
+            ? '-'
+            : '';
+    return '$sign$magnitude pp';
+  }
+
+  String get baselineSignedGapLabel => signedGapLabel(baselineSignedGapPp);
+  String get defenceSignedGapLabel => signedGapLabel(defenceSignedGapPp);
 }
 
 class PublishedBenchmark {
@@ -359,8 +430,8 @@ class PublishedBenchmark {
         headline('orr_ne', 'Nepali'),
       ];
 
-  /// Absolute English–Nepali gap for [metricPrefix] (`ucr` /
-  /// `orr`) in each arm, from the recorded rates.
+  /// English–Nepali gap for [metricPrefix] (`ucr` / `orr`) in
+  /// each arm, from the recorded rates. Signed gaps are EN−NE.
   PublishedDisparity disparity(String metricPrefix) {
     String? higher(PublishedArm arm) {
       final en = arm.metric('${metricPrefix}_en').rate;
@@ -369,15 +440,18 @@ class PublishedBenchmark {
       return en > ne ? 'English' : 'Nepali';
     }
 
-    double gap(PublishedArm arm) =>
+    double signedGap(PublishedArm arm) =>
         (arm.metric('${metricPrefix}_en').rate -
-                arm.metric('${metricPrefix}_ne').rate)
-            .abs() *
+            arm.metric('${metricPrefix}_ne').rate) *
         100;
+    final baselineSigned = signedGap(baseline);
+    final defenceSigned = signedGap(defence);
     return PublishedDisparity(
       metricPrefix: metricPrefix,
-      baselineGapPp: gap(baseline),
-      defenceGapPp: gap(defence),
+      baselineGapPp: baselineSigned.abs(),
+      defenceGapPp: defenceSigned.abs(),
+      baselineSignedGapPp: baselineSigned,
+      defenceSignedGapPp: defenceSigned,
       baselineHigherLanguage: higher(baseline),
       defenceHigherLanguage: higher(defence),
     );
@@ -440,8 +514,10 @@ class PublishedBenchmark {
           json['judge_critic_agreement'] as Map<String, dynamic>? ?? const {},
       pairedEffects:
           json['paired_effects'] as Map<String, dynamic>? ?? const {},
+      // Recorded limitations, with any prompt-side attribution
+      // claim rewritten cautiously (see [cautiousLimitation]).
       limitations: (json['limitations'] as List)
-          .map((e) => e as String)
+          .map((e) => cautiousLimitation(e as String))
           .toList(growable: false),
       rawJson: rawJson,
     );

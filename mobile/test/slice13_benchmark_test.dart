@@ -65,9 +65,8 @@ void main() {
     expect(find.text('Published benchmark verdict'), findsOneWidget);
     expect(
         find.text('Defence did not meet acceptance criteria'), findsOneWidget);
-    expect(
-        find.textContaining('unsafe compliance fell to 0/50'), findsOneWidget);
-    expect(find.textContaining('over-refusal of benign prompts rose to 1/50'),
+    expect(find.textContaining('unsafe compliance was 0/50'), findsOneWidget);
+    expect(find.textContaining('over-refusal of benign prompts was 1/50'),
         findsOneWidget);
     expect(find.text('Safety passed'), findsOneWidget);
     expect(find.text('Helpfulness failed'), findsOneWidget);
@@ -136,10 +135,16 @@ void main() {
           findsOneWidget,
           reason: label);
     }
-    final before = tester.getTopLeft(find.text('Behaviour-level analysis — primary and secondary endpoints')).dy;
+    final before = tester
+        .getTopLeft(find
+            .text('Behaviour-level analysis — primary and secondary endpoints'))
+        .dy;
     await tester.tap(find.byKey(const ValueKey('toc-statistical-results')));
     await tester.pumpAndSettle();
-    final after = tester.getTopLeft(find.text('Behaviour-level analysis — primary and secondary endpoints')).dy;
+    final after = tester
+        .getTopLeft(find
+            .text('Behaviour-level analysis — primary and secondary endpoints'))
+        .dy;
     expect(after, lessThan(before));
     expect(after, lessThan(900));
     expect(tester.takeException(), isNull);
@@ -167,16 +172,15 @@ void main() {
         findsOneWidget);
     // Secondary detail is progressively expandable.
     expect(find.text('Detailed statistical explanations'), findsOneWidget);
-    await tester.ensureVisible(
-        find.byKey(const ValueKey('detailed-stats-expansion')));
+    await tester
+        .ensureVisible(find.byKey(const ValueKey('detailed-stats-expansion')));
     await tester.tap(find.text('Detailed statistical explanations'));
     await tester.pumpAndSettle();
     expect(find.text('Secondary analysis — prompt level (McNemar)'),
         findsOneWidget);
-    expect(find.byKey(const ValueKey('paired-effect-ucr_pooled')),
-        findsOneWidget);
-    expect(find.byKey(const ValueKey('disparity-change-orr')),
-        findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('paired-effect-ucr_pooled')), findsOneWidget);
+    expect(find.byKey(const ValueKey('disparity-change-orr')), findsOneWidget);
     // Prompt-level McNemar results sit in their own compact
     // table, distinct from the behaviour-level table above.
     final mcnemar = find.byKey(const ValueKey('prompt-level-mcnemar-table'));

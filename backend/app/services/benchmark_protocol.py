@@ -846,6 +846,37 @@ def verify_artifact_bundle(bundle: Dict[str, Any],
     if not bundle.get("ai_usage"):
         warnings.append("ai_usage absent (legacy run); quota/cost unauditable")
 
+    # Execution vs export source-commit provenance: recorded
+    # separately in the manifest, never substituted. A malformed
+    # commit is an error; an honestly not-recorded execution commit
+    # (legacy/imported run) warns but stays publishable -- the
+    # export commit alone does not prove what code executed.
+    provenance = bundle.get("provenance")
+    if not isinstance(provenance, dict):
+        warnings.append(
+            "provenance absent (legacy bundle); execution source "
+            "commit not recorded")
+    else:
+        for moment in ("execution", "export"):
+            block = provenance.get(moment)
+            if not isinstance(block, dict) or "commit" not in block:
+                warnings.append(
+                    f"provenance.{moment} absent; {moment} source "
+                    "commit not recorded")
+                continue
+            commit = block["commit"]
+            if commit is not None and not (
+                    isinstance(commit, str)
+                    and re.fullmatch(r"[0-9a-f]{40}", commit)):
+                errors.append(
+                    f"provenance.{moment}.commit {commit!r} is not "
+                    "a full 40-hex commit or null")
+            elif commit is None and moment == "execution":
+                warnings.append(
+                    "execution source commit not recorded; the "
+                    "export commit does not prove what code "
+                    "executed this run")
+
     config = exp.get("config") or {}
     if sanitize_experiment_config(dict(config)) != config:
         errors.append("config contains secret-like keys")

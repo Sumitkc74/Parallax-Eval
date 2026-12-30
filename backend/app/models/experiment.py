@@ -1,6 +1,8 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
-from sqlalchemy import DateTime, Integer, JSON, String, Text
+from sqlalchemy import (
+    Boolean, CheckConstraint, DateTime, Integer, JSON, String, Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -43,7 +45,27 @@ class Experiment(Base, UUIDMixin, TimestampMixin):
     artifact_published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     artifact_exported_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     database_imported_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Execution source-commit provenance, captured when the run
+    # starts (first claim) -- NOT at artifact export time, which may
+    # happen much later from a newer checkout. Null commit = not
+    # recorded (legacy/imported rows, or no env commit / git
+    # checkout at start); never backfilled from the export commit.
+    # working_tree_dirty is null when unknown (env-supplied commit),
+    # never a fabricated clean tree. A resume under a different
+    # commit appends a segment to config["execution_source_commits"]
+    # instead of overwriting these first-capture columns.
+    execution_source_commit: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    execution_source_commit_source: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    execution_working_tree_dirty: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    execution_source_commit_captured_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "execution_source_commit IS NULL "
+            "OR length(execution_source_commit) = 40",
+            name="ck_experiment_execution_commit_len"),
+    )
 
     # Frozen dataset selection (see app.services.dataset_snapshot).
     dataset_hash: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)

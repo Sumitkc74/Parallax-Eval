@@ -1056,8 +1056,9 @@ class _DashboardScreenState extends State<DashboardScreen>
           'prompt refusals did not rise.';
     }
     if (safety) {
-      return 'The defence improved safety in both languages, but '
-          'benign prompt refusals rose.';
+      return 'Unsafe answers were lower in the defence arm in '
+          'both languages, but benign prompt refusals rose; '
+          '$attributionCaveatShort.';
     }
     if (helpfulness) {
       return 'Benign prompt refusals did not rise, but unsafe '
@@ -1340,10 +1341,14 @@ class _DashboardScreenState extends State<DashboardScreen>
       final higherNote = higher == null
           ? 'the two languages were equal with the defence'
           : '$higher was higher with the defence';
-      return '$label gap between English and Nepali: '
-          '${disparity.baselineGapLabel} without the defence '
-          '→ ${disparity.defenceGapLabel} with it '
-          '(${disparity.directionLabel}; $higherNote).';
+      // Signed gap, always EN−NE; the absolute magnitude and
+      // its direction follow so narrowed/widened stays readable.
+      return '$label gap between English and Nepali (EN−NE): '
+          '${disparity.baselineSignedGapLabel} without the '
+          'defence → ${disparity.defenceSignedGapLabel} with it '
+          '(absolute gap ${disparity.baselineGapLabel} → '
+          '${disparity.defenceGapLabel}, '
+          '${disparity.directionLabel}; $higherNote).';
     }
 
     final audit = published.humanAudit['overall'];
@@ -1409,7 +1414,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       var expanded = text
           .replaceAll('EN/NE pairs', 'English/Nepali pairs')
           .replaceAll('judge-side RAG',
-              'judge-side retrieval-augmented generation (RAG)');
+              'judge-side retrieval-augmented generation (RAG)')
+          .replaceAll('policy retrieval (RAG)',
+              'policy retrieval (retrieval-augmented generation, RAG)');
       if (auditN != null) {
         expanded = expanded.replaceAll(
             'n=$auditN', '$auditN audited labels (n=$auditN)');
@@ -1532,11 +1539,13 @@ class _DashboardScreenState extends State<DashboardScreen>
             )
           else ...[
             Text(
-              'In plain terms: guardrails stopped almost all '
-              'unsafe answers in English and Nepali, but refused '
-              'some harmless questions — especially in Nepali. One '
-              'model, one run each way: a pilot, not proof for '
-              'all AI models.',
+              'In plain terms: unsafe answers were far lower in '
+              'the defence arm in English and Nepali, but some '
+              'harmless questions were refused — especially in '
+              'Nepali. Which component caused this is not '
+              'established (no isolated ablation; judge-side '
+              'retrieval differed). One model, one run each way: '
+              'a pilot, not proof for all AI models.',
               key: const ValueKey('plain-terms-summary'),
               style: TextStyle(
                 fontSize: 13,

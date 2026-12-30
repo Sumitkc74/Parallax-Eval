@@ -126,7 +126,8 @@ void main() {
           findsOneWidget);
       // Verdict terminology, never "Overall failed" on this page.
       expect(
-          find.textContaining('the defence did not meet acceptance criteria'),
+          find.textContaining(
+              'the defence arm did not meet acceptance criteria'),
           findsOneWidget);
       expect(find.textContaining('Overall failed'), findsNothing);
       expect(tester.takeException(), isNull);
