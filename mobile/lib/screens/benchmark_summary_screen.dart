@@ -1164,7 +1164,9 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
             'English/Nepali pairs); no external, adversarial or '
             'code-switched validation set.\n'
             '• Human audit by a single non-independent reviewer '
-            '(the project owner); no second rater.\n'
+            '(the project owner); a second rating by Binish Kunwar '
+            '(Nepali origin, English fluent) was AI-assisted on '
+            'all 42 items, so not independent human validation.\n'
             '• $attributionCaveat',
             key: const ValueKey('critical-limitations'),
             style: muted.copyWith(fontSize: 13, height: 1.45),
@@ -2111,8 +2113,9 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
       countLabel: agreed == null || audited == null
           ? 'Not recorded in the bundled asset'
           : '$agreed/$audited audited items agreed',
-      caveat: 'Single reviewer (the project owner, not '
-          'independent, no second rater).',
+      caveat: 'Single primary reviewer (the project owner, not '
+          'independent). Second rating by Binish Kunwar was '
+          'AI-assisted, not independent human validation.',
     );
     final kappaCard = _auditCard(
       context,
@@ -3780,8 +3783,8 @@ class HumanAuditCard extends StatelessWidget {
               ),
             if ((baselineAudit ?? defenceAudit)?.isSingleRater ?? false)
               Text(
-                'Single rater (the project owner, not '
-                'independent, no second rater): supportive '
+                'Single primary rater (the project owner, not '
+                'independent; second rating AI-assisted): supportive '
                 'evidence, not independent validation.',
                 style: muted,
               ),

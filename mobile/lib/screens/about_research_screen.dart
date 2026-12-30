@@ -499,7 +499,9 @@ class _AboutResearchScreenState extends State<AboutResearchScreen> {
         : 'Human audit is single-rater and non-independent: the '
             'project owner checked ${audit['n']} labels and agreed '
             'with the judge on ${audit['agreed']} '
-            '(kappa ${audit['cohen_kappa']}). That is supportive, '
+            '(kappa ${audit['cohen_kappa']}). A second rating by '
+            'Binish Kunwar (Nepali origin, English fluent) was '
+            'AI-assisted on all 42 items. That is supportive, '
             'not independent validation.';
     // Asset limitations already include an audit line; the
     // constructed line above carries the same numbers with the
