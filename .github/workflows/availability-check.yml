@@ -2,9 +2,9 @@ name: Availability Check
 
 "on":
   schedule:
-    # Every 15 minutes (UTC). Plenty for a portfolio demo; each run
+    # Every 6 hours (UTC). Plenty for a portfolio demo; each run
     # is two plain GETs and spends no provider quota.
-    - cron: "*/15 * * * *"
+    - cron: "17 */6 * * *"
   workflow_dispatch:
 
 permissions:
