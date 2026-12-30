@@ -117,7 +117,7 @@ void main() {
   });
 
   test('version label: no fake build/date without dart-defines', () {
-    expect(AppVersion.label, 'v1.0.0 (dev build, commit not recorded)');
+    expect(AppVersion.label, 'v0.1.0 (dev build, commit not recorded)');
     expect(AppVersion.releaseDate, '');
     expect(AppVersion.labelWithReleaseDate, AppVersion.label);
   });

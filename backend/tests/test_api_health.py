@@ -9,7 +9,8 @@ async def test_health_check(client: AsyncClient):
     data = response.json()
     assert data["status"] == "ok"
     assert data["project"] == "Parallax-Eval"
-    assert "version" in data
+    # Aligned planned-first-release version (docs/RELEASES.md).
+    assert data["version"] == "0.1.0"
 
 
 @pytest.mark.asyncio
@@ -20,6 +21,7 @@ async def test_readiness_probe(client: AsyncClient):
     data_v1 = resp_v1.json()
     assert data_v1["status"] == "ready"
     assert data_v1["database"] == "connected"
+    assert data_v1["version"] == "0.1.0"
 
     resp_root = await client.get("/ready")
     assert resp_root.status_code == 200

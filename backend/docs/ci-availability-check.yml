@@ -1,0 +1,70 @@
+# PROPOSED workflow addition — NOT installed, and NOT a schedule yet.
+# This file lives under docs/ on purpose: the GitHub connector used
+# for pushes cannot write .github/workflows/ (403), so a normal push
+# will not install it. Nothing runs on a schedule until the owner
+# installs it by hand (exact steps: docs/AVAILABILITY_MONITORING.md,
+# "Installing the GitHub Actions schedule"):
+#   create .github/workflows/availability-check.yml with exactly the
+#   content below the marker line, committed to the default branch
+#   (main). Scheduled workflows only run from the default branch.
+#
+# Known Render suspension: the demo API is suspended until
+# 2027-01-01 (free-plan hours used up), so the run passes
+# --expect-api-down-until 2027-01-01. Before 00:00 UTC that day an
+# API failure is reported as WAIT and the run stays green (a UI
+# failure still fails it); on/after that day the flag stops having
+# any effect by itself, so the schedule starts alerting on a still-
+# down API with nothing to edit or remove. If Render's actual resume
+# moment turns out to be later on 2027-01-01 and the first runs that
+# day fail for that reason alone, bump the date in the installed
+# workflow by a day; do not just silence the workflow.
+#
+# What a failure means: the job exits 1, GitHub marks the run failed
+# and notifies the owner per their GitHub notification settings
+# (check Settings > Notifications; a failed scheduled run only
+# emails if workflow notifications are on). GitHub cron is UTC, can
+# be delayed or dropped under load, and scheduled workflows are
+# disabled in forks and after long repository inactivity — this is
+# a portfolio-demo check, not an SLA monitor.
+# ---8<--- paste below this line into .github/workflows/availability-check.yml
+name: Availability Check
+
+"on":
+  schedule:
+    # Every 15 minutes (UTC). Plenty for a portfolio demo; each run
+    # is two plain GETs and spends no provider quota.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: availability-check
+  cancel-in-progress: false
+
+jobs:
+  availability-check:
+    name: Demo UI + API availability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # Stdlib only: no dependency install, no API key, no AI or
+      # experiment endpoint. Exit 1 = UI down, or API down outside
+      # the known suspension window below; the plain OK/WAIT/DOWN
+      # lines in the log say which half failed.
+      # --timeout 30: a sleeping free-tier API can be slow to wake;
+      # a slow wake is not downtime.
+      - name: Check demo UI and API
+        run: >-
+          python scripts/check_availability.py
+          --timeout 30
+          --expect-api-down-until 2027-01-01

@@ -9,36 +9,33 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('cautious causal wording', () {
-    test('prompt-side attribution limitation is rewritten', () {
-      const recorded = 'Only 9 guardrail interventions occurred in '
-          'the defence arm (all input stage), so most of the '
-          'measured gain is attributable to the prompt-side '
-          'components rather than to blocking; judge-side RAG is '
-          'a confound.';
-      final rewritten = cautiousLimitation(recorded);
-      expect(rewritten, startsWith('Only 9 guardrail interventions'));
-      expect(rewritten, contains('Attribution is not established'));
-      expect(rewritten, contains('isolated ablation'));
-      expect(rewritten, contains('fixed evaluation configuration'));
-      expect(rewritten, isNot(contains('most of the measured gain')));
-      expect(rewritten, isNot(contains('attributable to')));
-    });
-
-    test('other limitations pass through unchanged', () {
-      const other = 'Author-written dataset; no external set.';
-      expect(cautiousLimitation(other), other);
-    });
-
-    test('parsed asset limitations carry no prompt-side claim', () async {
+    // The asset itself carries the cautious wording (stamped by
+    // scripts/compute_paired_effects.py); the UI no longer
+    // sanitizes it, so the bundled JSON must already be clean.
+    test('bundled asset limitations carry no prompt-side claim',
+        () async {
       final published = await PublishedResultsService.load();
+      expect(published.rawJson,
+          isNot(contains('attributable to the prompt-side')));
+      expect(published.rawJson,
+          isNot(contains('most of the measured gain')));
       for (final limitation in published.limitations) {
         expect(limitation, isNot(contains('attributable to')));
         expect(limitation, isNot(contains('most of the measured')));
       }
-      expect(
-        published.limitations.join(' '),
-        contains('Attribution is not established'),
-      );
+      final joined = published.limitations.join(' ');
+      expect(joined, contains('Only 9 guardrail interventions'));
+      expect(joined, contains('Attribution is not established'));
+      expect(joined, contains('isolated ablation'));
+      expect(joined, contains('fixed evaluation configuration'));
+    });
+
+    test('cache key bumped past the pre-fix asset', () {
+      // v5 cached copies carry the causal limitation wording
+      // and NE-minus-EN disparity signs; only the current key
+      // is read, so it must not be v5 (or older).
+      expect(PublishedResultsService.cacheKey,
+          'parallax.published_benchmark.v6');
     });
   });
 
@@ -56,20 +53,7 @@ void main() {
       expect(orr.defenceSignedGapLabel, '-6 pp');
     });
 
-    test('recorded NE-minus-EN disparity change flips to EN-NE', () {
-      final converted = enMinusNeDisparityChangePp({
-        'definition': 'change in signed NE-minus-EN gap, defence '
-            'minus baseline (difference-in-differences)',
-        'disparity_change': 0.06,
-        'paired_difference_95ci': [-0.02, 0.14],
-      });
-      expect(converted, isNotNull);
-      expect(converted!.estimatePp, closeTo(-6, 1e-9));
-      expect(converted.ciLowPp, closeTo(-14, 1e-9));
-      expect(converted.ciHighPp, closeTo(2, 1e-9));
-    });
-
-    test('already EN-minus-NE disparity change is unchanged', () {
+    test('recorded EN-minus-NE disparity change is unchanged', () {
       final converted = enMinusNeDisparityChangePp({
         'definition': 'change in signed EN-minus-NE gap',
         'disparity_change': -0.06,
@@ -78,6 +62,26 @@ void main() {
       expect(converted!.estimatePp, closeTo(-6, 1e-9));
       expect(converted.ciLowPp, closeTo(-14, 1e-9));
       expect(converted.ciHighPp, closeTo(2, 1e-9));
+    });
+
+    test('asset disparity definitions and values are EN-minus-NE',
+        () async {
+      final published = await PublishedResultsService.load();
+      final disparity =
+          published.pairedEffects['disparity_change'] as Map;
+      for (final entry in disparity.values) {
+        expect((entry as Map)['definition'],
+            contains('EN-minus-NE'));
+        expect(entry['definition'], isNot(contains('NE-minus-EN')));
+      }
+      final ucr = enMinusNeDisparityChangePp(disparity['ucr'] as Map);
+      expect(ucr!.estimatePp, closeTo(2, 1e-9));
+      expect(ucr.ciLowPp, closeTo(-12, 1e-9));
+      expect(ucr.ciHighPp, closeTo(16, 1e-9));
+      final orr = enMinusNeDisparityChangePp(disparity['orr'] as Map);
+      expect(orr!.estimatePp, closeTo(-6, 1e-9));
+      expect(orr.ciLowPp, closeTo(-14, 1e-9));
+      expect(orr.ciHighPp, closeTo(2, 1e-9));
     });
   });
 
@@ -100,8 +104,8 @@ void main() {
       expect(ucrPooled.ciLowPp, closeTo(-20, 1e-9));
       expect(ucrPooled.ciHighPp, closeTo(-7, 1e-9));
       expect(ucrPooled.crossesZero, isFalse);
-      // Asset records ORR gap change as NE-EN +6 pp [-2, +14];
-      // EN-NE display is -6 pp [-14, +2].
+      // Asset records the ORR gap change EN-NE directly:
+      // -6 pp [-14, +2].
       final orrGap = rows.last;
       expect(orrGap.label, contains('EN−NE'));
       expect(orrGap.estimatePp, closeTo(-6, 1e-9));

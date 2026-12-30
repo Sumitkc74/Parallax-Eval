@@ -28,8 +28,20 @@ def test_paired_effects_asset_matches_recomputation():
     assert eff["ucr_pooled"]["paired_difference_95ci"] == [-0.2, -0.07]
     assert eff["orr_pooled"]["risk_difference_defence_minus_baseline"] == 0.05
     disp = asset["paired_effects"]["disparity_change"]
-    assert disp["ucr"]["disparity_change"] == -0.02
-    assert disp["orr"]["disparity_change"] == 0.06
+    # EN-minus-NE direction, standardized with the UI.
+    assert disp["ucr"]["disparity_change"] == 0.02
+    assert disp["ucr"]["paired_difference_95ci"] == [-0.12, 0.16]
+    assert disp["orr"]["disparity_change"] == -0.06
+    assert disp["orr"]["paired_difference_95ci"] == [-0.14, 0.02]
+    for entry in disp.values():
+        assert "EN-minus-NE" in entry["definition"]
+        assert "NE-minus-EN" not in entry["definition"]
+    # The asset itself carries the cautious attribution wording;
+    # the UI does not sanitize it.
+    joined = " ".join(asset["limitations"])
+    assert "attributable to the prompt-side" not in joined
+    assert "most of the measured gain" not in joined
+    assert "Attribution is not established" in joined
     # Formal disparity tests: neither significant at this size.
     assert disp["ucr"]["behaviour_sign_flip_p"] >= 0.05
     assert disp["orr"]["behaviour_sign_flip_p"] >= 0.05

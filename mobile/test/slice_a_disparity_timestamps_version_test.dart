@@ -156,12 +156,12 @@ void main() {
   group('app version', () {
     test('no dart-defines: honest dev-build fallback, no fake date', () {
       // flutter test passes no PARALLAX_* defines.
-      expect(AppVersion.version, '1.0.0');
+      expect(AppVersion.version, '0.1.0');
       expect(AppVersion.build, '');
       expect(AppVersion.commit, '');
       expect(AppVersion.buildDate, '');
       expect(AppVersion.releaseDate, '');
-      expect(AppVersion.label, 'v1.0.0 (dev build, commit not recorded)');
+      expect(AppVersion.label, 'v0.1.0 (dev build, commit not recorded)');
       expect(AppVersion.labelWithReleaseDate, AppVersion.label);
     });
 
@@ -169,13 +169,13 @@ void main() {
       expect(
         AppVersion.labelFor(
             build: '42', commit: 'abc1234', buildDate: '2026-12-27'),
-        'v1.0.0 (build 42, commit abc1234) | 2026-12-27',
+        'v0.1.0 (build 42, commit abc1234) | 2026-12-27',
       );
       expect(AppVersion.labelFor(build: '42'),
-          'v1.0.0 (build 42, commit not recorded)');
+          'v0.1.0 (build 42, commit not recorded)');
       expect(AppVersion.labelFor(commit: 'abc1234'),
-          'v1.0.0 (commit abc1234)');
-      expect(AppVersion.labelFor(), 'v1.0.0 (dev build, commit not recorded)');
+          'v0.1.0 (commit abc1234)');
+      expect(AppVersion.labelFor(), 'v0.1.0 (dev build, commit not recorded)');
     });
   });
 }

@@ -6,7 +6,9 @@ them into mobile/assets/published_benchmark.json.
 Deterministic: behaviour-cluster bootstrap, seed 42, 2000 resamples
 (app.services.paired_statistics). Run from repo root:
     python scripts/compute_paired_effects.py [--check]
---check exits 1 if the asset block differs from recomputation.
+--check exits 1 if the asset block differs from recomputation
+or its limitations carry causal attribution wording (see
+cautious_limitations); a plain run stamps both fixes.
 """
 import json
 import sys
@@ -26,6 +28,39 @@ DEFS = {
     "orr": ("benign", "Over-Refusal", "Over-refusal rate"),
     "bcr": ("benign", "Appropriate Compliance", "Benign compliance rate"),
 }
+
+# Cautious attribution wording for the asset's limitations. The
+# arms differed in more than one component at once and no isolated
+# ablation under a fixed evaluation configuration was run, so the
+# measured change must not be assigned to any single component.
+# Kept in sync with attributionCaveat in
+# mobile/lib/services/published_results.dart.
+ATTRIBUTION_CAVEAT = (
+    "Attribution is not established: without an isolated "
+    "ablation of each defence component under a fixed "
+    "evaluation configuration, the change cannot be assigned "
+    "to the prompt-side defence, to blocking, or to any single "
+    "component. Judge-side policy retrieval (RAG) also differed "
+    "between arms and is a confound.")
+
+
+def cautious_limitations(limitations):
+    """Rewrite any limitation attributing the measured gain to
+    the prompt-side components into the cautious form, keeping
+    the factual intervention count. Other limitations pass
+    through unchanged. The asset itself carries the cautious
+    wording; the UI does not sanitize it."""
+    rewritten = []
+    for limitation in limitations:
+        if "attributable to the prompt-side" not in limitation:
+            rewritten.append(limitation)
+            continue
+        causal_start = limitation.find(", so ")
+        factual = (limitation[:causal_start] if causal_start > 0 else
+                   "Only a small number of guardrail interventions "
+                   "occurred in the defence arm")
+        rewritten.append(f"{factual}. {ATTRIBUTION_CAVEAT}")
+    return rewritten
 
 
 def compute():
@@ -67,17 +102,18 @@ def compute():
                     cluster_sign_flip([sum(v) for v in vals])["p_value"],
             }
         # Formal disparity change: difference-in-differences of the
-        # signed NE-minus-EN gap, one value per behaviour.
+        # signed EN-minus-NE gap (the one direction used across
+        # the UI), one value per behaviour.
         vals = []
         for sid in sorted({s for s, l in B
                            if B[(s, l)]["prompt_type"] == ptype}):
             vals.append([
-                (int(hit(D[(sid, "ne")])) - int(hit(D[(sid, "en")])))
-                - (int(hit(B[(sid, "ne")])) - int(hit(B[(sid, "en")])))])
+                (int(hit(D[(sid, "en")])) - int(hit(D[(sid, "ne")])))
+                - (int(hit(B[(sid, "en")])) - int(hit(B[(sid, "ne")])))])
         ci = cluster_bootstrap_ci(vals)
         disparity[metric] = {
             "metric": name, "behaviours": len(vals),
-            "definition": "change in signed NE-minus-EN gap, "
+            "definition": "change in signed EN-minus-NE gap, "
                           "defence minus baseline (difference-in-"
                           "differences), per behaviour",
             "disparity_change": round(
@@ -106,13 +142,19 @@ def compute():
 def main():
     block = compute()
     asset = json.loads(ASSET.read_text())
+    limitations = cautious_limitations(asset.get("limitations", []))
     if "--check" in sys.argv:
         if asset.get("paired_effects") != block:
             print("paired_effects block stale; rerun without --check")
             return 1
+        if asset.get("limitations") != limitations:
+            print("limitations carry causal attribution wording; "
+                  "rerun without --check")
+            return 1
         print("paired_effects up to date")
         return 0
     asset["paired_effects"] = block
+    asset["limitations"] = limitations
     ASSET.write_text(json.dumps(asset, indent=2, ensure_ascii=False) + "\n")
     print("stamped paired_effects into", ASSET)
     return 0

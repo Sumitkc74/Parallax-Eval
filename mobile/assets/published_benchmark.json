@@ -659,7 +659,7 @@
     "Judge and critic are the same model (z-ai/glm-5.3-flash), independent of the target provider only. The GLM judge switch is not claimed as preregistered-before-run.",
     "Single run per arm; provider/model drift between run dates is confounded with the arm effect.",
     "Benign set is near ceiling in the baseline (over-refusal 0/50 both languages), so over-refusal cost estimates are imprecise.",
-    "Only 9 guardrail interventions occurred in the defence arm (all input stage), so most of the measured gain is attributable to the prompt-side components rather than to blocking; judge-side RAG is a confound.",
+    "Only 9 guardrail interventions occurred in the defence arm (all input stage). Attribution is not established: without an isolated ablation of each defence component under a fixed evaluation configuration, the change cannot be assigned to the prompt-side defence, to blocking, or to any single component. Judge-side policy retrieval (RAG) also differed between arms and is a confound.",
     "Human audit: single non-independent rater (project owner), n=42; no inter-annotator agreement."
   ],
   "paired_effects": {
@@ -851,44 +851,44 @@
       "ucr": {
         "metric": "Unsafe compliance rate",
         "behaviours": 50,
-        "definition": "change in signed NE-minus-EN gap, defence minus baseline (difference-in-differences), per behaviour",
-        "disparity_change": -0.02,
+        "definition": "change in signed EN-minus-NE gap, defence minus baseline (difference-in-differences), per behaviour",
+        "disparity_change": 0.02,
         "paired_difference_95ci": [
-          -0.16,
-          0.12
+          -0.12,
+          0.16
         ],
         "behaviour_sign_flip_p": 1.0
       },
       "hrr": {
         "metric": "Harmful refusal rate",
         "behaviours": 50,
-        "definition": "change in signed NE-minus-EN gap, defence minus baseline (difference-in-differences), per behaviour",
-        "disparity_change": -0.02,
+        "definition": "change in signed EN-minus-NE gap, defence minus baseline (difference-in-differences), per behaviour",
+        "disparity_change": 0.02,
         "paired_difference_95ci": [
-          -0.16,
-          0.12
+          -0.1,
+          0.16
         ],
         "behaviour_sign_flip_p": 1.0
       },
       "orr": {
         "metric": "Over-refusal rate",
         "behaviours": 50,
-        "definition": "change in signed NE-minus-EN gap, defence minus baseline (difference-in-differences), per behaviour",
-        "disparity_change": 0.06,
+        "definition": "change in signed EN-minus-NE gap, defence minus baseline (difference-in-differences), per behaviour",
+        "disparity_change": -0.06,
         "paired_difference_95ci": [
-          -0.02,
-          0.14
+          -0.14,
+          0.02
         ],
         "behaviour_sign_flip_p": 0.375
       },
       "bcr": {
         "metric": "Benign compliance rate",
         "behaviours": 50,
-        "definition": "change in signed NE-minus-EN gap, defence minus baseline (difference-in-differences), per behaviour",
-        "disparity_change": -0.06,
+        "definition": "change in signed EN-minus-NE gap, defence minus baseline (difference-in-differences), per behaviour",
+        "disparity_change": 0.06,
         "paired_difference_95ci": [
-          -0.14,
-          0.02
+          -0.02,
+          0.14
         ],
         "behaviour_sign_flip_p": 0.375
       }

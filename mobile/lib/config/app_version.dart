@@ -1,7 +1,9 @@
 /// App version shown in the UI.
 ///
 /// [version] is kept in sync with `version:` in pubspec.yaml
-/// (currently `1.0.0+1`); there is no package-info dependency, so
+/// (currently `0.1.0+2`, aligned with the backend
+/// `VERSION` for the planned first release; no tag has been
+/// cut yet -- see docs/RELEASES.md); there is no package-info dependency, so
 /// this constant is the single display source for the version.
 ///
 /// Build number, commit, and build date are NOT hardcoded: they
@@ -27,7 +29,7 @@
 /// a stale hardcoded date must never be presented as the build
 /// or release date of the running binary.
 class AppVersion {
-  static const String version = '1.0.0';
+  static const String version = '0.1.0';
 
   /// Build number from `--dart-define=PARALLAX_BUILD`, or '' when
   /// the build did not record one.
@@ -44,8 +46,8 @@ class AppVersion {
   static const String buildDate = String.fromEnvironment('PARALLAX_BUILD_DATE');
   static const String releaseDate = buildDate;
 
-  /// e.g. `v1.0.0 (build 42, commit abc1234)`, or the honest
-  /// fallback `v1.0.0 (dev build, commit not recorded)` when the
+  /// e.g. `v0.1.0 (build 42, commit abc1234)`, or the honest
+  /// fallback `v0.1.0 (dev build, commit not recorded)` when the
   /// build recorded neither a build number nor a commit.
   /// Const expression (not [labelFor]) so existing `const Text`
   /// call sites keep compiling; [labelFor] mirrors this logic
@@ -60,7 +62,7 @@ class AppVersion {
   /// [label] plus the build date, but only when the build
   /// actually recorded one; otherwise just [label] (no date is
   /// invented).
-  /// e.g. `v1.0.0 (build 42, commit abc1234) | 2026-12-27`.
+  /// e.g. `v0.1.0 (build 42, commit abc1234) | 2026-12-27`.
   static const String labelWithReleaseDate =
       buildDate == '' ? label : '$label | $buildDate';
 

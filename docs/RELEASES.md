@@ -12,17 +12,27 @@ decision (see "First release" below).
   or container image. The software is versioned by commit on
   `main`. Do not cite a software version number that does not
   exist; cite the commit hash instead (see `CHANGELOG.md`).
-- Two in-code version strings exist and **they do not agree**:
+- The in-code version strings are **aligned to `0.1.0`** in
+  preparation for the planned first release (step 3 below, done
+  locally 2026-12-29):
   - Backend: `VERSION = "0.1.0"` in `backend/app/core/config.py`.
-    This is what `GET /health` / `GET /ready` report and what the
-    OpenAPI document carries.
-  - Mobile/web app: `version: 1.0.0+1` in `mobile/pubspec.yaml`
-    (`1.0.0` is the version name, `+1` the build number).
-  Neither string is a released version; both are placeholders that
-  predate any release process. They must be aligned to the chosen
-  release number before the first tag (step 3 below) — until then
-  a `/health` response saying `0.1.0` only proves which placeholder
-  the deployed code carries, not that "v0.1.0" was released.
+    This is what `GET /health` / `GET /ready` report, what the
+    OpenAPI document carries, and what `GET /legal/summary`
+    reports (it reads `settings.VERSION`, not a second hardcoded
+    copy).
+  - Mobile/web app: `version: 0.1.0+2` in `mobile/pubspec.yaml`
+    (`0.1.0` is the version name, `+2` the build number, bumped
+    from the previous placeholder build `+1`), and the UI footer
+    source `AppVersion.version` in
+    `mobile/lib/config/app_version.dart` is `'0.1.0'` to match.
+    Platform fallback defaults (Android `build.gradle`, Windows
+    `Runner.rc`) carry the same `0.1.0` / build 2; generated
+    Flutter files regenerate from `pubspec.yaml` at build time.
+  Alignment is preparation, not a release: until the owner cuts
+  the `v0.1.0` tag, a `/health` response or UI footer saying
+  `0.1.0` only proves which aligned string the deployed code
+  carries, not that "v0.1.0" was released. Do not cite `v0.1.0`
+  as a released version yet.
 - **Benchmark protocols are versioned separately** from the
   software: `parallax-benchmark-v1`, `parallax-benchmark-v2` (plus
   its GLM baseline and `-defence` arms) are frozen evaluation
@@ -87,8 +97,11 @@ release record.
 
 ## Release process (tagging steps)
 
-Run these only on the owner's explicit word to release. Nothing in
-this list has been done yet for a first release.
+Run these only on the owner's explicit word to release. For the
+planned first release, step 3 (version-string alignment to
+`0.1.0` / `0.1.0+2`) has been done locally; every other step —
+freeze/verify on the tagged commit, changelog finalisation,
+tagging, publishing, deploying — has not.
 
 1. **Freeze and verify.** Working tree clean on `main`; CI green
    on the exact commit to be tagged (backend SQLite + Postgres,
@@ -127,25 +140,30 @@ manual. Automating them (for example a tag-triggered workflow)
 needs a workflow file installed by the owner and is out of scope
 for this preparation.
 
-## First release (owner decision, not yet taken)
+## First release (planned `v0.1.0`; tag not yet cut)
 
-Recommended first tag: **`v0.1.0`** — it matches the backend's
-existing placeholder, and pre-1.0 honestly signals research/demo
-software with known pending work (independent validation,
-ablation, multi-model runs; see `EVALUATION.md` §8) rather than a
-stable 1.0. That requires changing `mobile/pubspec.yaml` from
-`1.0.0+1` down to `0.1.0+2` (build number still increases), which
-is a visible change the owner should approve. The alternative —
-aligning everything up to `v1.0.0` — is the owner's call, but
-should not be taken just because the pubspec placeholder says so.
+Planned first tag: **`v0.1.0`** — it matches the backend's
+existing version string, and pre-1.0 honestly signals
+research/demo software with known pending work (independent
+validation, ablation, multi-model runs; see `EVALUATION.md` §8)
+rather than a stable 1.0. The version-string alignment for it
+(step 3) is done locally: backend `VERSION = "0.1.0"`,
+`mobile/pubspec.yaml` `0.1.0+2` (down from the old `1.0.0+1`
+placeholder, build number still increased), UI footer source
+`AppVersion.version = '0.1.0'`. Benchmark protocol versions
+(`parallax-benchmark-v1`, `-v2`, `-v2-defence`) are unchanged —
+they are not software versions and this alignment adds no new
+benchmark run, result, or human label.
 
 Blocked/partial, named:
 
-- **No release cut** — tagging, pushing a tag, and creating a
-  GitHub Release all wait for the owner's explicit word.
-- **Version strings still disagree** (`0.1.0` backend vs `1.0.0+1`
-  mobile) until the alignment commit in step 3, which touches
-  `backend/app/` and `mobile/` and is not part of this docs prep.
+- **No release cut** — tagging `v0.1.0`, pushing the tag, and
+  creating a GitHub Release all wait for the owner's explicit
+  word. Nothing has been tagged, pushed, or published by the
+  alignment above.
+- **Changelog not finalised for a release** — the alignment is
+  recorded under Unreleased in `CHANGELOG.md`; dating a
+  `[0.1.0]` section happens at tag time (step 4).
 - **No DOI / archival deposit** (for example Zenodo) — needs an
   owner account and a decision on what is archived; not created.
 - **No published package or container image** — releases would be

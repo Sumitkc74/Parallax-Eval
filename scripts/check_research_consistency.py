@@ -17,6 +17,9 @@ Strictness rules (a missing field is an error, never a fallback):
 - No doc may call the GLM/current human audit pending; a pending
   mention must carry the retired-judge qualifier in the same
   sentence (line wrapping does not hide it).
+- The asset's limitations must carry the cautious attribution
+  wording (no prompt-side causal claim), and its disparity-change
+  definitions must be EN-minus-NE, the one gap direction.
 - docs/ and backend/docs/ mirrors must both exist and be
   byte-identical.
 
@@ -356,7 +359,33 @@ def check_asset(root, audit, agreed, n, kappa):
     if asset is None:
         return
     require(asset, ("schema", "source_artifacts", "provenance", "arms",
-                    "human_audit", "judge_critic_agreement"), ASSET_PATH)
+                    "human_audit", "judge_critic_agreement",
+                    "limitations", "paired_effects"), ASSET_PATH)
+    limitations = asset.get("limitations")
+    if check(isinstance(limitations, list) and bool(limitations),
+             f"{ASSET_PATH}: limitations must be a non-empty list"):
+        joined = " ".join(str(item) for item in limitations)
+        check("attributable to the prompt-side" not in joined
+              and "most of the measured gain" not in joined,
+              f"{ASSET_PATH}: limitations carry a causal "
+              "prompt-side attribution claim")
+        check("Attribution is not established" in joined,
+              f"{ASSET_PATH}: limitations lack the cautious "
+              "attribution wording")
+    paired = asset.get("paired_effects")
+    disparity = paired.get("disparity_change") \
+        if isinstance(paired, dict) else None
+    if require(disparity, ("ucr", "hrr", "orr", "bcr"),
+               f"{ASSET_PATH} paired_effects.disparity_change"):
+        for metric in ("ucr", "hrr", "orr", "bcr"):
+            entry = disparity.get(metric)
+            if require(entry, ("definition", "disparity_change",
+                               "paired_difference_95ci"),
+                       f"{ASSET_PATH} disparity_change.{metric}"):
+                check("EN-minus-NE" in str(entry["definition"])
+                      and "NE-minus-EN" not in str(entry["definition"]),
+                      f"{ASSET_PATH}: disparity_change.{metric} "
+                      "definition is not EN-minus-NE")
     sources = asset.get("source_artifacts")
     if check(isinstance(sources, list),
              f"{ASSET_PATH}: source_artifacts must be a list"):

@@ -195,10 +195,10 @@ void main() {
     });
   });
 
-  test('app version matches pubspec 1.0.0, build from dart-define', () {
-    expect(AppVersion.version, '1.0.0');
+  test('app version matches pubspec 0.1.0, build from dart-define', () {
+    expect(AppVersion.version, '0.1.0');
     // No PARALLAX_* defines under flutter test: honest fallback.
-    expect(AppVersion.label, 'v1.0.0 (dev build, commit not recorded)');
+    expect(AppVersion.label, 'v0.1.0 (dev build, commit not recorded)');
   });
 
   testWidgets('label distribution shows counts and empty state',

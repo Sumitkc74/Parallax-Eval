@@ -1749,9 +1749,8 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         final d = disparity[key];
         if (d is! Map) continue;
         final p = d['behaviour_sign_flip_p'];
-        // The asset records the NE-minus-EN gap change; the UI
-        // standardises on EN−NE, so estimate and interval are
-        // negated (bounds swapped) before display.
+        // The asset records the EN-minus-NE gap change directly,
+        // the UI's one gap direction; no sign conversion.
         final converted = enMinusNeDisparityChangePp(d);
         final estimateLabel = converted == null
             ? 'Not recorded'

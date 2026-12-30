@@ -20,9 +20,18 @@ Usage:
   python scripts/check_availability.py --ui-url http://127.0.0.1:8000/ \
       --api-url http://127.0.0.1:8000/health
   python scripts/check_availability.py --json
+  # While the API is known to be down (Render suspension):
+  python scripts/check_availability.py --expect-api-down-until 2027-01-01
 
-Exit codes: 0 = every check passed, 1 = at least one check failed,
-2 = bad arguments (for example a URL that is not http/https).
+--expect-api-down-until YYYY-MM-DD: before 00:00 UTC on that date an
+API failure is reported as EXPECTED-DOWN and does not fail the run
+(the UI check still does); on/after that date the flag has no effect,
+so a scheduled run starts alerting again by itself with nothing to
+remove. An API pass before the date is reported normally.
+
+Exit codes: 0 = every check passed (or only the expected API failure
+occurred), 1 = at least one unexpected check failed, 2 = bad
+arguments (for example a URL that is not http/https).
 """
 import argparse
 import json
@@ -30,6 +39,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 DEFAULT_UI_URL = "https://parallax-eval.sumitkc74.com.np/"
@@ -96,7 +106,23 @@ def main(argv=None):
                          "a sleeping free-tier API can be slow to wake)")
     ap.add_argument("--json", action="store_true",
                     help="print results as JSON instead of plain lines")
+    ap.add_argument("--expect-api-down-until", metavar="YYYY-MM-DD",
+                    help="before 00:00 UTC on this date, an API failure "
+                         "is expected (known suspension) and does not "
+                         "fail the run; no effect on/after that date")
     args = ap.parse_args(argv)
+
+    expect_until = None
+    if args.expect_api_down_until:
+        try:
+            expect_until = datetime.strptime(
+                args.expect_api_down_until, "%Y-%m-%d").replace(
+                    tzinfo=timezone.utc)
+        except ValueError:
+            print("error: --expect-api-down-until "
+                  f"{args.expect_api_down_until!r} is not a YYYY-MM-DD date",
+                  file=sys.stderr)
+            return 2
 
     if args.timeout <= 0:
         print("error: --timeout must be greater than 0", file=sys.stderr)
@@ -111,17 +137,40 @@ def main(argv=None):
 
     results = [check("UI", args.ui_url, args.timeout),
                check("API", args.api_url, args.timeout)]
-    all_ok = all(r["ok"] for r in results)
+    # Known-suspension window: an API failure before the date is
+    # expected, so it is labelled and excluded from the exit code.
+    # The per-check "ok" stays the raw result either way.
+    expected_down = bool(
+        expect_until and not results[1]["ok"]
+        and datetime.now(timezone.utc) < expect_until)
+    results[1]["expected_down"] = expected_down
+    all_ok = results[0]["ok"] and (results[1]["ok"] or expected_down)
 
     if args.json:
-        print(json.dumps({"ok": all_ok, "checks": results}, indent=2))
+        print(json.dumps({
+            "ok": all_ok,
+            "expect_api_down_until": args.expect_api_down_until,
+            "checks": results}, indent=2))
     else:
         for r in results:
-            mark = "OK  " if r["ok"] else "DOWN"
+            if r["ok"]:
+                mark = "OK  "
+            elif r.get("expected_down"):
+                mark = "WAIT"
+            else:
+                mark = "DOWN"
+            note = (f"; expected down until "
+                    f"{args.expect_api_down_until} (known suspension)"
+                    if r.get("expected_down") else "")
             print(f"{mark} {r['name']:<3} {r['url']} "
-                  f"({r['detail']}, {r['ms']} ms)")
-        print("All checks passed." if all_ok else
-              "At least one check failed (see DOWN lines above).")
+                  f"({r['detail']}{note}, {r['ms']} ms)")
+        if all_ok and expected_down:
+            print("UI passed; API down as expected until "
+                  f"{args.expect_api_down_until}.")
+        elif all_ok:
+            print("All checks passed.")
+        else:
+            print("At least one check failed (see DOWN lines above).")
     return 0 if all_ok else 1
 
 

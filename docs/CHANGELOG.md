@@ -14,6 +14,21 @@
 
 ## Unreleased
 
+### Changed
+
+- Version strings aligned to **`0.1.0`** in preparation for the
+  planned first software release `v0.1.0` (see `RELEASES.md`):
+  backend `VERSION = "0.1.0"` (`backend/app/core/config.py`,
+  unchanged; `GET /legal/summary` now reads it instead of a
+  second hardcoded copy), `mobile/pubspec.yaml` `0.1.0+2` (was
+  the `1.0.0+1` placeholder; build number increased), UI footer
+  source `AppVersion.version = '0.1.0'`, and matching Android /
+  Windows fallback defaults. **No release has been cut**: no
+  tag, no GitHub Release, nothing published — tagging waits for
+  the owner. **No new benchmark run, result, or human label**;
+  benchmark protocol versions (`parallax-benchmark-v1`, `-v2`,
+  `-v2-defence`) are unchanged and are not software versions.
+
 - CI regression gate over the published labels artifacts:
   `scripts/regression_gate.py` + versioned
   `research/regression-policy.json` (`regression-policy-v1`),

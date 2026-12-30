@@ -47,25 +47,6 @@ const String attributionCaveatShort =
     'configuration (judge-side policy retrieval also differed '
     'between arms)';
 
-/// Rewrites a recorded limitation that attributes most of the
-/// measured gain to the prompt-side components into the cautious
-/// [attributionCaveat] form. Older bundled/cached assets carry
-/// that causal wording; the UI must not repeat it. Limitations
-/// without that claim pass through unchanged.
-String cautiousLimitation(String limitation) {
-  if (!limitation.contains('attributable to the prompt-side')) {
-    return limitation;
-  }
-  // Keep the recorded intervention count (the factual part, up
-  // to the causal "so ..."), drop the attribution that follows.
-  final causalStart = limitation.indexOf(', so ');
-  final factual = causalStart > 0
-      ? limitation.substring(0, causalStart)
-      : 'Only a small number of guardrail interventions '
-          'occurred in the defence arm';
-  return '$factual. $attributionCaveat';
-}
-
 class PublishedRate {
   const PublishedRate({
     required this.numerator,
@@ -514,10 +495,14 @@ class PublishedBenchmark {
           json['judge_critic_agreement'] as Map<String, dynamic>? ?? const {},
       pairedEffects:
           json['paired_effects'] as Map<String, dynamic>? ?? const {},
-      // Recorded limitations, with any prompt-side attribution
-      // claim rewritten cautiously (see [cautiousLimitation]).
+      // Recorded limitations as bundled: the asset itself
+      // carries the cautious attribution wording (stamped by
+      // scripts/compute_paired_effects.py, checked by
+      // scripts/check_research_consistency.py), so no UI
+      // rewriting. The v6 cache key keeps a pre-fix cached
+      // asset, with the old causal wording, from being read.
       limitations: (json['limitations'] as List)
-          .map((e) => cautiousLimitation(e as String))
+          .map((e) => e as String)
           .toList(growable: false),
       rawJson: rawJson,
     );
@@ -544,7 +529,14 @@ class PublishedResultsService {
   // not be shown beside the standardized chart intervals.
   // v3: provenance, judge-critic agreement and the primary
   // behaviour-level analysis added; a v2 cached copy lacks them.
-  static const String cacheKey = 'parallax.published_benchmark.v5';
+  // v6: limitations carry the cautious attribution wording in
+  // the asset itself and disparity_change is recorded EN-minus-NE
+  // (was NE-minus-EN, converted in the UI); a v5 cached copy
+  // would show the old causal wording and flipped gap signs
+  // now that the UI no longer sanitizes/converts, so it must
+  // not be read. Only this key is ever read, so the bump
+  // orphans any older entry.
+  static const String cacheKey = 'parallax.published_benchmark.v6';
 
   /// Synchronous cache read for first-frame display on refresh
   /// (web localStorage). Returns null on a miss or a corrupt /

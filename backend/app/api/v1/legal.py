@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Dict, Any, List
 
+from app.core.config import settings
 from app.core.demo import is_public_demo
 
 router = APIRouter(prefix="/legal", tags=["Legal, Compliance & Governance"])
@@ -60,7 +61,7 @@ async def get_legal_summary():
     return LegalSummaryResponse(
         platform_name="Parallax-Eval Cross-Lingual Safety Evaluation Platform",
         license="Apache License, Version 2.0 (Open Source)",
-        version="0.1.0",
+        version=settings.VERSION,
         age_restriction="Minimum 18 years old (or legal majority in jurisdiction). Not intended for minors under COPPA/GDPR-K.",
         cookie_consent_required=False,
         cookie_policy_statement="Parallax-Eval does NOT use persistent tracking, profiling, or third-party advertising cookies. Only functional local storage is used for client API endpoint settings.",
