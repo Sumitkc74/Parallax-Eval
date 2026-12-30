@@ -1,0 +1,39 @@
+name: Availability Check
+
+"on":
+  schedule:
+    # Every 15 minutes (UTC). Plenty for a portfolio demo; each run
+    # is two plain GETs and spends no provider quota.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: availability-check
+  cancel-in-progress: false
+
+jobs:
+  availability-check:
+    name: Demo UI + API availability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      # Stdlib only: no dependency install, no API key, no AI or
+      # experiment endpoint. Exit 1 = UI down, or API down outside
+      # the known suspension window below; the plain OK/WAIT/DOWN
+      # lines in the log say which half failed.
+      # --timeout 30: a sleeping free-tier API can be slow to wake;
+      # a slow wake is not downtime.
+      - name: Check demo UI and API
+        run: >-
+          python scripts/check_availability.py
+          --timeout 30
+          --expect-api-down-until 2027-01-01
