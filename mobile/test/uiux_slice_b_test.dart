@@ -171,7 +171,7 @@ void main() {
       ));
       expect(find.textContaining('40/42 (95.2%)'), findsOneWidget);
       expect(find.textContaining('0.9205'), findsOneWidget);
-      expect(find.textContaining('Single rater'), findsOneWidget);
+      expect(find.textContaining('Single primary rater'), findsOneWidget);
       expect(find.textContaining('not independent validation'), findsOneWidget);
     });
 

@@ -242,9 +242,9 @@ void main() {
       // Single non-independent reviewer limitation stays attached.
       expect(
           find.descendant(
-              of: human, matching: find.textContaining('Single reviewer')),
+              of: human, matching: find.textContaining('Single primary reviewer')),
           findsOneWidget);
-      expect(find.textContaining('not independent, no second rater'),
+      expect(find.textContaining('Second rating by Binish Kunwar was AI-assisted'),
           findsWidgets);
       // Prose order matches: human agreement before judge-critic.
       expect(

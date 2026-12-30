@@ -189,7 +189,7 @@ void main() {
           findsOneWidget);
       expect(
           find.descendant(
-              of: human, matching: find.textContaining('Single reviewer')),
+              of: human, matching: find.textContaining('Single primary reviewer')),
           findsOneWidget);
 
       final kappa = find.byKey(const ValueKey('audit-card-kappa'));
