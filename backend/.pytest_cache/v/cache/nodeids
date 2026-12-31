@@ -39,5 +39,10 @@
   "tests/test_partials_dec31.py::test_render_workflow_uses_headless_dom_not_static_grep",
   "tests/test_partials_dec31.py::test_static_shell_alone_never_passes_render",
   "tests/test_partials_dec31.py::test_summarize_percentiles_and_errors",
-  "tests/test_partials_dec31.py::test_version_string_in_static_shell_never_passes_render"
+  "tests/test_partials_dec31.py::test_version_string_in_static_shell_never_passes_render",
+  "tests/test_review_consistency_provenance.py::test_load_test_refuses_remote",
+  "tests/test_review_consistency_provenance.py::test_paired_effects_asset_matches_recomputation",
+  "tests/test_review_consistency_provenance.py::test_research_consistency_script_passes",
+  "tests/test_review_consistency_provenance.py::test_second_rater_pinned_checksum_sensitivity_and_record",
+  "tests/test_review_consistency_provenance.py::test_source_commit_env_and_honest_null"
 ]

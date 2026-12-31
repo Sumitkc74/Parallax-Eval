@@ -501,7 +501,9 @@ class _AboutResearchScreenState extends State<AboutResearchScreen> {
             'with the judge on ${audit['agreed']} '
             '(kappa ${audit['cohen_kappa']}). A second rating by '
             'Binish Kunwar (Nepali origin, English fluent) was '
-            'AI-assisted on all 42 items. That is supportive, '
+            'AI-assisted on all 42 items; a third rating by '
+            'Aditya Sewa agreed 41/42 with the judge but AI use '
+            'is unrecorded. That is supportive, '
             'not independent validation.';
     // Asset limitations already include an audit line; the
     // constructed line above carries the same numbers with the

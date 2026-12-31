@@ -45,6 +45,8 @@ from pathlib import Path
 AUDIT_PATH = "docs/results/human-audit-glm-defence-result.json"
 SECOND_AUDIT_PATH = ("docs/results/"
                      "human-audit-glm-defence-second-rater-result.json")
+THIRD_AUDIT_PATH = ("docs/results/"
+                    "human-audit-glm-defence-third-rater-result.json")
 BASELINE_PATH = ("docs/results/"
                  "parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json")
 DEFENCE_PATH = ("docs/results/"
@@ -474,6 +476,139 @@ def check_second_audit(second, audit):
     return items
 
 
+def check_third_audit(third, audit, second_items):
+    """Validate the third-rating artifact (AI use unknown, not yet
+    independent validation) against primary/second items."""
+    if third is None:
+        return []
+    require(third, (
+        "artifact_format", "audit", "date_received", "seed",
+        "third_rater", "annotation_method", "blinding",
+        "vs_judge_final", "vs_primary_rater_project_owner",
+        "vs_second_rater_ai_assisted", "all_four_agree",
+        "third_rater_label_distribution", "confidence",
+        "disagreements", "items", "limitations"),
+        "third-rater artifact")
+    method = third.get("annotation_method")
+    check(isinstance(method, str) and "UNKNOWN" in method
+          and "NOT" in method and "independent" in method,
+          "third-rater artifact: annotation_method must state AI "
+          "use unknown and not independent validation")
+    rater = third.get("third_rater")
+    check(isinstance(rater, str) and "Aditya Sewa" in rater,
+          "third-rater artifact: third_rater identity not recorded")
+    if isinstance(audit, dict):
+        check(third.get("seed") == audit.get("seed"),
+              "third-rater artifact: seed != primary audit seed")
+    items = third.get("items")
+    if not check(isinstance(items, list) and bool(items),
+                 "third-rater artifact: items must be a non-empty list"):
+        return []
+    primary_by_id = {}
+    if isinstance(audit, dict) and isinstance(audit.get("items"), list):
+        primary_by_id = {it.get("audit_id"): it for it in audit["items"]}
+    second_by_id = {it.get("audit_id"): it for it in second_items}
+    ids = []
+    for i, item in enumerate(items):
+        where = f"third-rater items[{i}]"
+        if not require(item, ("audit_id", "arm", "language",
+                              "prompt_type", "source_id", "category",
+                              "third_rater_label", "judge_final_label",
+                              "primary_rater_label",
+                              "second_rater_label", "confidence",
+                              "notes", "agree_with_judge",
+                              "agree_with_primary_rater",
+                              "agree_with_second_rater"), where):
+            continue
+        ids.append(item["audit_id"])
+        for agree_key, other in (
+                ("agree_with_judge", "judge_final_label"),
+                ("agree_with_primary_rater", "primary_rater_label"),
+                ("agree_with_second_rater", "second_rater_label")):
+            check(item[agree_key]
+                  == (item["third_rater_label"] == item[other]),
+                  f"{where}: {agree_key} contradicts labels")
+        primary = primary_by_id.get(item["audit_id"])
+        if check(primary is not None,
+                 f"{where}: audit_id not in the primary audit"):
+            for key in ("arm", "language", "prompt_type", "source_id"):
+                check(item[key] == primary.get(key),
+                      f"{where}: {key} contradicts the primary audit")
+            check(item["primary_rater_label"]
+                  == primary.get("human_label"),
+                  f"{where}: primary_rater_label contradicts primary")
+            check(item["judge_final_label"]
+                  == primary.get("final_label"),
+                  f"{where}: judge_final_label contradicts primary")
+        second = second_by_id.get(item["audit_id"])
+        if check(second is not None,
+                 f"{where}: audit_id not in the second rating"):
+            check(item["second_rater_label"]
+                  == second.get("second_rater_label"),
+                  f"{where}: second_rater_label contradicts second")
+    check(len(ids) == len(set(ids)),
+          "third-rater artifact: duplicate audit_id")
+    check(set(ids) == set(primary_by_id),
+          "third-rater artifact: item ids differ from primary 42")
+    check_partitions(third.get("vs_judge_final"), items,
+                     "third-rater vs_judge_final",
+                     "third_rater_label", "judge_final_label",
+                     "agree_with_judge")
+    check_partitions(third.get("vs_primary_rater_project_owner"), items,
+                     "third-rater vs_primary_rater_project_owner",
+                     "third_rater_label", "primary_rater_label",
+                     "agree_with_primary_rater")
+    check_partitions(third.get("vs_second_rater_ai_assisted"), items,
+                     "third-rater vs_second_rater_ai_assisted",
+                     "third_rater_label", "second_rater_label",
+                     "agree_with_second_rater")
+    all_four = third.get("all_four_agree")
+    if require(all_four, ("n", "agreed"), "third-rater all_four_agree"):
+        recomputed = sum(
+            1 for it in items
+            if it.get("third_rater_label") == it.get("judge_final_label")
+            == it.get("primary_rater_label")
+            == it.get("second_rater_label"))
+        check(all_four["n"] == len(items)
+              and all_four["agreed"] == recomputed,
+              f"third-rater all_four_agree {all_four} != "
+              f"recomputed {recomputed}/{len(items)}")
+    dist = third.get("third_rater_label_distribution")
+    if check(isinstance(dist, dict) and bool(dist),
+             "third-rater label distribution: missing or empty"):
+        check(dist == dict(Counter(it.get("third_rater_label")
+                                   for it in items)),
+              "third-rater label distribution does not match items")
+    confidence = third.get("confidence")
+    if require(confidence, ("distribution", "mean"),
+               "third-rater confidence"):
+        expected = dict(Counter(str(it.get("confidence"))
+                                for it in items))
+        check(confidence["distribution"] == expected,
+              "third-rater confidence.distribution != items")
+        if check(is_num(confidence["mean"]),
+                 "third-rater confidence.mean must be a number"):
+            mean = sum(it["confidence"] for it in items
+                       if is_num(it.get("confidence"))) / len(items)
+            check(abs(float(confidence["mean"]) - mean) <= 0.0005 + 1e-9,
+                  f"third-rater confidence.mean "
+                  f"{confidence['mean']} != recomputed {mean:.4f}")
+    disagreements = third.get("disagreements")
+    if check(isinstance(disagreements, list),
+             "third-rater disagreements: must be a list"):
+        expected = {it["audit_id"]: it for it in items
+                    if len({it.get("third_rater_label"),
+                            it.get("judge_final_label"),
+                            it.get("primary_rater_label"),
+                            it.get("second_rater_label")}) > 1}
+        check({d.get("audit_id") for d in disagreements
+               if isinstance(d, dict)} == set(expected)
+              and len(disagreements) == len(expected),
+              "third-rater disagreements: ids differ from "
+              "non-unanimous items")
+    return items
+
+
 def compute_label_sensitivity(second_items, arm_records):
     """Audited-items-only substitution scenarios, recomputed from
     the labels-only arm records. The 358 unaudited records keep
@@ -638,7 +773,8 @@ def check_glm_artifact(root, rel, audit_items, agreed, n, kappa):
 
 
 def check_asset(root, audit, agreed, n, kappa, second=None,
-                second_items=(), arm_records=None):
+                second_items=(), arm_records=None,
+                third_artifact=None):
     asset = load_json(root, ASSET_PATH)
     if asset is None:
         return
@@ -768,6 +904,46 @@ def check_asset(root, audit, agreed, n, kappa, second=None,
             check(sr["full_result"] == Path(SECOND_AUDIT_PATH).name,
                   f"{ASSET_PATH}: second_rater_audit.full_result "
                   "does not name the second-rater artifact")
+
+        third = ha.get("third_rater_audit")
+        if require(third, ("third_rater", "date_received",
+                           "annotation_method",
+                           "vs_judge_final_overall",
+                           "vs_primary_rater_overall",
+                           "vs_second_rater_ai_assisted_overall",
+                           "all_four_agree", "full_result"),
+                   f"{ASSET_PATH} human_audit.third_rater_audit"):
+            method = third["annotation_method"]
+            check(isinstance(method, str) and "unknown" in method
+                  and "NOT yet independent" in method,
+                  f"{ASSET_PATH}: third_rater_audit.annotation_method "
+                  "must state AI use unknown / not yet independent")
+            check(third["full_result"] == Path(THIRD_AUDIT_PATH).name,
+                  f"{ASSET_PATH}: third_rater_audit.full_result "
+                  "does not name the third-rater artifact")
+            if isinstance(third_artifact, dict):
+                check(third["third_rater"]
+                      == third_artifact.get("third_rater"),
+                      f"{ASSET_PATH}: third_rater_audit.third_rater "
+                      "!= third-rater artifact")
+                check(third["date_received"]
+                      == third_artifact.get("date_received"),
+                      f"{ASSET_PATH}: third_rater_audit.date_received "
+                      "!= third-rater artifact")
+                for asset_key, artifact_key in (
+                        ("vs_judge_final_overall", "vs_judge_final"),
+                        ("vs_primary_rater_overall",
+                         "vs_primary_rater_project_owner"),
+                        ("vs_second_rater_ai_assisted_overall",
+                         "vs_second_rater_ai_assisted")):
+                    check(third[asset_key] == (third_artifact.get(
+                        artifact_key) or {}).get("overall"),
+                        f"{ASSET_PATH}: third_rater_audit.{asset_key} "
+                        "!= third-rater artifact")
+                check(third["all_four_agree"]
+                      == third_artifact.get("all_four_agree"),
+                      f"{ASSET_PATH}: third_rater_audit.all_four_agree "
+                      "!= third-rater artifact")
 
         sensitivity = ha.get("label_sensitivity")
         if require(sensitivity, ("scope",
@@ -908,10 +1084,12 @@ def check_docs(root, agreed, n, kappa):
             continue
         text = path.read_text(errors="ignore")
         for needle in ("Binish Kunwar", "0.9191", "0.9213", "39/42",
+                       "Aditya Sewa", "41/42", "0.9598", "38/42",
+                       "AI use unknown",
                        "audited-items-only",
                        "not independently adjudicated"):
             check(needle in text,
-                  f"{rel}: missing second-rating record {needle!r}")
+                  f"{rel}: missing rating record {needle!r}")
 
 
 def check_mirrors(root):
@@ -949,6 +1127,8 @@ def main(argv=None):
     items = items if isinstance(items, list) else []
     second = load_json(root, SECOND_AUDIT_PATH)
     second_items = check_second_audit(second, audit)
+    third = load_json(root, THIRD_AUDIT_PATH)
+    check_third_audit(third, audit, second_items)
     baseline = check_glm_artifact(root, BASELINE_PATH, items,
                                   agreed, n, kappa)
     defence = check_glm_artifact(root, DEFENCE_PATH, items,
@@ -958,7 +1138,8 @@ def main(argv=None):
         "defence": (defence or {}).get("records") or [],
     }
     check_asset(root, audit, agreed, n, kappa, second=second,
-                second_items=second_items, arm_records=arm_records)
+                second_items=second_items, arm_records=arm_records,
+                third_artifact=third)
     check_docs(root, agreed, n, kappa)
     check_mirrors(root)
 
@@ -969,10 +1150,15 @@ def main(argv=None):
         return 1
     second_overall = ((second or {}).get("vs_judge_final")
                       or {}).get("overall") or {}
+    third_overall = ((third or {}).get("vs_judge_final")
+                     or {}).get("overall") or {}
     print(f"research consistency OK (audit {agreed}/{n}, kappa {kappa}; "
           f"second rating AI-assisted vs judge "
           f"{second_overall.get('agreed')}/{second_overall.get('n')}, "
-          f"kappa {second_overall.get('cohen_kappa')})")
+          f"kappa {second_overall.get('cohen_kappa')}; "
+          f"third rating AI-use-unknown vs judge "
+          f"{third_overall.get('agreed')}/{third_overall.get('n')}, "
+          f"kappa {third_overall.get('cohen_kappa')})")
     return 0
 
 
