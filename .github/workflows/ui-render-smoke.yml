@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      LIVE_URL: https://parallax-eval.vercel.app
+      LIVE_URL: https://parallax-eval-demo.vercel.app
     steps:
       - name: Fetch live homepage
         run: curl -fsSL --max-time 30 "$LIVE_URL" -o homepage.html
