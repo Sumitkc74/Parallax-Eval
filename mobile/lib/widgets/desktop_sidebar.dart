@@ -21,7 +21,8 @@ class SidebarDestination {
   final IconData icon;
 
   /// Navigation group heading (Research / Experimentation /
-  /// Governance) shown above the first destination of each group.
+  /// Governance / Offline demo) shown above the first
+  /// destination of each group.
   final String group;
 
   const SidebarDestination({
@@ -34,10 +35,13 @@ class SidebarDestination {
 }
 
 /// Sidebar destinations grouped Research / Experimentation /
-/// Governance. Order is unchanged from the dashboard drawer, so
-/// Alt+1..Alt+7 keep selecting the same routes as before.
-/// Shared by the full sidebar, the collapsed icon rail and the
-/// dashboard drawer.
+/// Governance / Offline demo. The first seven keep their
+/// dashboard-drawer order, so Alt+1..Alt+7 keep selecting the
+/// same routes as before; the offline mock demo is appended
+/// last (Alt+8) so adding it renumbers nothing. Shared by the
+/// full sidebar, the collapsed icon rail and the dashboard
+/// drawer, so it is reachable at every width, not only from an
+/// outage notice.
 List<SidebarDestination> sidebarDestinations() => [
       const SidebarDestination(
         route: '/',
@@ -91,6 +95,13 @@ List<SidebarDestination> sidebarDestinations() => [
         subtitle: 'Privacy, terms & compliance',
         icon: Icons.gavel_outlined,
         group: 'Governance',
+      ),
+      const SidebarDestination(
+        route: '/offline-mock',
+        label: 'Offline Mock Demo',
+        subtitle: 'Mock experiment & prompt check, no backend needed',
+        icon: Icons.science_outlined,
+        group: 'Offline demo',
       ),
     ];
 
@@ -794,7 +805,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
     final selectedBg = AppThemeColors.selectedTileBg(context);
     final dividerColor = AppThemeColors.border(context);
 
-    // Keyboard: Alt+1..Alt+7 jump to a destination while focus is
+    // Keyboard: Alt+1..Alt+8 jump to a destination while focus is
     // anywhere in the sidebar (tiles are focusable and Enter/Space
     // activates the focused tile, as ListTile/InkWell provide).
     final shortcuts = <ShortcutActivator, VoidCallback>{};

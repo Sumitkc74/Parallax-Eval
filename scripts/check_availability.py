@@ -9,7 +9,15 @@ line per check. Three checks run by default:
   API:   https://parallax-eval-demo.onrender.com/health (Render)
   READY: https://parallax-eval-demo.onrender.com/ready  (Render)
 
-The UI check passes on any HTTP 2xx (it serves an HTML shell).
+The UI check is strict too: HTTP 2xx alone never passes. The
+HTML must contain the Flutter bootstrap markers
+("flutter_bootstrap.js" and "Parallax-Eval", from
+mobile/web/index.html), so a generic 200 page, a parked-domain
+page, or the wrong service answering on the UI URL fails. This
+proves the app shell and its bootstrap script tag are served; it
+does not execute JavaScript, so it cannot prove the Flutter app
+actually renders in a browser (that needs a headless-browser
+smoke test, which this stdlib checker is not).
 The API and READY checks are strict: HTTP 2xx alone never passes.
 The body must be a valid JSON object whose "status" is exactly
 "ok" for /health and exactly "ready" for /ready. Malformed JSON,
@@ -31,6 +39,12 @@ Usage:
   python scripts/check_availability.py --ui-url http://127.0.0.1:8000/ \
       --api-url http://127.0.0.1:8000/health
   python scripts/check_availability.py --json
+  # UI URL that is not the Flutter shell (e.g. local backend root):
+  python scripts/check_availability.py --no-ui-markers \
+      --ui-url http://127.0.0.1:8000/ \
+      --api-url http://127.0.0.1:8000/health
+  # Or require different UI markers (repeatable, replaces defaults):
+  python scripts/check_availability.py --ui-marker flutter_bootstrap.js
   # While the API is known to be down (Render suspension):
   python scripts/check_availability.py --expect-api-down-until 2027-01-01
 
@@ -64,6 +78,9 @@ from urllib.parse import urlparse, urlunparse
 DEFAULT_UI_URL = "https://parallax-eval.sumitkc74.com.np/"
 DEFAULT_API_URL = "https://parallax-eval-demo.onrender.com/health"
 USER_AGENT = "parallax-eval-availability-check/1.0"
+# Both appear in mobile/web/index.html (the <title> and the
+# bootstrap <script src>); a built Flutter web shell keeps both.
+DEFAULT_UI_MARKERS = ("flutter_bootstrap.js", "Parallax-Eval")
 
 
 def derive_ready_url(api_url):
@@ -77,12 +94,15 @@ def derive_ready_url(api_url):
     return urlunparse((parts.scheme, parts.netloc, path, "", "", ""))
 
 
-def check(name, url, timeout, expected_status=None):
+def check(name, url, timeout, expected_status=None,
+          required_markers=None):
     """GET url once. Return a dict with ok/status/ms/detail.
 
     With expected_status set, HTTP 2xx is necessary but not
     sufficient: the body must be a JSON object whose "status"
-    equals expected_status exactly.
+    equals expected_status exactly. With required_markers set,
+    the body (decoded as UTF-8, errors replaced) must contain
+    every marker, case-insensitively.
     """
     start = time.perf_counter()
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -106,6 +126,18 @@ def check(name, url, timeout, expected_status=None):
         return {"name": name, "url": url, "ok": False, "status": status,
                 "ms": ms, "detail": f"HTTP {status}"}
     detail = f"HTTP {status}"
+    if required_markers:
+        text = body.decode("utf-8", errors="replace").lower()
+        missing = [m for m in required_markers
+                   if m.lower() not in text]
+        if missing:
+            return {"name": name, "url": url, "ok": False,
+                    "status": status, "ms": ms,
+                    "detail": f"HTTP {status} but the page is missing "
+                              f"Flutter bootstrap marker(s): "
+                              f"{', '.join(missing)} — this is not "
+                              f"the Parallax-Eval app shell"}
+        detail += ", Flutter bootstrap markers present"
     if expected_status is not None:
         try:
             payload = json.loads(body.decode("utf-8"))
@@ -156,6 +188,16 @@ def main(argv=None):
                          "JSON with status 'ready'. Default: derived "
                          "from --api-url (.../health -> .../ready). "
                          "Pass an empty string to skip this check")
+    ap.add_argument("--ui-marker", action="append", default=None,
+                    metavar="TEXT",
+                    help="text the UI HTML must contain "
+                         "(case-insensitive, repeatable; replaces "
+                         "the default Flutter bootstrap markers: "
+                         + ", ".join(DEFAULT_UI_MARKERS) + ")")
+    ap.add_argument("--no-ui-markers", action="store_true",
+                    help="skip the UI marker check (HTTP 2xx only); "
+                         "for a --ui-url that is not the Flutter "
+                         "shell, e.g. a local backend root")
     ap.add_argument("--timeout", type=float, default=20.0,
                     help="seconds to wait for each check (default 20; "
                          "a sleeping free-tier API can be slow to wake)")
@@ -181,6 +223,14 @@ def main(argv=None):
                   file=sys.stderr)
             return 2
 
+    if args.no_ui_markers and args.ui_marker:
+        print("error: --no-ui-markers and --ui-marker cannot be "
+              "combined", file=sys.stderr)
+        return 2
+    if args.ui_marker is not None and any(
+            not m.strip() for m in args.ui_marker):
+        print("error: --ui-marker must not be empty", file=sys.stderr)
+        return 2
     if args.timeout <= 0:
         print("error: --timeout must be greater than 0", file=sys.stderr)
         return 2
@@ -196,7 +246,10 @@ def main(argv=None):
                   file=sys.stderr)
             return 2
 
-    results = [check("UI", args.ui_url, args.timeout),
+    ui_markers = (() if args.no_ui_markers
+                  else tuple(args.ui_marker or DEFAULT_UI_MARKERS))
+    results = [check("UI", args.ui_url, args.timeout,
+                     required_markers=ui_markers),
                check("API", args.api_url, args.timeout,
                      expected_status="ok")]
     if ready_url:

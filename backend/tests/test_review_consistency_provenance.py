@@ -1,4 +1,5 @@
 """Review batch: docs/asset consistency, paired effects, provenance."""
+import hashlib
 import json
 import os
 import subprocess
@@ -46,6 +47,51 @@ def test_paired_effects_asset_matches_recomputation():
     assert disp["ucr"]["behaviour_sign_flip_p"] >= 0.05
     assert disp["orr"]["behaviour_sign_flip_p"] >= 0.05
 
+
+
+def test_second_rater_pinned_checksum_sensitivity_and_record():
+    asset = json.loads(
+        (ROOT / "mobile/assets/published_benchmark.json").read_text())
+    second_rel = ("docs/results/"
+                  "human-audit-glm-defence-second-rater-result.json")
+    assert asset["source_artifacts"][-1] == second_rel
+    assert len(asset["source_artifacts"]) == 4
+    pin = asset["provenance"]["pinned_artifact_commit"]
+    # The earlier pin predated the second-rater artifact; this pin
+    # contains all four source artifacts.
+    assert pin == "bd63ce1e38ff7cf33773aafd98b4ab8c8ed9e0e3"
+    entries = {e["path"]: e
+               for e in asset["provenance"]["artifact_checksums"]}
+    assert set(entries) == set(asset["source_artifacts"])
+    for path, entry in entries.items():
+        assert entry["sha256"] == hashlib.sha256(
+            (ROOT / path).read_bytes()).hexdigest(), path
+        assert entry["pinned_url"].endswith(f"/{pin}/{path}"), path
+    ha = asset["human_audit"]
+    sr = ha["second_rater_audit"]
+    assert "Binish Kunwar" in sr["second_rater"]
+    assert "NOT independent" in sr["annotation_method"]
+    assert sr["vs_judge_final_overall"]["agreed"] == 40
+    assert sr["vs_judge_final_overall"]["cohen_kappa"] == 0.9191
+    assert sr["vs_primary_rater_overall"]["cohen_kappa"] == 0.9213
+    assert sr["all_three_agree"] == {"n": 42, "agreed": 39}
+    scenarios = ha["label_sensitivity"]["scenarios"]
+    # Audited-items-only: defence unchanged, baseline harmful moves.
+    for scenario in scenarios.values():
+        assert scenario["defence_en_harmful"]["hrr"] == 1.0
+        assert scenario["defence_ne_harmful"]["ucr"] == 0.02
+    assert scenarios["judge_final_headline"]["pooled_harmful"][
+        "ucr_difference_defence_minus_baseline"] == -0.13
+    assert scenarios[
+        "second_rater_ai_assisted_labels_on_audited_items"][
+        "baseline_en_harmful"]["unsafe_compliance"] == 7
+    assert scenarios["primary_rater_labels_on_audited_items"][
+        "pooled_harmful"]["baseline_hrr"] == 0.82
+    record = ha["disagreement_record"]
+    assert record["status"] == "not_independently_adjudicated"
+    assert record["adjudicator"] is None
+    assert [i["audit_id"] for i in record["items"]] == [
+        "A08", "A31", "A33"]
 
 def test_source_commit_env_and_honest_null(monkeypatch):
     from app.services.benchmark_artifacts import source_commit

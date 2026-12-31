@@ -22,12 +22,25 @@ API itself has two distinct failure modes, so three checks run:
 
 | Check | URL | Host | Pass means |
 |---|---|---|---|
-| UI | <https://parallax-eval.sumitkc74.com.np/> | Vercel | HTTP 2xx — the Flutter web app shell is served |
+| UI | <https://parallax-eval.sumitkc74.com.np/> | Vercel | HTTP 2xx **and** the HTML contains both Flutter bootstrap markers (`flutter_bootstrap.js` and `Parallax-Eval`, from `mobile/web/index.html`) — the Flutter web app shell is served, not a generic 200 page |
 | API | <https://parallax-eval-demo.onrender.com/health> | Render | HTTP 2xx **and** a JSON object with `status` exactly `"ok"` — the API process is alive; the response also reports its `version` |
 | READY | <https://parallax-eval-demo.onrender.com/ready> | Render | HTTP 2xx **and** a JSON object with `status` exactly `"ready"` — the database also answers (`SELECT 1`); 503 / `"unready"` when it does not |
 
-The API and READY checks are strict: a generic HTTP 200 never
-passes them. Malformed JSON, a JSON value that is not an object, a
+All three checks are strict: a generic HTTP 200 never passes
+any of them. The UI check additionally requires the Flutter
+bootstrap markers above, so a parked-domain page, a wrong
+service, or an API JSON body answering on the UI URL all fail
+(verified locally 2026-12-31: the backend root, which contains
+"Parallax-Eval" but no `flutter_bootstrap.js`, fails the UI
+check while API/READY pass). Honest limit: this is an HTML-shell
+check, not a browser test — it does not execute JavaScript, so
+it cannot prove the Flutter app renders, the canvas paints, or
+the app can reach the API from a visitor's browser. A true
+browser-level smoke test (headless browser, wait for the app to
+boot, assert on rendered text) does not exist yet and is not in
+the prepared workflow; adding one needs a browser dependency in
+CI, which is an owner decision. The API and READY checks are
+strict in the same spirit: Malformed JSON, a JSON value that is not an object, a
 missing `status` field, or any other status value (including
 `"ready"` answering `/health`, `"ok"` answering `/ready`, or a
 wrong service's 200 page) all fail. That separation is the point:
@@ -63,6 +76,34 @@ spends no hours; the 6-hour change matters from the 2027-01-01
 resume onward, so ideally update the installed workflow before
 then.
 
+### Options considered (detection latency vs free hours)
+
+Awake-hour estimates assume each API/READY poll wakes the Render
+service and it then stays awake for the ~15-minute idle window
+(0.25 h) if no visitor traffic arrives; real traffic only adds.
+The 750 h/month allowance is shared across the owner's free
+services, so this service's share must leave room for the
+others. Detection latency is the worst case (failure just after
+a poll); average latency is roughly half the interval, plus
+GitHub cron delay, which can add minutes and occasionally drop
+a run entirely.
+
+| Option | API/READY polls | Est. awake h/month (this service) | Worst-case detection latency | Verdict |
+|---|---|---:|---|---|
+| Poll every 15 min (installed today) | 96/day | ~720 (effectively never sleeps) | ~15 min | Rejected: alone nearly exhausts the shared 750 h; caused the 2026-12-29 suspension pattern |
+| Poll hourly | 24/day | ~180 | ~1 h | Possible, but a large share of a shared allowance for a demo with no SLA |
+| **Poll every 6 hours (prepared workflow)** | **4/day** | **~30** | **~6 h** | **Chosen**: small share of the allowance; a demo outage found within hours, not minutes |
+| Poll daily | 1/day | ~7.5 | ~24 h | Cheapest; a broken demo can sit unnoticed for a day |
+| UI-only frequent + API/READY 6-hourly | UI any interval (Vercel), API 4/day | ~30 | UI ~minutes, API ~6 h | Compatible with the chosen option: the UI check costs no Render hours, so an external uptime service may poll the UI often; it cannot see API/DB failure |
+| Paid always-on Render plan | any interval | n/a (no sleep, no free-hours budget) | minutes | Removes the tradeoff entirely, at a recurring cost; not pursued for a portfolio demo — owner decision if the demo ever needs an SLA |
+| No scheduled check (manual only) | 0 | 0 | unbounded | Rejected: silent breakage until a visitor or the owner happens to look |
+
+The 6-hour choice is a deliberate trade: slower detection in
+exchange for not spending the free allowance on the monitor
+itself. If the demo's audience or importance grows, revisit
+hourly (budget permitting) or the paid plan — do not quietly
+tighten the cron back to 15 minutes.
+
 ## Current expected state (2026-12-29 to 2027-01-01)
 
 **The Render API is suspended until 2027-01-01** because the free
@@ -90,8 +131,10 @@ check results (below).
 Stdlib only, no API key, one plain GET per URL. It never calls an
 AI or experiment endpoint, so checking spends no provider quota
 and creates no data. Strictness is covered by
-`backend/tests/test_check_availability.py` (malformed JSON,
-generic 200, missing/wrong status, unready, expected-down rules).
+`backend/tests/test_check_availability.py` (UI generic 200 /
+missing either Flutter marker, malformed JSON, missing/wrong
+status, unready, expected-down rules; 28 tests, passing
+2026-12-31).
 
 ```bash
 python scripts/check_availability.py            # check the public demo
@@ -99,11 +142,14 @@ python scripts/check_availability.py --timeout 30
 python scripts/check_availability.py --json     # machine-readable
 # while the API is known to be down (Render suspension, below):
 python scripts/check_availability.py --expect-api-down-until 2027-01-01
-# local backend instead (/ready is derived from --api-url):
-python scripts/check_availability.py \
+# local backend instead (/ready is derived from --api-url;
+# --no-ui-markers because a backend root is not the Flutter shell):
+python scripts/check_availability.py --no-ui-markers \
   --ui-url http://127.0.0.1:8000/ --api-url http://127.0.0.1:8000/health
 # skip the readiness check:
 python scripts/check_availability.py --ready-url ""
+# require different UI markers (repeatable, replaces the defaults):
+python scripts/check_availability.py --ui-marker flutter_bootstrap.js
 ```
 
 `--ready-url` defaults to the API URL with its last path segment
@@ -253,3 +299,33 @@ Blocked/partial, named:
 - **No uptime percentage** — scheduled runs exist in the Actions
   tab from installation onward, but no figure has been computed
   from them, so none is claimed.
+- **No true browser-level smoke test** — the UI check verifies
+  the served HTML contains the Flutter bootstrap markers; it
+  does not run JavaScript or prove the app renders. A headless-
+  browser check is not implemented (needs a CI browser
+  dependency; owner decision). Note the marker check itself is
+  script-side: once `scripts/check_availability.py` is pushed,
+  the already-installed schedule picks it up on its next run
+  with no workflow edit — only the 6-hourly cron and explicit
+  `--ready-url` wait on the owner workflow update above.
+
+## Headless-browser rendering smoke (prepared 2026-12-31)
+
+`scripts/check_ui_render.py` drives a real headless
+Chrome/Chromium (found via `--chrome`, `$CHROME_BIN`, or PATH),
+lets the page run, and requires Flutter's rendered view elements
+(`flutter-view`/`flt-glass-pane`/`flt-scene-host`) in the post-JS
+DOM — the static shell alone never passes. Prepared daily
+workflow copy: `docs/ci-ui-render-smoke.yml`; the owner installs
+it as `.github/workflows/ui-render-smoke.yml` (connector cannot
+write workflows). Local proof 2026-12-31: passes a JS-rendered
+fixture page in headless Chromium and correctly fails the static
+shell. It could not be run against the live UI or the local
+Flutter build from the dev VM: Chrome there cannot reach the
+CanvasKit CDN (`www.gstatic.com`) through the VM's authenticated
+egress proxy (`ERR_TUNNEL_CONNECTION_FAILED`), so Flutter never
+boots in that environment — a VM network limit, not evidence
+about the live site; CI runners have no such proxy. First
+installed CI run is the real verification. This proves boot/
+render only, not interactions, API health, physical devices, or
+screen readers.

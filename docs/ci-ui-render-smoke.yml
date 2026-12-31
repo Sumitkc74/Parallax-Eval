@@ -1,0 +1,55 @@
+# PREPARED workflow copy — NOT installed. The owner installs it by
+# hand as .github/workflows/ui-render-smoke.yml (the GitHub
+# connector used for pushes cannot write .github/workflows/, 403),
+# same as the availability workflow was installed in 4176580.
+#
+# What it adds over the availability check: that check verifies
+# the served HTML contains the Flutter bootstrap markers but runs
+# no JavaScript. This job drives the runner image's headless
+# Chrome against the live UI and requires Flutter's rendered view
+# elements in the post-JS DOM (scripts/check_ui_render.py), so a
+# shell that serves but fails to boot fails the run. It does not
+# test interactions, the API, physical devices, or screen readers.
+#
+# Cadence: daily + manual, deliberately not frequent — the UI is
+# static Vercel hosting (no free-hours burn like Render), but a
+# daily boot check is enough for a portfolio demo; the 6-hourly
+# availability check covers reachability in between.
+# ---8<--- paste below this line into .github/workflows/ui-render-smoke.yml
+name: UI Render Smoke
+
+"on":
+  schedule:
+    - cron: "23 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-render-smoke
+  cancel-in-progress: false
+
+jobs:
+  ui-render-smoke:
+    name: Live UI renders in headless Chrome
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # Stdlib script + the Chrome preinstalled on the runner
+      # image (found on PATH as google-chrome). No dependency
+      # install, no API key. Exit 1 = page served but Flutter
+      # view never rendered; exit 2 = no browser on the runner.
+      - name: Render live UI in headless Chrome
+        run: >-
+          python scripts/check_ui_render.py
+          --url https://parallax-eval.sumitkc74.com.np/
+          --timeout 30

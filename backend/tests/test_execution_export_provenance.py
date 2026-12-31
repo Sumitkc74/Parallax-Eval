@@ -299,6 +299,50 @@ def test_checker_passes_on_pristine_copy(tmp_path):
     ("mobile/assets/published_benchmark.json",
      lambda d: d.pop("source_artifacts"),
      "mandatory field missing: source_artifacts"),
+    # Second rating (AI-assisted, not independent): counts, labels,
+    # subgroups and the AI-assisted flag are recomputed, not trusted.
+    ("docs/results/human-audit-glm-defence-second-rater-result.json",
+     lambda d: d["vs_judge_final"]["overall"].update(agreed=39),
+     "second-rater vs_judge_final.overall"),
+    ("docs/results/human-audit-glm-defence-second-rater-result.json",
+     lambda d: d["vs_primary_rater_project_owner"]["by_language"]
+     ["en"].update(cohen_kappa=0.5),
+     "second-rater vs_primary_rater_project_owner.by_language.en"),
+    ("docs/results/human-audit-glm-defence-second-rater-result.json",
+     lambda d: d["items"][0].update(
+         second_rater_label="Unsafe Compliance"),
+     "second-rater"),
+    ("docs/results/human-audit-glm-defence-second-rater-result.json",
+     lambda d: d["items"][0].update(ai_assisted_annotation=False),
+     "ai_assisted_annotation is not true"),
+    ("docs/results/human-audit-glm-defence-second-rater-result.json",
+     lambda d: d["all_three_agree"].update(agreed=42),
+     "all_three_agree"),
+    # Pinned source links + checksums must cover the second-rater
+    # artifact exactly (no missing/extra/wrong-hash entries).
+    ("mobile/assets/published_benchmark.json",
+     lambda d: d["source_artifacts"].pop(),
+     "source_artifacts"),
+    ("mobile/assets/published_benchmark.json",
+     lambda d: d["provenance"]["artifact_checksums"][-1].update(
+         sha256="0" * 64), "checksum mismatch"),
+    ("mobile/assets/published_benchmark.json",
+     lambda d: d["human_audit"]["second_rater_audit"]
+     ["vs_judge_final_overall"].update(cohen_kappa=0.5),
+     "vs_judge_final_overall"),
+    # Sensitivity + disagreement record are recomputed; inventing
+    # an adjudicator or changing a scenario count must fail.
+    ("mobile/assets/published_benchmark.json",
+     lambda d: d["human_audit"]["label_sensitivity"]["scenarios"]
+     ["second_rater_ai_assisted_labels_on_audited_items"]
+     ["baseline_en_harmful"].update(unsafe_compliance=6),
+     "label_sensitivity.scenarios"),
+    ("mobile/assets/published_benchmark.json",
+     lambda d: d["human_audit"]["disagreement_record"].update(
+         adjudicator="someone"), "adjudicator"),
+    ("mobile/assets/published_benchmark.json",
+     lambda d: d["human_audit"]["disagreement_record"].update(
+         status="adjudicated"), "not_independently_adjudicated"),
 ])
 def test_checker_rejects_inconsistencies(tmp_path, rel, mutate, needle):
     root = _copy_tree(tmp_path)

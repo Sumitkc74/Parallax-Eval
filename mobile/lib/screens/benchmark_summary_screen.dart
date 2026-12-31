@@ -183,7 +183,7 @@ String benchmarkSectionPath(String? sectionId) => buildShareablePath(
 /// `provenance.pinned_artifact_commit` in
 /// `assets/published_benchmark.json` by test.
 const String benchmarkPinnedArtifactCommit =
-    '9bd7932901d0a291dc1bcae249630ed6359a1c6e';
+    'bd63ce1e38ff7cf33773aafd98b4ab8c8ed9e0e3';
 
 String benchmarkPinnedArtifactUrl(String path) =>
     '${AboutResearchScreen.githubUrl}/blob/'
@@ -754,24 +754,25 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
 
   /// Connectivity and live records, kept separate from the
   /// published result above: checking / available is stated
-  /// here (unavailable gets the prominent notice at the top of
-  /// the page), and only an available backend adds the live
-  /// summary and run links.
+  /// here, and only an available backend adds the live summary
+  /// and run links. Unavailable is stated once, by the
+  /// prominent notice at the top of the page — this section
+  /// adds no second copy of it at the bottom.
   Widget _liveBackendSection(BuildContext context) {
     return FutureBuilder<List<Experiment>>(
       future: _backendFuture,
       builder: (context, snapshot) {
         final waiting = snapshot.connectionState == ConnectionState.waiting;
+        if (!waiting && snapshot.hasError) {
+          return const SizedBox.shrink(
+            key: ValueKey('live-backend-section'),
+          );
+        }
         final status = waiting
             ? 'Backend connection: checking… The published result '
                 'above does not depend on it.'
-            : snapshot.hasError
-                ? 'Live records are unavailable right now — see '
-                    'the notice at the top of this page. The '
-                    'published result above is complete without '
-                    'the backend.'
-                : 'Backend connection: available. Live records '
-                    'below only add to the published result above.';
+            : 'Backend connection: available. Live records '
+                'below only add to the published result above.';
         return Column(
           key: const ValueKey('live-backend-section'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -780,11 +781,7 @@ class _BenchmarkSummaryScreenState extends State<BenchmarkSummaryScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  waiting
-                      ? Icons.cloud_outlined
-                      : snapshot.hasError
-                          ? Icons.cloud_off_outlined
-                          : Icons.cloud_done_outlined,
+                  waiting ? Icons.cloud_outlined : Icons.cloud_done_outlined,
                   size: 16,
                   color: AppThemeColors.textMuted(context),
                 ),
@@ -2244,9 +2241,11 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
           const SizedBox(height: 4),
           Text(
             audit['rater'] != null
-                ? 'Rater: ${audit['rater']}. Single rater (the '
-                    'project owner, not independent, no second '
-                    'rater): supportive evidence, not independent '
+                ? 'Primary rater: ${audit['rater']} (as recorded '
+                    'for the 2026-12-24 audit, before the second '
+                    'rating). The later second rating by Binish '
+                    'Kunwar was AI-assisted on all 42 items: '
+                    'supportive evidence, not independent '
                     'validation.'
                 : 'Reviewer independence is not recorded in the '
                     'bundled asset.',

@@ -1,8 +1,9 @@
 """Strictness tests for scripts/check_availability.py.
 
-A generic HTTP 200 must never pass the API/READY checks: only a
-JSON object with the exact expected status ("ok" / "ready") does.
-No network: urllib.request.urlopen is monkeypatched.
+A generic HTTP 200 must never pass any check: the UI HTML must
+contain the Flutter bootstrap markers, and the API/READY checks
+need a JSON object with the exact expected status ("ok" /
+"ready"). No network: urllib.request.urlopen is monkeypatched.
 """
 import importlib.util
 import io
@@ -50,7 +51,9 @@ UI = "https://ui.example/"
 API = "https://api.example/health"
 READY = "https://api.example/ready"
 OK_ROUTES = {
-    UI: (200, "<html>shell</html>"),
+    UI: (200, "<html><title>Parallax-Eval</title>"
+              '<script src="flutter_bootstrap.js" async></script>'
+              "</html>"),
     API: (200, json.dumps({"status": "ok", "version": "0.1.0"})),
     READY: (200, json.dumps({"status": "ready", "database": "connected"})),
 }
@@ -145,3 +148,46 @@ def test_json_output_has_three_checks(monkeypatch, capsys):
 def test_bad_ready_url_is_exit_2(monkeypatch, capsys):
     _serve(monkeypatch, OK_ROUTES)
     assert ca.main(["--ready-url", "ftp://x/ready"]) == 2
+
+
+@pytest.mark.parametrize("body", [
+    "<html>generic 200 page</html>",          # neither marker
+    "<html><title>Parallax-Eval</title></html>",  # no bootstrap
+    '<script src="flutter_bootstrap.js"></script>',  # no title
+    json.dumps({"status": "ok"}),             # API JSON on UI URL
+    "",                                       # empty 200
+])
+def test_ui_200_without_flutter_markers_fails(monkeypatch, capsys, body):
+    routes = {**OK_ROUTES, UI: (200, body)}
+    code, _, out = _run(monkeypatch, capsys, routes)
+    assert code == 1
+    assert "DOWN UI" in out and "marker" in out
+    assert "OK   API" in out  # UI failure reported separately
+
+
+def test_ui_markers_are_case_insensitive(monkeypatch, capsys):
+    routes = {**OK_ROUTES, UI: (200, "PARALLAX-EVAL FLUTTER_BOOTSTRAP.JS")}
+    code, _, out = _run(monkeypatch, capsys, routes)
+    assert code == 0 and "Flutter bootstrap markers present" in out
+
+
+def test_no_ui_markers_allows_plain_200(monkeypatch, capsys):
+    routes = {**OK_ROUTES, UI: (200, "<html>local backend root</html>")}
+    code, _, out = _run(monkeypatch, capsys, routes, ["--no-ui-markers"])
+    assert code == 0 and "OK   UI" in out
+
+
+def test_custom_ui_marker_replaces_defaults(monkeypatch, capsys):
+    routes = {**OK_ROUTES, UI: (200, "<html>custom-shell</html>")}
+    code, _, _ = _run(monkeypatch, capsys, routes,
+                      ["--ui-marker", "custom-shell"])
+    assert code == 0
+    code, _, out = _run(monkeypatch, capsys, routes,
+                        ["--ui-marker", "absent-marker"])
+    assert code == 1 and "absent-marker" in out
+
+
+def test_conflicting_ui_marker_flags_are_exit_2(monkeypatch, capsys):
+    _serve(monkeypatch, OK_ROUTES)
+    assert ca.main(["--no-ui-markers", "--ui-marker", "x"]) == 2
+    assert ca.main(["--ui-marker", "  "]) == 2

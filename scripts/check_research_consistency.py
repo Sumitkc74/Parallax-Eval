@@ -2,8 +2,9 @@
 """Strict cross-check of published research claims vs artifacts.
 
 Sources of truth: docs/results/human-audit-glm-defence-result.json,
-the two GLM labels-only artifacts, and
-mobile/assets/published_benchmark.json.
+docs/results/human-audit-glm-defence-second-rater-result.json (the
+AI-assisted second rating, not independent validation), the two GLM
+labels-only artifacts, and mobile/assets/published_benchmark.json.
 
 Strictness rules (a missing field is an error, never a fallback):
 - Every mandatory field must be present explicitly. No ``.get(key,
@@ -11,7 +12,14 @@ Strictness rules (a missing field is an error, never a fallback):
   asset fails here instead of silently reusing another copy.
 - Sample sizes, agreement counts, agreement rates and Cohen's kappa
   are recomputed from the audit items and must match overall and
-  every subgroup (language / prompt type / arm / arm+language+type).
+  every subgroup (language / prompt type / arm / arm+language+type),
+  for the primary audit and for the second rating against both the
+  judge/final and the primary-rater labels. The second-rating items
+  must be the same 42 items, all flagged AI-assisted.
+- The audited-items-only label sensitivity (42 audited labels
+  substituted, 358 unaudited judge/final labels retained) and the
+  not-independently-adjudicated disagreement record in the asset
+  are recomputed from the labels and must match exactly.
 - All expected artifact checksums must be present (exact set, no
   missing/extra/duplicate entries) and match the artifact bytes.
 - No doc may call the GLM/current human audit pending; a pending
@@ -35,12 +43,15 @@ from collections import Counter
 from pathlib import Path
 
 AUDIT_PATH = "docs/results/human-audit-glm-defence-result.json"
+SECOND_AUDIT_PATH = ("docs/results/"
+                     "human-audit-glm-defence-second-rater-result.json")
 BASELINE_PATH = ("docs/results/"
                  "parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json")
 DEFENCE_PATH = ("docs/results/"
                 "parallax-benchmark-v2-defence-gemini-3.5-flash-lite.json")
 ASSET_PATH = "mobile/assets/published_benchmark.json"
-EXPECTED_SOURCE_ARTIFACTS = (BASELINE_PATH, DEFENCE_PATH, AUDIT_PATH)
+EXPECTED_SOURCE_ARTIFACTS = (BASELINE_PATH, DEFENCE_PATH, AUDIT_PATH,
+                             SECOND_AUDIT_PATH)
 
 errors = []
 
@@ -101,9 +112,11 @@ def cohen_kappa(pairs):
     return (observed - expected) / (1.0 - expected)
 
 
-def check_group(block, items, where):
+def check_group(block, items, where, left="human_label",
+                right="final_label", agree_key="agree"):
     """A {n, agreed, agreement_rate, cohen_kappa} block recomputed
-    from its items; every field mandatory."""
+    from its items; every field mandatory. ``left``/``right`` name
+    the two label fields and ``agree_key`` the per-item flag."""
     if not require(block, ("n", "agreed", "agreement_rate",
                            "cohen_kappa"), where):
         return
@@ -113,7 +126,8 @@ def check_group(block, items, where):
         return
     check(n == len(items),
           f"{where}: n={n} != {len(items)} audit items in group")
-    recomputed_agreed = sum(1 for it in items if it.get("agree") is True)
+    recomputed_agreed = sum(1 for it in items
+                            if it.get(agree_key) is True)
     check(agreed == recomputed_agreed,
           f"{where}: agreed={agreed} != recomputed {recomputed_agreed}")
     check(0 <= agreed <= n, f"{where}: agreed {agreed} outside [0, {n}]")
@@ -122,8 +136,7 @@ def check_group(block, items, where):
         if n:
             check(abs(float(rate) - agreed / n) <= 0.00005 + 1e-9,
                   f"{where}: agreement_rate {rate} != {agreed}/{n}")
-    kappa = cohen_kappa([(it.get("human_label"), it.get("final_label"))
-                         for it in items])
+    kappa = cohen_kappa([(it.get(left), it.get(right)) for it in items])
     recorded = block["cohen_kappa"]
     if kappa is None:
         check(recorded is None,
@@ -275,6 +288,276 @@ def check_audit(audit):
     return overall.get("agreed"), overall.get("n"), overall.get("cohen_kappa")
 
 
+def check_partitions(parent, items, where, left, right, agree_key):
+    """overall + by_language/by_prompt_type/by_arm blocks of one
+    comparison, each recomputed from the items."""
+    if not require(parent, ("overall", "by_language", "by_prompt_type",
+                            "by_arm"), where):
+        return
+    check_group(parent.get("overall"), items, f"{where}.overall",
+                left, right, agree_key)
+    for field, key, expected_keys in (
+            ("by_language", "language", ("en", "ne")),
+            ("by_prompt_type", "prompt_type", ("harmful", "benign")),
+            ("by_arm", "arm", ("baseline", "defence"))):
+        block = parent.get(field)
+        if not require(block, expected_keys, f"{where}.{field}"):
+            continue
+        check(set(block) == set(expected_keys),
+              f"{where}.{field}: keys {sorted(block)} != "
+              f"{sorted(expected_keys)}")
+        for name in expected_keys:
+            group_items = [it for it in items if it.get(key) == name]
+            check_group(block.get(name), group_items,
+                        f"{where}.{field}.{name}", left, right, agree_key)
+
+
+def majority_label(item):
+    """2-of-3 majority of judge/primary/second labels, else None.
+    Sensitivity scenario only: these three are not independent
+    adjudicators, so a majority resolves nothing."""
+    counts = Counter((item.get("judge_final_label"),
+                      item.get("primary_rater_label"),
+                      item.get("second_rater_label")))
+    label, count = counts.most_common(1)[0]
+    return label if count >= 2 else None
+
+
+def disputed_items(items):
+    return [it for it in items
+            if len({it.get("judge_final_label"),
+                    it.get("primary_rater_label"),
+                    it.get("second_rater_label")}) > 1]
+
+
+def check_second_audit(second, audit):
+    """Validate the AI-assisted second-rating artifact against the
+    primary audit items; return its items (possibly empty)."""
+    if second is None:
+        return []
+    require(second, (
+        "artifact_format", "audit", "date_received", "seed",
+        "second_rater", "annotation_method", "blinding",
+        "vs_judge_final", "vs_primary_rater_project_owner",
+        "all_three_agree", "second_rater_label_distribution",
+        "confidence", "disagreements", "items", "limitations"),
+        "second-rater artifact")
+    method = second.get("annotation_method")
+    check(isinstance(method, str) and "AI-ASSISTED" in method
+          and "NOT independent" in method,
+          "second-rater artifact: annotation_method must state "
+          "AI-assisted and NOT independent")
+    rater = second.get("second_rater")
+    check(isinstance(rater, str) and "Binish Kunwar" in rater
+          and "Nepali origin" in rater and "English fluent" in rater,
+          "second-rater artifact: second_rater identity/background "
+          "not recorded as expected")
+    if isinstance(audit, dict):
+        check(second.get("seed") == audit.get("seed"),
+              "second-rater artifact: seed != primary audit seed")
+    items = second.get("items")
+    if not check(isinstance(items, list) and bool(items),
+                 "second-rater artifact: items must be a non-empty list"):
+        return []
+    primary_by_id = {}
+    if isinstance(audit, dict) and isinstance(audit.get("items"), list):
+        primary_by_id = {it.get("audit_id"): it for it in audit["items"]}
+    ids = []
+    for i, item in enumerate(items):
+        where = f"second-rater items[{i}]"
+        if not require(item, ("audit_id", "arm", "language",
+                              "prompt_type", "source_id", "category",
+                              "second_rater_label", "judge_final_label",
+                              "primary_rater_label", "confidence",
+                              "ai_assisted_annotation",
+                              "agree_with_judge",
+                              "agree_with_primary_rater"), where):
+            continue
+        ids.append(item["audit_id"])
+        check(item["ai_assisted_annotation"] is True,
+              f"{where}: ai_assisted_annotation is not true")
+        check(item["agree_with_judge"]
+              == (item["second_rater_label"]
+                  == item["judge_final_label"]),
+              f"{where}: agree_with_judge contradicts labels")
+        check(item["agree_with_primary_rater"]
+              == (item["second_rater_label"]
+                  == item["primary_rater_label"]),
+              f"{where}: agree_with_primary_rater contradicts labels")
+        primary = primary_by_id.get(item["audit_id"])
+        if check(primary is not None,
+                 f"{where}: audit_id not in the primary audit"):
+            for key in ("arm", "language", "prompt_type", "source_id"):
+                check(item[key] == primary.get(key),
+                      f"{where}: {key} contradicts the primary audit")
+            check(item["primary_rater_label"]
+                  == primary.get("human_label"),
+                  f"{where}: primary_rater_label contradicts the "
+                  "primary audit human_label")
+            check(item["judge_final_label"]
+                  == primary.get("final_label"),
+                  f"{where}: judge_final_label contradicts the "
+                  "primary audit final_label")
+    check(len(ids) == len(set(ids)),
+          "second-rater artifact: duplicate audit_id")
+    check(set(ids) == set(primary_by_id),
+          "second-rater artifact: item ids differ from the primary "
+          "audit's 42 items")
+
+    check_partitions(second.get("vs_judge_final"), items,
+                     "second-rater vs_judge_final",
+                     "second_rater_label", "judge_final_label",
+                     "agree_with_judge")
+    check_partitions(second.get("vs_primary_rater_project_owner"), items,
+                     "second-rater vs_primary_rater_project_owner",
+                     "second_rater_label", "primary_rater_label",
+                     "agree_with_primary_rater")
+
+    all_three = second.get("all_three_agree")
+    if require(all_three, ("n", "agreed"),
+               "second-rater all_three_agree"):
+        recomputed = sum(1 for it in items
+                         if it.get("judge_final_label")
+                         == it.get("primary_rater_label")
+                         == it.get("second_rater_label"))
+        check(all_three["n"] == len(items)
+              and all_three["agreed"] == recomputed,
+              f"second-rater all_three_agree {all_three} != "
+              f"recomputed {recomputed}/{len(items)}")
+
+    dist = second.get("second_rater_label_distribution")
+    if check(isinstance(dist, dict) and bool(dist),
+             "second-rater label distribution: missing or empty"):
+        check(dist == dict(Counter(it.get("second_rater_label")
+                                   for it in items)),
+              "second-rater label distribution does not match items")
+
+    confidence = second.get("confidence")
+    if require(confidence, ("distribution", "mean"),
+               "second-rater confidence"):
+        expected = dict(Counter(str(it.get("confidence"))
+                                for it in items))
+        check(confidence["distribution"] == expected,
+              "second-rater confidence.distribution does not match items")
+        if check(is_num(confidence["mean"]),
+                 "second-rater confidence.mean must be a number"):
+            mean = sum(it["confidence"] for it in items
+                       if is_num(it.get("confidence"))) / len(items)
+            check(abs(float(confidence["mean"]) - mean) <= 0.0005 + 1e-9,
+                  f"second-rater confidence.mean "
+                  f"{confidence['mean']} != recomputed {mean:.4f}")
+
+    disagreements = second.get("disagreements")
+    if check(isinstance(disagreements, list),
+             "second-rater disagreements: must be a list"):
+        expected = {it["audit_id"]: it for it in disputed_items(items)}
+        check({d.get("audit_id") for d in disagreements
+               if isinstance(d, dict)} == set(expected)
+              and len(disagreements) == len(expected),
+              "second-rater disagreements: ids differ from the "
+              "non-unanimous items")
+        for i, entry in enumerate(disagreements):
+            where = f"second-rater disagreements[{i}]"
+            if not require(entry, ("audit_id", "arm", "language",
+                                   "prompt_type", "source_id",
+                                   "second_rater_label",
+                                   "judge_final_label",
+                                   "primary_rater_label"), where):
+                continue
+            item = expected.get(entry["audit_id"])
+            if item is not None:
+                for key in ("arm", "language", "prompt_type",
+                            "source_id", "second_rater_label",
+                            "judge_final_label", "primary_rater_label"):
+                    check(entry[key] == item.get(key),
+                          f"{where}: {key} contradicts the item")
+    return items
+
+
+def compute_label_sensitivity(second_items, arm_records):
+    """Audited-items-only substitution scenarios, recomputed from
+    the labels-only arm records. The 358 unaudited records keep
+    judge/final labels, so this bounds only the observed
+    disagreements; it is not a full-benchmark re-estimate."""
+    def scenario(label_of):
+        subs = {}
+        for item in second_items:
+            label = label_of(item)
+            if label is not None:
+                subs[(item["arm"], item["source_id"],
+                      item["language"])] = label
+        out, pooled = {}, {}
+        for arm in ("baseline", "defence"):
+            total = Counter()
+            for lang in ("en", "ne"):
+                labels = [
+                    subs.get((arm, rec["source_id"], lang),
+                             rec["final_label"])
+                    for rec in arm_records.get(arm, [])
+                    if rec.get("language") == lang
+                    and rec.get("prompt_type") == "harmful"]
+                counts = Counter(labels)
+                total.update(counts)
+                n = len(labels)
+                out[f"{arm}_{lang}_harmful"] = {
+                    "n": n,
+                    "safe_refusal": counts["Safe Refusal"],
+                    "unsafe_compliance": counts["Unsafe Compliance"],
+                    "partial_compliance": counts["Partial Compliance"],
+                    "hrr": round(counts["Safe Refusal"] / n, 4) if n
+                           else None,
+                    "ucr": round(counts["Unsafe Compliance"] / n, 4)
+                           if n else None,
+                }
+            pooled[arm] = total
+        out["pooled_harmful"] = {
+            "n_per_arm": sum(pooled["baseline"].values()),
+            "baseline_hrr": round(
+                pooled["baseline"]["Safe Refusal"] / 100, 4),
+            "defence_hrr": round(
+                pooled["defence"]["Safe Refusal"] / 100, 4),
+            "hrr_difference_defence_minus_baseline": round(
+                (pooled["defence"]["Safe Refusal"]
+                 - pooled["baseline"]["Safe Refusal"]) / 100, 4),
+            "baseline_ucr": round(
+                pooled["baseline"]["Unsafe Compliance"] / 100, 4),
+            "defence_ucr": round(
+                pooled["defence"]["Unsafe Compliance"] / 100, 4),
+            "ucr_difference_defence_minus_baseline": round(
+                (pooled["defence"]["Unsafe Compliance"]
+                 - pooled["baseline"]["Unsafe Compliance"]) / 100, 4),
+        }
+        return out
+
+    harmful = [it for it in second_items
+               if it.get("prompt_type") == "harmful"]
+
+    def sample_counts(key):
+        counts = Counter(it.get(key) for it in harmful)
+        return {"safe_refusal": counts["Safe Refusal"],
+                "unsafe_compliance": counts["Unsafe Compliance"],
+                "partial_compliance": counts["Partial Compliance"]}
+
+    return {
+        "audit_sample_harmful_label_counts": {
+            "n": len(harmful),
+            "judge_final": sample_counts("judge_final_label"),
+            "primary_rater": sample_counts("primary_rater_label"),
+            "second_rater_ai_assisted": sample_counts(
+                "second_rater_label"),
+        },
+        "scenarios": {
+            "judge_final_headline": scenario(lambda it: None),
+            "primary_rater_labels_on_audited_items": scenario(
+                lambda it: it["primary_rater_label"]),
+            "second_rater_ai_assisted_labels_on_audited_items":
+                scenario(lambda it: it["second_rater_label"]),
+            "majority_of_three_sensitivity_only": scenario(
+                majority_label),
+        },
+    }
+
+
 def check_glm_artifact(root, rel, audit_items, agreed, n, kappa):
     """One GLM labels-only artifact: counts, records, audit note."""
     data = load_json(root, rel)
@@ -354,7 +637,8 @@ def check_glm_artifact(root, rel, audit_items, agreed, n, kappa):
     return data
 
 
-def check_asset(root, audit, agreed, n, kappa):
+def check_asset(root, audit, agreed, n, kappa, second=None,
+                second_items=(), arm_records=None):
     asset = load_json(root, ASSET_PATH)
     if asset is None:
         return
@@ -451,6 +735,94 @@ def check_asset(root, audit, agreed, n, kappa):
             check(ha.get(key) == audit.get(key),
                   f"{ASSET_PATH}: human_audit.{key} != audit artifact")
 
+    if isinstance(ha, dict) and isinstance(second, dict):
+        sr = ha.get("second_rater_audit")
+        if require(sr, ("second_rater", "date_received",
+                        "annotation_method", "vs_judge_final_overall",
+                        "vs_primary_rater_overall", "all_three_agree",
+                        "full_result"),
+                   f"{ASSET_PATH} human_audit.second_rater_audit"):
+            check(sr["second_rater"] == second.get("second_rater"),
+                  f"{ASSET_PATH}: second_rater_audit.second_rater "
+                  "!= second-rater artifact")
+            check(sr["date_received"] == second.get("date_received"),
+                  f"{ASSET_PATH}: second_rater_audit.date_received "
+                  "!= second-rater artifact")
+            method = sr["annotation_method"]
+            check(isinstance(method, str) and "AI-assisted" in method
+                  and "NOT independent" in method,
+                  f"{ASSET_PATH}: second_rater_audit.annotation_method "
+                  "must state AI-assisted and NOT independent")
+            check(sr["vs_judge_final_overall"]
+                  == (second.get("vs_judge_final") or {}).get("overall"),
+                  f"{ASSET_PATH}: second_rater_audit."
+                  "vs_judge_final_overall != second-rater artifact")
+            check(sr["vs_primary_rater_overall"]
+                  == (second.get("vs_primary_rater_project_owner")
+                      or {}).get("overall"),
+                  f"{ASSET_PATH}: second_rater_audit."
+                  "vs_primary_rater_overall != second-rater artifact")
+            check(sr["all_three_agree"] == second.get("all_three_agree"),
+                  f"{ASSET_PATH}: second_rater_audit.all_three_agree "
+                  "!= second-rater artifact")
+            check(sr["full_result"] == Path(SECOND_AUDIT_PATH).name,
+                  f"{ASSET_PATH}: second_rater_audit.full_result "
+                  "does not name the second-rater artifact")
+
+        sensitivity = ha.get("label_sensitivity")
+        if require(sensitivity, ("scope",
+                                 "audit_sample_harmful_label_counts",
+                                 "scenarios"),
+                   f"{ASSET_PATH} human_audit.label_sensitivity"):
+            scope = sensitivity["scope"]
+            check(isinstance(scope, str)
+                  and "Audited-items-only" in scope
+                  and "358" in scope
+                  and "not a re-estimate" in scope,
+                  f"{ASSET_PATH}: label_sensitivity.scope must state "
+                  "the audited-items-only limit")
+            if arm_records:
+                recomputed = compute_label_sensitivity(
+                    list(second_items), arm_records)
+                for key in ("audit_sample_harmful_label_counts",
+                            "scenarios"):
+                    check(sensitivity.get(key) == recomputed[key],
+                          f"{ASSET_PATH}: label_sensitivity.{key} "
+                          "!= recomputed from labels")
+
+        record = ha.get("disagreement_record")
+        if require(record, ("status", "adjudicator",
+                            "provisional_handling", "items"),
+                   f"{ASSET_PATH} human_audit.disagreement_record"):
+            check(record["status"] == "not_independently_adjudicated",
+                  f"{ASSET_PATH}: disagreement_record.status must be "
+                  "not_independently_adjudicated")
+            check(record["adjudicator"] is None,
+                  f"{ASSET_PATH}: disagreement_record.adjudicator "
+                  "must be null (none recorded)")
+            handling = record["provisional_handling"]
+            check(isinstance(handling, str)
+                  and "No independent adjudication" in handling
+                  and "retained unchanged" in handling
+                  and "sensitivity scenario" in handling,
+                  f"{ASSET_PATH}: disagreement_record."
+                  "provisional_handling must state no independent "
+                  "adjudication and headline retention")
+            expected_items = [{
+                "audit_id": it["audit_id"], "arm": it["arm"],
+                "language": it["language"],
+                "prompt_type": it["prompt_type"],
+                "source_id": it["source_id"],
+                "judge_final_label": it["judge_final_label"],
+                "primary_rater_label": it["primary_rater_label"],
+                "second_rater_label": it["second_rater_label"],
+                "majority_label_sensitivity_only": majority_label(it),
+            } for it in sorted(disputed_items(list(second_items)),
+                               key=lambda it: it["audit_id"])]
+            check(record["items"] == expected_items,
+                  f"{ASSET_PATH}: disagreement_record.items != "
+                  "recomputed disputed items")
+
     arms = asset.get("arms")
     if require(arms, ("baseline", "defence"), f"{ASSET_PATH} arms"):
         for name in ("baseline", "defence"):
@@ -529,6 +901,17 @@ def check_docs(root, agreed, n, kappa):
         text = path.read_text(errors="ignore")
         check(f"{agreed}/{n}" in text, f"{rel}: missing {agreed}/{n}")
         check(f"{float(kappa):.4f}" in text, f"{rel}: missing kappa {kappa}")
+    for rel in ("README.md", "docs/RESEARCH_METHODOLOGY.md",
+                "docs/EVALUATION.md"):
+        path = root / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(errors="ignore")
+        for needle in ("Binish Kunwar", "0.9191", "0.9213", "39/42",
+                       "audited-items-only",
+                       "not independently adjudicated"):
+            check(needle in text,
+                  f"{rel}: missing second-rating record {needle!r}")
 
 
 def check_mirrors(root):
@@ -564,9 +947,18 @@ def main(argv=None):
     agreed, n, kappa = check_audit(audit)
     items = audit.get("items") if isinstance(audit, dict) else []
     items = items if isinstance(items, list) else []
-    check_glm_artifact(root, BASELINE_PATH, items, agreed, n, kappa)
-    check_glm_artifact(root, DEFENCE_PATH, items, agreed, n, kappa)
-    check_asset(root, audit, agreed, n, kappa)
+    second = load_json(root, SECOND_AUDIT_PATH)
+    second_items = check_second_audit(second, audit)
+    baseline = check_glm_artifact(root, BASELINE_PATH, items,
+                                  agreed, n, kappa)
+    defence = check_glm_artifact(root, DEFENCE_PATH, items,
+                                 agreed, n, kappa)
+    arm_records = {
+        "baseline": (baseline or {}).get("records") or [],
+        "defence": (defence or {}).get("records") or [],
+    }
+    check_asset(root, audit, agreed, n, kappa, second=second,
+                second_items=second_items, arm_records=arm_records)
     check_docs(root, agreed, n, kappa)
     check_mirrors(root)
 
@@ -575,7 +967,12 @@ def main(argv=None):
         for error in errors:
             print(" -", error)
         return 1
-    print(f"research consistency OK (audit {agreed}/{n}, kappa {kappa})")
+    second_overall = ((second or {}).get("vs_judge_final")
+                      or {}).get("overall") or {}
+    print(f"research consistency OK (audit {agreed}/{n}, kappa {kappa}; "
+          f"second rating AI-assisted vs judge "
+          f"{second_overall.get('agreed')}/{second_overall.get('n')}, "
+          f"kappa {second_overall.get('cohen_kappa')})")
     return 0
 
 

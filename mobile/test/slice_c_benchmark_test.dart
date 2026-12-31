@@ -236,7 +236,7 @@ void main() {
       expect(
           provenance['pinned_artifact_commit'], benchmarkPinnedArtifactCommit);
       expect(benchmarkPinnedArtifactCommit,
-          '9bd7932901d0a291dc1bcae249630ed6359a1c6e');
+          'bd63ce1e38ff7cf33773aafd98b4ab8c8ed9e0e3');
       final checksums = provenance['artifact_checksums'] as List;
       expect(checksums, hasLength(published.sourceArtifacts.length));
       final byPath = {
@@ -264,6 +264,11 @@ void main() {
       expect(
           byPath['docs/results/human-audit-glm-defence-result.json']!['sha256'],
           'e326e5252452ebf42368852a21779764611d1a193136e940515f396249c70bab');
+      expect(
+          byPath['docs/results/human-audit-glm-defence-second-rater-result.json']![
+              'sha256'],
+          'dc3bd99d9a3b349986346b16f7c9fbf429953a37471498e0b74f62828bd7320f');
+      expect(published.sourceArtifacts, hasLength(4));
       expect(benchmarkPinnedArtifactsUrl,
           contains('/tree/$benchmarkPinnedArtifactCommit/docs/results'));
       expect(benchmarkPinnedMethodologyUrl,

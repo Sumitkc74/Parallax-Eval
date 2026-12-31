@@ -22,6 +22,39 @@ Zero errors. Latencies reflect a throttled shared-CPU VM, not
 production capacity; no production-scale claim is made. Re-run on
 target hardware before quoting numbers.
 
+## Recorded local run (2026-12-31, shared-CPU dev VM, mock LLM, SQLite)
+
+Environment, stated first because numbers without it are not
+quotable: local uvicorn (single worker) on 127.0.0.1:8791,
+`USE_MOCK_LLM=true`, throwaway SQLite file database,
+`PUBLIC_DEMO_MODE` off (so the local default rate limit,
+600/min, applied — not the public demo's shared 300/min),
+Python 3.12.3, shared-CPU dev VM (4 vCPUs visible, memory under
+pressure from other work; localhost proxy variables unset,
+`NO_PROXY=localhost,127.0.0.1`). The experiments table was empty
+(`GET /api/v1/experiments?limit=5` returned `[]`), so the list
+endpoint did no meaningful row work. Warm-up: `/health` 200 in
+131 ms (first request), `/ready` 200 in 6 ms, experiments 200 in
+15 ms. Two steps, read-only endpoints only, no AI/provider call:
+
+| Step | Endpoint | Requests | Concurrency | OK | rps | p50 | p95 | max |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Baseline | `/health` | 50 | 1 | 50 | 289.3 | 2.5 ms | 3.2 ms | 43.2 ms |
+| Baseline | `/api/v1/experiments?limit=5` | 50 | 1 | 50 | 197.0 | 4.9 ms | 5.7 ms | 6.9 ms |
+| Main | `/health` | 200 | 10 | 200 | 156.8 | 28.1 ms | 152.0 ms | 620.0 ms |
+| Main | `/api/v1/experiments?limit=5` | 200 | 10 | 200 | 147.2 | 57.3 ms | 160.0 ms | 198.9 ms |
+
+Zero errors in 500 requests; every response was HTTP 200 (no
+429s). Honest limits: this is a local, single-worker, mock-LLM,
+empty-table SQLite run on shared hardware — it is **not**
+production, not the Render/Vercel deployment, not PostgreSQL,
+not seeded with the precomputed experiments, and it exercised
+no write path, no analytics computation, and no real provider
+call. The much lower latencies than the 2026-12-28 run above
+mostly reflect a less-throttled VM at run time, not a code
+speedup; treat run-to-run variance on this VM as large. The
+production-like staging plan below remains prepared, not run.
+
 ## Production-like performance test plan (prepared, not run)
 
 The local run above says nothing about production capacity. This
@@ -133,3 +166,32 @@ Blocked/partial, named:
 - **Mixed-workload tooling does not exist yet** (see tooling gap).
 - **Real-provider performance is unmeasured** and stays excluded
   until an owner-approved, budget-capped run is agreed.
+
+## Staging-like substitute run (2026-12-31, seeded, mixed workload)
+
+Docker and PostgreSQL were not available on the dev VM
+(`docker` unavailable, no local Postgres), so this is a labelled
+substitute, not the staging plan above: local uvicorn single
+worker on 127.0.0.1:8792, `PUBLIC_DEMO_MODE=true` (demo seeding:
+5 precomputed/sample experiments, demo rate limit 300/min),
+`USE_MOCK_LLM=true`, throwaway SQLite. New `--mixed` mode in
+`scripts/load_test.py` runs the weighted read-only mix in one
+pool (experiments list 40%, health/ready/behaviors/taxonomy 15%
+each; analytics/retrieval/write shares still need a seeded-id
+scenario and were not faked), with per-path p50/p95/p99.
+
+| Step | Requests | Concurrency | Think | OK | rps | p50 | p95 | p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Baseline mixed | 50 | 1 | 0 ms | 50/50 | 109.4 | 9.6 ms | 13.4 ms | 38.7 ms |
+| Main mixed | 200 | 10 | 100 ms | 200/200 | 60.9 | 12.3 ms | 813.9 ms | 904.1 ms |
+| Main mixed, immediate repeat | 200 | 10 | 100 ms | 182/200 | 63.8 | 16.2 ms | 416.8 ms | 636.9 ms |
+
+The repeat's 18 errors were all HTTP 429: baseline + main +
+repeat exceeded the demo's shared 300/min limiter inside one
+minute — a config result (the limiter working), not a crash, and
+exactly why the public demo must not be load-tested. The main
+run's p95 spike on shared-CPU hardware is reported as measured;
+no production capacity claim. Still blocked for a true
+staging-like run: Docker/PostgreSQL staging clone on recorded
+hardware, seeded-id analytics/retrieval/write mix, soak/spike,
+and owner-approved thresholds.

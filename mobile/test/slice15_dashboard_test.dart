@@ -272,15 +272,31 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('summary actions are above the fold on a phone', (tester) async {
+  testWidgets(
+      'summary actions reachable on a phone, below the top '
+      'outage notice', (tester) async {
     await pumpDashboard(tester, size: const Size(360, 800));
+    // The backend is unreachable in this test, so the one outage
+    // notice is at the very top and the summary follows it.
+    // (With the backend up there is no notice and the summary
+    // actions are above the fold as before.)
+    final notice = find.byKey(const ValueKey('service-status-notice'));
+    expect(notice, findsOneWidget);
+    // At the very top of the list (below the AppBar only).
+    expect(tester.getTopLeft(notice).dy, lessThan(200));
+    await tester.scrollUntilVisible(find.text('Research summary'), 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.text('Research summary'), findsOneWidget);
     for (final label in ['Explore results', 'Compare baseline vs defence']) {
       final finder = find.text(label);
+      await tester.scrollUntilVisible(finder, 200,
+          scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(finder);
+      await tester.pump();
       expect(finder, findsOneWidget);
       expect(tester.getBottomLeft(finder).dy, lessThan(800),
-          reason: '$label must be reachable without scrolling');
+          reason: '$label must be reachable by scrolling');
     }
-    expect(find.text('Research summary'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

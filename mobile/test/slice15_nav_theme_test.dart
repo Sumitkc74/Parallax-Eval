@@ -80,7 +80,9 @@ void main() {
   });
 
   group('nav grouping', () {
-    test('Research / Experimentation / Governance, contiguous, in order', () {
+    test(
+        'Research / Experimentation / Governance / Offline demo, '
+        'contiguous, in order', () {
       PublicDemoConfig.debugOverride = false;
       final destinations = sidebarDestinations();
       expect(destinations.map((d) => d.group).toList(), [
@@ -91,6 +93,7 @@ void main() {
         'Experimentation',
         'Experimentation',
         'Governance',
+        'Offline demo',
       ]);
       // No group reappears after the next one starts.
       final seen = <String>{};

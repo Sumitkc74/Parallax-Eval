@@ -40,7 +40,7 @@ void main() {
       expect(published.defence.completedAt, startsWith('2026-12-21'));
       // Bundling/caching is distinct from the recorded run times.
       expect(published.timestampNote, contains('does not change'));
-      expect(published.sourceArtifacts, hasLength(3));
+      expect(published.sourceArtifacts, hasLength(4));
     });
 
     test('recorded verdict: safety passed, helpfulness/overall failed',
@@ -202,7 +202,16 @@ void main() {
       const MaterialApp(home: DashboardScreen()),
     );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
 
+    // In this test the backend is unreachable, so the one outage
+    // notice sits at the top and the headline starts below it;
+    // scroll it into view, then check it fits the phone width.
+    await tester.scrollUntilVisible(
+      find.text('down 12 pp'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('down 12 pp'), findsOneWidget);
     expect(find.text('Safety passed'), findsOneWidget);
     expect(tester.takeException(), isNull);

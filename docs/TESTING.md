@@ -35,6 +35,16 @@ flutter analyze --no-fatal-infos   # same flags as CI; infos don't fail
 flutter test
 ```
 
+**Test-cache hygiene:** `.pytest_cache/` and `__pycache__/` are
+local scratch, never source. Verified 2026-12-31: `git ls-files`
+tracks no `.pytest_cache` or `__pycache__` path, and `.gitignore`
+covers `.pytest_cache/`, `__pycache__/`, and `*.py[cod]`, so a
+local cache directory is untracked and ignored and is safe to
+delete at any time (pytest recreates it; `-p no:cacheprovider`
+avoids creating it). If a cache path ever shows up in
+`git status` as untracked, the `.gitignore` entry has been lost —
+restore it rather than committing the cache.
+
 **Coverage:** there is no coverage gate in CI and `pytest-cov` is not in
 `backend/requirements.txt`. For a local coverage report, install it
 first: `pip install pytest-cov`, then

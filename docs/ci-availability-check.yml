@@ -6,7 +6,11 @@
 # GitHub connector used for pushes cannot write .github/workflows/,
 # 403), polling every 15 minutes. The release v0.1.0 also exists.
 #
-# This prepared copy now differs from the installed one in two ways,
+# This prepared copy now differs from the installed one in two ways
+# (the strict UI Flutter-marker check added 2026-12-31 is in
+# scripts/check_availability.py itself, so the installed schedule
+# picks it up once that script is pushed — no workflow edit
+# needed for that part):
 # and neither takes effect until the owner updates the installed
 # workflow (exact steps: docs/AVAILABILITY_MONITORING.md, "Updating
 # the installed workflow"):
@@ -76,10 +80,14 @@ jobs:
           python-version: "3.12"
 
       # Stdlib only: no dependency install, no API key, no AI or
-      # experiment endpoint. Three strict checks: UI (HTTP 2xx),
-      # API /health (JSON status exactly "ok"), READY /ready (JSON
-      # status exactly "ready") — a generic HTTP 200 never passes
-      # the API or READY check. Exit 1 = UI down, READY down while
+      # experiment endpoint. Three strict checks: UI (HTTP 2xx AND
+      # the HTML contains the Flutter bootstrap markers
+      # flutter_bootstrap.js + Parallax-Eval), API /health (JSON
+      # status exactly "ok"), READY /ready (JSON status exactly
+      # "ready") — a generic HTTP 200 never passes any check.
+      # This proves the app shell is served, not that it renders
+      # in a browser (no JavaScript is executed).
+      # Exit 1 = UI down, READY down while
       # the API is up, or API down outside the known suspension
       # window below; the plain OK/WAIT/DOWN lines in the log say
       # which part failed.

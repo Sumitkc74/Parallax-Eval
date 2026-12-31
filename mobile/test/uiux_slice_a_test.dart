@@ -97,7 +97,7 @@ void main() {
       // Alt+number order is unchanged by grouping.
       final labels = sidebarDestinations().map((d) => d.label).toList();
       expect(labels.first, 'Overview');
-      expect(labels.last, 'Governance & Ethics');
+      expect(labels.last, 'Offline Mock Demo');
       expect(sidebarDestinations().map((d) => d.group).toList(), [
         'Research',
         'Research',
@@ -106,6 +106,7 @@ void main() {
         'Experimentation',
         'Experimentation',
         'Governance',
+        'Offline demo',
       ]);
     });
 

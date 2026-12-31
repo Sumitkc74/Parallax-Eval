@@ -1,6 +1,6 @@
 # Versioned releases — Parallax-Eval
 
-How software versions are numbered, recorded, and tagged. This is
+How software versions are numbered, recorded, and tagged.
 **`v0.1.0` was tagged and published as a GitHub Release on
 2026-12-30** (commit `2631182`); no package or DOI exists yet.
 
@@ -10,9 +10,8 @@ How software versions are numbered, recorded, and tagged. This is
   2026-12-30, commit `2631182`); no DOI and no published package
   or container image. `main` may be ahead of the tag; cite the
   deployed commit alongside the version (see `CHANGELOG.md`).
-- The in-code version strings are **aligned to `0.1.0`** in
-  preparation for the planned first release (step 3 below, done
-  locally 2026-12-29):
+- The in-code version strings are **aligned to `0.1.0`** (step 3
+  below, done 2026-12-29 and shipped in the `v0.1.0` tag):
   - Backend: `VERSION = "0.1.0"` in `backend/app/core/config.py`.
     This is what `GET /health` / `GET /ready` report, what the
     OpenAPI document carries, and what `GET /legal/summary`
@@ -26,11 +25,11 @@ How software versions are numbered, recorded, and tagged. This is
     Platform fallback defaults (Android `build.gradle`, Windows
     `Runner.rc`) carry the same `0.1.0` / build 2; generated
     Flutter files regenerate from `pubspec.yaml` at build time.
-  Alignment is preparation, not a release: until the owner cuts
-  the `v0.1.0` tag, a `/health` response or UI footer saying
-  `0.1.0` only proves which aligned string the deployed code
-  carries, not that "v0.1.0" was released. Do not cite `v0.1.0`
-  as a released version yet.
+  The `v0.1.0` tag was cut and published 2026-12-30 (commit
+  `2631182`), so `v0.1.0` may be cited as a released version. A
+  `/health` response or UI footer saying `0.1.0` still only proves
+  which version string the deployed code carries — `main` may be
+  ahead of the tag, so cite the deployed commit alongside it.
 - **Benchmark protocols are versioned separately** from the
   software: `parallax-benchmark-v1`, `parallax-benchmark-v2` (plus
   its GLM baseline and `-defence` arms) are frozen evaluation
@@ -96,10 +95,9 @@ release record.
 ## Release process (tagging steps)
 
 Run these only on the owner's explicit word to release. For the
-planned first release, step 3 (version-string alignment to
-`0.1.0` / `0.1.0+2`) has been done locally; every other step —
-freeze/verify on the tagged commit, changelog finalisation,
-tagging, publishing, deploying — has not.
+first release (`v0.1.0`, published 2026-12-30 on commit
+`2631182`) these steps are done; the list below is the procedure
+for the next release.
 
 1. **Freeze and verify.** Working tree clean on `main`; CI green
    on the exact commit to be tagged (backend SQLite + Postgres,
@@ -136,7 +134,7 @@ tagging, publishing, deploying — has not.
 There is no release automation workflow today; the steps above are
 manual. Automating them (for example a tag-triggered workflow)
 needs a workflow file installed by the owner and is out of scope
-for this preparation.
+here.
 
 ## First release (`v0.1.0`, published 2026-12-30)
 
@@ -145,7 +143,7 @@ existing version string, and pre-1.0 honestly signals
 research/demo software with known pending work (independent
 validation, ablation, multi-model runs; see `EVALUATION.md` §8)
 rather than a stable 1.0. The version-string alignment for it
-(step 3) is done locally: backend `VERSION = "0.1.0"`,
+(step 3) shipped in the tag: backend `VERSION = "0.1.0"`,
 `mobile/pubspec.yaml` `0.1.0+2` (down from the old `1.0.0+1`
 placeholder, build number still increased), UI footer source
 `AppVersion.version = '0.1.0'`. Benchmark protocol versions
@@ -155,9 +153,9 @@ benchmark run, result, or human label.
 
 Blocked/partial, named:
 
-- **Changelog dating** — the alignment remains under Unreleased
-  in `CHANGELOG.md`; a dated `[0.1.0]` section was not cut with
-  the tag and should be added with the next release.
+- **Changelog dating** — done: `CHANGELOG.md` has a dated
+  `## [0.1.0] - 2026-12-30` section (with a fresh Unreleased
+  section above it for post-release changes).
 - **No DOI / archival deposit** (for example Zenodo) — needs an
   owner account and a decision on what is archived; not created.
 - **No published package or container image** — releases would be

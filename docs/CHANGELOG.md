@@ -14,6 +14,31 @@
 
 ## Unreleased
 
+### Changed
+
+- Research provenance (2026-12-31, local, unpushed): the AI-assisted
+  second-rating artifact (`human-audit-glm-defence-second-rater-result.json`,
+  Binish Kunwar, not independent validation) is now a pinned source
+  artifact with SHA-256 checksum in the published asset; the pin
+  advanced to `bd63ce1` because the earlier pin predated that file.
+  `scripts/check_research_consistency.py` recomputes its agreement
+  counts/kappa/subgroups, the audited-items-only label sensitivity
+  scenarios, and the not-independently-adjudicated A08/A31/A33
+  disagreement record. Headline labels/metrics unchanged; no new
+  benchmark run or human label.
+
+- Availability checker UI check is now strict: the HTML must
+  contain the Flutter bootstrap markers (`flutter_bootstrap.js`
+  and `Parallax-Eval`), not just return HTTP 200
+  (`--ui-marker` / `--no-ui-markers` override; see
+  `AVAILABILITY_MONITORING.md`). This proves the app shell is
+  served, not that the app renders in a browser.
+- Docs: release-state contradictions corrected (`v0.1.0`
+  published 2026-12-30, commit `2631182`); monitoring
+  frequency/Render-hours tradeoff options documented; a local
+  mock/SQLite load run (2026-12-31, not production) recorded in
+  `LOAD_TEST.md`. No new benchmark run, result, or human label.
+
 ## [0.1.0] - 2026-12-30
 
 ### Changed

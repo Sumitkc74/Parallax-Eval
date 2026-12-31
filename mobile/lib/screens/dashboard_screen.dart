@@ -1501,12 +1501,28 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// four metrics, key findings, research limitations, then
   /// provenance. The actions sit directly under the summary so
   /// they are reachable without scrolling past the findings.
-  /// Prominent backend-outage notice, driven by the observed
-  /// load error (never a hardcoded host/return date). Points at
-  /// what still works offline: published results and the
-  /// client-side mock demo.
+  /// The one backend-outage notice, at the top of the dashboard
+  /// and driven by the observed load error (never a hardcoded
+  /// host/return date). Points at what still works offline:
+  /// published results and the client-side mock demo. The
+  /// observed error and the saved-list timestamp fold into its
+  /// detail line instead of repeating in a second card/strip
+  /// below it.
   Widget _serviceStatusNotice() {
+    final staleAt = ApiService.experimentsStaleAt.value;
+    final details = <String>[
+      if (staleAt != null && _experiments.isNotEmpty)
+        'Showing the saved experiment list from '
+            '${staleAt.hour.toString().padLeft(2, '0')}:'
+            '${staleAt.minute.toString().padLeft(2, '0')} — it may '
+            'be stale.',
+      if (_error != null) _error!,
+    ];
     return ServiceStatusNotice(
+      headline: (_error ?? '').contains('waking')
+          ? 'Server waking up'
+          : 'Backend connection: unavailable',
+      detail: details.isEmpty ? null : details.join(' '),
       onOpenOfflineMock: () => Navigator.pushNamed(context, '/offline-mock'),
       onOpenPublished: () => Navigator.pushNamed(context, '/benchmark-summary'),
       onRetry: _loadDashboard,
@@ -1810,69 +1826,33 @@ class _DashboardScreenState extends State<DashboardScreen>
                         bottom: 32,
                       ),
                       children: [
-                        _buildPublishedHeadline(),
-                        const SizedBox(height: 16),
+                        // One outage notice, at the top: it
+                        // carries the error detail and the retry,
+                        // so no second offline card follows it.
                         _serviceStatusNotice(),
-                        const SizedBox(height: 16),
-                        Container(
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            color: AppThemeColors.cardBg(context),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                                color: AppThemeColors.border(context)),
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                (_error ?? '').contains('waking')
-                                    ? 'Server Waking Up'
-                                    : 'Connection Offline',
-                                style: TextStyle(
-                                  fontFamily: 'Georgia',
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppThemeColors.textPrimary(context),
-                                ),
+                        const SizedBox(height: 12),
+                        // The old offline card's non-duplicate
+                        // actions only: the static research page
+                        // (readable while the engine is down) and,
+                        // outside the public demo, endpoint config.
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            OutlinedButton(
+                              onPressed: () => Navigator.pushNamed(
+                                  context, '/about-research'),
+                              child: const Text('About the Research'),
+                            ),
+                            if (!PublicDemoConfig.enabled)
+                              OutlinedButton(
+                                onPressed: _showChangeUrlDialog,
+                                child: const Text('Configure Endpoint'),
                               ),
-                              const SizedBox(height: 8),
-                              Text(
-                                _error ??
-                                    'Unable to establish connection with the evaluation engine. Please verify the backend server is running.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: AppThemeColors.textMuted(context),
-                                    height: 1.4),
-                              ),
-                              const SizedBox(height: 16),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 10,
-                                alignment: WrapAlignment.center,
-                                children: [
-                                  ElevatedButton(
-                                    onPressed: _loadDashboard,
-                                    child: const Text('Retry Connection'),
-                                  ),
-                                  // Static research page: readable
-                                  // while the engine is down.
-                                  OutlinedButton(
-                                    onPressed: () => Navigator.pushNamed(
-                                        context, '/about-research'),
-                                    child: const Text('About the Research'),
-                                  ),
-                                  if (!PublicDemoConfig.enabled)
-                                    OutlinedButton(
-                                      onPressed: _showChangeUrlDialog,
-                                      child: const Text('Configure Endpoint'),
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ),
+                          ],
                         ),
+                        const SizedBox(height: 16),
+                        _buildPublishedHeadline(),
                       ],
                     )
                   : RefreshIndicator(
@@ -1891,19 +1871,28 @@ class _DashboardScreenState extends State<DashboardScreen>
                           bottom: 32,
                         ),
                         children: [
-                          _buildPublishedHeadline(),
-                          const SizedBox(height: 16),
-                          // Experiments failed but saved rows are on
-                          // screen: say so prominently, not just in
-                          // the small status strip below.
+                          // Experiments failed but saved rows are
+                          // on screen: the one outage notice goes
+                          // at the very top (its detail line carries
+                          // the saved-list timestamp), not buried
+                          // under the headline or repeated in the
+                          // stale strip below.
                           if (_error != null) ...[
                             _serviceStatusNotice(),
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 16),
                           ],
+                          _buildPublishedHeadline(),
+                          const SizedBox(height: 16),
                           ValueListenableBuilder<DateTime?>(
                             valueListenable: ApiService.experimentsStaleAt,
                             builder: (context, staleAt, _) {
-                              if (staleAt == null || _experiments.isEmpty) {
+                              // With a load error the top notice
+                              // already carries this timestamp; the
+                              // strip is only for a silent poll
+                              // failure, where there is no notice.
+                              if (staleAt == null ||
+                                  _experiments.isEmpty ||
+                                  _error != null) {
                                 return const SizedBox.shrink();
                               }
                               final hh =

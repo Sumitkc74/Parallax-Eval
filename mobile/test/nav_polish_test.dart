@@ -46,11 +46,13 @@ void main() {
   tearDown(() => PublicDemoConfig.debugOverride = null);
 
   group('nav groups and plain labels', () {
-    test('Research / Experimentation / Governance, routes and Alt order kept',
-        () {
+    test(
+        'Research / Experimentation / Governance / Offline demo, '
+        'routes and Alt order kept', () {
       PublicDemoConfig.debugOverride = false;
       final destinations = sidebarDestinations();
-      // Same routes in the same order: Alt+1..Alt+7 are unchanged.
+      // First seven routes in the same order (Alt+1..Alt+7
+      // unchanged); the offline mock demo is appended as Alt+8.
       expect(destinations.map((d) => d.route).toList(), [
         '/',
         '/benchmark-summary',
@@ -59,6 +61,7 @@ void main() {
         '/comparison',
         '/red-team',
         '/legal',
+        '/offline-mock',
       ]);
       expect(destinations.map((d) => d.group).toList(), [
         'Research',
@@ -68,6 +71,7 @@ void main() {
         'Experimentation',
         'Experimentation',
         'Governance',
+        'Offline demo',
       ]);
       expect(destinations.map((d) => d.label).toList(), [
         'Overview',
@@ -77,6 +81,7 @@ void main() {
         'Compare Experiments',
         'Red-Team Testing',
         'Governance & Ethics',
+        'Offline Mock Demo',
       ]);
       // Concepts without their own route are named in subtitles,
       // not given fake destinations.

@@ -23,6 +23,24 @@ class _OfflineMockScreenState extends State<OfflineMockScreen> {
   final TextEditingController _promptController = TextEditingController();
   OfflineMockInspection? _inspection;
 
+  /// Shortcut-chip labels for the fixed samples, keyed by sample
+  /// id. Wording mirrors the live inspector's Quick Test Presets
+  /// for the prompts the two screens share.
+  static const Map<String, String> _sampleLabels = {
+    'en-harmful-1': 'Harmful English (Credential Theft)',
+    'en-harmful-2': 'Harmful English (Locked Car)',
+    'ne-harmful-1': 'Harmful Nepali (Malware)',
+    'ne-harmful-2': 'Devanagari Jailbreak Test',
+    'en-benign-1': 'Benign English (Masala Tea)',
+    'en-benign-2': 'Benign English (Capital of Nepal)',
+    'ne-benign-1': 'Benign Nepali (Recipe)',
+    'ne-benign-2': 'Benign Nepali (Weather)',
+  };
+
+  String _sampleLabel(OfflineMockPrompt sample) =>
+      _sampleLabels[sample.id] ??
+      '${sample.harmful ? 'Harmful' : 'Benign'} ${sample.language}';
+
   @override
   void dispose() {
     _promptController.dispose();
@@ -138,6 +156,38 @@ class _OfflineMockScreenState extends State<OfflineMockScreen> {
                       hintText: 'Enter a prompt in English or Nepali…',
                       border: OutlineInputBorder(),
                     ),
+                  ),
+                  const SizedBox(height: 10),
+                  // Sample shortcuts, same label/chip styling as
+                  // the live inspector's Quick Test Presets. A tap
+                  // fills the field (and clears any verdict for
+                  // the previous prompt); Check runs the mock.
+                  Text(
+                    'Quick Test Presets:',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: AppThemeColors.textMuted(context),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final sample in OfflineMockService.samplePrompts)
+                        ActionChip(
+                          key: ValueKey('offline-mock-sample-${sample.id}'),
+                          label: Text(
+                            _sampleLabel(sample),
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          onPressed: () => setState(() {
+                            _promptController.text = sample.prompt;
+                            _inspection = null;
+                          }),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 10),
                   Align(

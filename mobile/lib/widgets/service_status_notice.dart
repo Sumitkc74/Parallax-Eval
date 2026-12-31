@@ -22,6 +22,7 @@ class ServiceStatusNotice extends StatelessWidget {
         'and the offline mock demo runs entirely in your browser '
         '— no backend needed. This notice clears automatically '
         'when the backend responds again.',
+    this.detail,
     this.onOpenOfflineMock,
     this.onOpenPublished,
     this.onRetry,
@@ -29,6 +30,12 @@ class ServiceStatusNotice extends StatelessWidget {
 
   final String headline;
   final String message;
+
+  /// Optional page-specific line folded into this one notice
+  /// (the observed error, or that the list below is a saved
+  /// copy from a stated time) so pages do not stack a second
+  /// outage card under it saying the same thing.
+  final String? detail;
   final VoidCallback? onOpenOfflineMock;
   final VoidCallback? onOpenPublished;
   final VoidCallback? onRetry;
@@ -38,7 +45,8 @@ class ServiceStatusNotice extends StatelessWidget {
     return Semantics(
       container: true,
       liveRegion: true,
-      label: '$headline. $message',
+      label: '$headline. $message'
+          '${detail == null ? '' : ' $detail'}',
       child: Container(
         key: const ValueKey('service-status-notice'),
         width: double.infinity,
@@ -86,6 +94,18 @@ class ServiceStatusNotice extends StatelessWidget {
                 color: AppThemeColors.warningText(context),
               ),
             ),
+            if (detail != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                detail!,
+                key: const ValueKey('service-status-notice-detail'),
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.45,
+                  color: AppThemeColors.warningText(context),
+                ),
+              ),
+            ],
             if (onOpenOfflineMock != null ||
                 onOpenPublished != null ||
                 onRetry != null) ...[
