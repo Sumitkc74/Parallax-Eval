@@ -35,6 +35,9 @@
   "tests/test_partials_dec31.py::test_each_flutter_view_marker_passes_render[flutter-view]",
   "tests/test_partials_dec31.py::test_mixed_plan_deterministic_and_weighted",
   "tests/test_partials_dec31.py::test_render_bad_url_and_missing_chrome_exit_2",
+  "tests/test_partials_dec31.py::test_render_default_url_is_vercel_deployment",
+  "tests/test_partials_dec31.py::test_render_workflow_uses_headless_dom_not_static_grep",
   "tests/test_partials_dec31.py::test_static_shell_alone_never_passes_render",
-  "tests/test_partials_dec31.py::test_summarize_percentiles_and_errors"
+  "tests/test_partials_dec31.py::test_summarize_percentiles_and_errors",
+  "tests/test_partials_dec31.py::test_version_string_in_static_shell_never_passes_render"
 ]

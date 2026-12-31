@@ -32,7 +32,7 @@ import subprocess
 import sys
 from urllib.parse import urlparse
 
-DEFAULT_URL = "https://parallax-eval.sumitkc74.com.np/"
+DEFAULT_URL = "https://parallax-eval-demo.vercel.app/"
 CHROME_CANDIDATES = ("google-chrome", "google-chrome-stable",
                      "chromium", "chromium-browser", "chrome",
                      "headless_shell", "chrome-headless-shell")

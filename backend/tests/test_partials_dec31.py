@@ -36,6 +36,30 @@ def test_each_flutter_view_marker_passes_render(marker):
     assert marker in result["markers_found"]
 
 
+def test_render_default_url_is_vercel_deployment():
+    assert render.DEFAULT_URL == "https://parallax-eval-demo.vercel.app/"
+
+
+def test_render_workflow_uses_headless_dom_not_static_grep():
+    copies = [(ROOT / "docs" / "ci-ui-render-smoke.yml").read_text(),
+              (ROOT / "backend" / "docs"
+               / "ci-ui-render-smoke.yml").read_text()]
+    assert copies[0] == copies[1]  # mirrors byte-identical
+    workflow = copies[0]
+    assert "python scripts/check_ui_render.py" in workflow
+    assert "--url https://parallax-eval-demo.vercel.app/" in workflow
+    # No static-text substitute: grepping served HTML (e.g. for a
+    # version string) proves nothing about rendering.
+    assert "grep" not in workflow
+    assert "v0.1.0" not in workflow
+    assert "curl" not in workflow
+
+
+def test_version_string_in_static_shell_never_passes_render():
+    shell = "<body>App v0.1.0</body>"
+    assert render.evaluate_dom(shell)["rendered"] is False
+
+
 def test_render_bad_url_and_missing_chrome_exit_2(tmp_path):
     assert render.main(["--url", "ftp://x/"]) == 2
     assert render.main(["--chrome", str(tmp_path / "nope")]) == 2

@@ -51,5 +51,5 @@ jobs:
       - name: Render live UI in headless Chrome
         run: >-
           python scripts/check_ui_render.py
-          --url https://parallax-eval.sumitkc74.com.np/
+          --url https://parallax-eval-demo.vercel.app/
           --timeout 30

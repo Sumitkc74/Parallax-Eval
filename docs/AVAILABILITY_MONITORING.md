@@ -315,7 +315,11 @@ Blocked/partial, named:
 Chrome/Chromium (found via `--chrome`, `$CHROME_BIN`, or PATH),
 lets the page run, and requires Flutter's rendered view elements
 (`flutter-view`/`flt-glass-pane`/`flt-scene-host`) in the post-JS
-DOM — the static shell alone never passes. Prepared daily
+DOM — the static shell alone never passes (no static grep,
+e.g. for a version string). It checks the Vercel deployment
+URL <https://parallax-eval-demo.vercel.app/> (the script
+default and the workflow `--url`), not the custom domain.
+Prepared daily
 workflow copy: `docs/ci-ui-render-smoke.yml`; the owner installs
 it as `.github/workflows/ui-render-smoke.yml` (connector cannot
 write workflows). Local proof 2026-12-31: passes a JS-rendered
