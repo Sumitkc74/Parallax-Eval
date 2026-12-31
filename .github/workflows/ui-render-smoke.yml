@@ -1,0 +1,44 @@
+name: UI Render Smoke
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+  push:
+    paths:
+      - "frontend/**"
+      - ".github/workflows/ui-render-smoke.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  ui-render-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LIVE_URL: https://parallax-eval.vercel.app
+    steps:
+      - name: Fetch live homepage
+        run: curl -fsSL --max-time 30 "$LIVE_URL" -o homepage.html
+
+      - name: Check UI version and core content
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          html = open("homepage.html", encoding="utf-8", errors="ignore").read()
+          print(f"Homepage bytes: {len(html)}")
+
+          version = re.search(r"v0\.1\.0", html)
+          if not version:
+              print("ERROR: UI version marker v0.1.0 not found on live homepage")
+              sys.exit(1)
+          print("UI version marker found: v0.1.0")
+
+          for marker in ("Parallax", "Evaluate"):
+              if marker.lower() not in html.lower():
+                  print(f"ERROR: expected homepage content missing: {marker}")
+                  sys.exit(1)
+              print(f"Homepage content found: {marker}")
+
+          print("UI render smoke passed")
+          PY
