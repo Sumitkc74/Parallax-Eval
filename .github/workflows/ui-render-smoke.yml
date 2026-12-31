@@ -1,44 +1,37 @@
 name: UI Render Smoke
-on:
-  workflow_dispatch:
+
+"on":
   schedule:
-    - cron: "0 6 * * 1"
-  push:
-    paths:
-      - "frontend/**"
-      - ".github/workflows/ui-render-smoke.yml"
+    - cron: "23 9 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ui-render-smoke
+  cancel-in-progress: false
+
 jobs:
   ui-render-smoke:
-    runs-on: ubuntu-latest
+    name: Live UI renders in headless Chrome
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      LIVE_URL: https://parallax-eval-demo.vercel.app
     steps:
-      - name: Fetch live homepage
-        run: curl -fsSL --max-time 30 "$LIVE_URL" -o homepage.html
+      - name: Checkout Code
+        uses: actions/checkout@v6
 
-      - name: Check UI version and core content
-        run: |
-          python3 - <<'PY'
-          import re, sys
-          html = open("homepage.html", encoding="utf-8", errors="ignore").read()
-          print(f"Homepage bytes: {len(html)}")
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
 
-          version = re.search(r"v0\.1\.0", html)
-          if not version:
-              print("ERROR: UI version marker v0.1.0 not found on live homepage")
-              sys.exit(1)
-          print("UI version marker found: v0.1.0")
-
-          for marker in ("Parallax", "Evaluate"):
-              if marker.lower() not in html.lower():
-                  print(f"ERROR: expected homepage content missing: {marker}")
-                  sys.exit(1)
-              print(f"Homepage content found: {marker}")
-
-          print("UI render smoke passed")
-          PY
+      # Stdlib script + the Chrome preinstalled on the runner
+      # image (found on PATH as google-chrome). No dependency
+      # install, no API key. Exit 1 = page served but Flutter
+      # view never rendered; exit 2 = no browser on the runner.
+      - name: Render live UI in headless Chrome
+        run: >-
+          python scripts/check_ui_render.py
+          --url https://parallax-eval-demo.vercel.app/
+          --timeout 30
