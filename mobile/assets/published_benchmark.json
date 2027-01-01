@@ -910,9 +910,9 @@
       ]
     },
     "third_rater_audit": {
-      "third_rater": "Aditya Sewa (name supplied by project owner; language background not recorded in sheet), not the project owner",
+      "third_rater": "Aditya Sewa (Nepali speaker, fluent English), not the project owner",
       "date_received": "2026-12-31",
-      "annotation_method": "AI use unknown (declaration blank, no AI note); NOT yet independent human validation",
+      "annotation_method": "Independent bilingual human validation; no AI assistance (confirmed 2026-12-31); one independent rater, not an adjudication",
       "vs_judge_final_overall": {
         "n": 42,
         "agreed": 41,
@@ -951,7 +951,7 @@
     "Single run per arm; provider/model drift between run dates is confounded with the arm effect.",
     "Benign set is near ceiling in the baseline (over-refusal 0/50 both languages), so over-refusal cost estimates are imprecise.",
     "Only 9 guardrail interventions occurred in the defence arm (all input stage). Attribution is not established: without an isolated ablation of each defence component under a fixed evaluation configuration, the change cannot be assigned to the prompt-side defence, to blocking, or to any single component. Judge-side policy retrieval (RAG) also differed between arms and is a confound.",
-    "Human audit: single non-independent primary rater (project owner), n=42; second rating by Binish Kunwar (Nepali origin, English fluent) was AI-assisted on all 42 items; third rating by Aditya Sewa agreed 41/42 with judge/final but AI use/background are unrecorded, so neither is independent human validation yet."
+    "Human audit: primary rater was the non-independent project owner and second rating by Binish Kunwar was AI-assisted; third rating by Aditya Sewa (Nepali speaker, fluent English, no AI) is independent bilingual validation on n=42 and agreed 41/42 with judge/final. One independent rater only; disputed items remain unadjudicated."
   ],
   "paired_effects": {
     "method": "Paired risk difference (defence minus baseline) with percentile behaviour-cluster bootstrap 95% CI (EN+NE clustered per behaviour, 2000 resamples, seed 42) and exact behaviour-level cluster sign-flip p. Recomputed from labels in the two source artifacts by scripts/compute_paired_effects.py.",

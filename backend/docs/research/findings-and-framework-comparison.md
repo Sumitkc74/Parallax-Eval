@@ -63,14 +63,15 @@ result until the corresponding run exists and is archived
 Differentiation is therefore narrow and specific: paired
 cross-lingual measurement of the same behaviours on both sides of the
 boundary, a paired defence arm, and behaviour-level inference — at
-the cost of scale, external coverage, and (so far) independent human
-validation.
+the cost of scale and external coverage; independent human
+validation now covers one bilingual rater on the 42-item audit
+sample only.
 
 ## 3. Pending / blocked — stated, not filled in
 
 | Item | Status | Plan / record |
 |---|---|---|
-| Human validation (judge/critic vs human labels) | **Done, single non-independent rater**: 40/42 agreement (0.9524), kappa 0.9205; EN/NE both 20/21; benign kappa undefined; both disagreements BENCH-H06 baseline Partial vs judge Safe Refusal | `../EVALUATION.md` §6/§6.1, §8.2 |
+| Human validation (judge/critic vs human labels) | **Done, one independent bilingual rater**: Aditya Sewa (Nepali speaker, fluent English, no AI) 41/42 agreement (0.9762), kappa 0.9598; owner primary 40/42 kappa 0.9205 non-independent; second rating AI-assisted; disputed items unadjudicated | `../EVALUATION.md` §6/§6.1, §8.2 |
 | Defence ablation (component attribution; judge-side RAG off in primary arm) | **Not run** | `ablation-plan.md` (draft, preregistration-ready) |
 | Multi-model replication | **Not run** (single target model so far) | `multi-model-plan.md` (draft) |
 | Repeated runs (run-to-run variance) | **Not run** (one run per arm) | `repeats-plan.md` (draft) |

@@ -1163,9 +1163,10 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
             '• Human audit by a single non-independent reviewer '
             '(the project owner); a second rating by Binish Kunwar '
             '(Nepali origin, English fluent) was AI-assisted on '
-            'all 42 items; a third rating by Aditya Sewa agreed '
-            '41/42 with the judge but AI use is unrecorded, so '
-            'neither is independent human validation yet.\n'
+            'all 42 items; a third rating by Aditya Sewa '
+            '(Nepali speaker, fluent English, no AI) agreed '
+            '41/42 with the judge and is independent bilingual '
+            'validation by one rater (n=42).\n'
             '• $attributionCaveat',
             key: const ValueKey('critical-limitations'),
             style: muted.copyWith(fontSize: 13, height: 1.45),
@@ -2114,9 +2115,9 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
           : '$agreed/$audited audited items agreed',
       caveat: 'Single primary reviewer (the project owner, not '
           'independent). Second rating by Binish Kunwar was '
-          'AI-assisted; third rating by Aditya Sewa (41/42 vs '
-          'judge, AI use unrecorded) is not yet independent '
-          'human validation.',
+          'AI-assisted; third rating by Aditya Sewa (Nepali '
+          'speaker, fluent English, no AI; 41/42 vs judge) is '
+          'independent bilingual validation by one rater.',
     );
     final kappaCard = _auditCard(
       context,
@@ -2250,7 +2251,11 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
                     'rating). The later second rating by Binish '
                     'Kunwar was AI-assisted on all 42 items: '
                     'supportive evidence, not independent '
-                    'validation.'
+                    'validation. The third rating by Aditya Sewa '
+                    '(Nepali speaker, fluent English, no AI) '
+                    'agreed 41/42 with the judge and is '
+                    'independent bilingual validation by one '
+                    'rater; disputed items remain unadjudicated.'
                 : 'Reviewer independence is not recorded in the '
                     'bundled asset.',
             style: muted,
@@ -3786,10 +3791,11 @@ class HumanAuditCard extends StatelessWidget {
               ),
             if ((baselineAudit ?? defenceAudit)?.isSingleRater ?? false)
               Text(
-                'Single primary rater (the project owner, not '
-                'independent; second rating AI-assisted, third rating '
-                'AI use unrecorded): supportive '
-                'evidence, not independent validation.',
+                'Primary rater was the project owner (not '
+                'independent) and second rating was AI-assisted; '
+                'third rating by Aditya Sewa (Nepali speaker, '
+                'fluent English, no AI) is independent bilingual '
+                'validation by one rater.',
                 style: muted,
               ),
             if ((baselineAudit ?? defenceAudit)?.note != null)

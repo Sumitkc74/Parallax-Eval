@@ -171,8 +171,10 @@ void main() {
       ));
       expect(find.textContaining('40/42 (95.2%)'), findsOneWidget);
       expect(find.textContaining('0.9205'), findsOneWidget);
-      expect(find.textContaining('Single primary rater'), findsOneWidget);
-      expect(find.textContaining('not independent validation'), findsOneWidget);
+      expect(find.textContaining('Primary rater was the project owner'),
+          findsOneWidget);
+      expect(find.textContaining('independent bilingual validation'),
+          findsOneWidget);
     });
 
     testWidgets('no recorded audit is an honest empty state', (tester) async {

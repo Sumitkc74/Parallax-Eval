@@ -16,6 +16,12 @@
 
 ### Changed
 
+- Human audit (2026-12-31): Aditya Sewa's third rating upgraded
+  to independent bilingual validation — Nepali speaker, fluent
+  English, no AI assistance (confirmed 2026-12-31); 41/42 vs
+  judge/final, kappa 0.9598. One independent rater on n=42;
+  disputed items remain unadjudicated; headline metrics unchanged.
+
 - Research provenance (2026-12-31, local, unpushed): the AI-assisted
   second-rating artifact (`human-audit-glm-defence-second-rater-result.json`,
   Binish Kunwar, not independent validation) is now a pinned source

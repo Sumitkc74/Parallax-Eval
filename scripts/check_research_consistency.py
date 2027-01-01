@@ -3,7 +3,8 @@
 
 Sources of truth: docs/results/human-audit-glm-defence-result.json,
 docs/results/human-audit-glm-defence-second-rater-result.json (the
-AI-assisted second rating, not independent validation), the two GLM
+AI-assisted second rating, not independent validation),
+the independent bilingual third rating (Aditya Sewa, no AI), the two GLM
 labels-only artifacts, and mobile/assets/published_benchmark.json.
 
 Strictness rules (a missing field is an error, never a fallback):
@@ -477,8 +478,8 @@ def check_second_audit(second, audit):
 
 
 def check_third_audit(third, audit, second_items):
-    """Validate the third-rating artifact (AI use unknown, not yet
-    independent validation) against primary/second items."""
+    """Validate the third-rating artifact (independent bilingual
+    validation, no AI) against primary/second items."""
     if third is None:
         return []
     require(third, (
@@ -490,13 +491,17 @@ def check_third_audit(third, audit, second_items):
         "disagreements", "items", "limitations"),
         "third-rater artifact")
     method = third.get("annotation_method")
-    check(isinstance(method, str) and "UNKNOWN" in method
-          and "NOT" in method and "independent" in method,
-          "third-rater artifact: annotation_method must state AI "
-          "use unknown and not independent validation")
+    check(isinstance(method, str)
+          and "Independent bilingual" in method
+          and "no AI" in method,
+          "third-rater artifact: annotation_method must state "
+          "independent bilingual validation with no AI")
     rater = third.get("third_rater")
-    check(isinstance(rater, str) and "Aditya Sewa" in rater,
-          "third-rater artifact: third_rater identity not recorded")
+    check(isinstance(rater, str) and "Aditya Sewa" in rater
+          and "Nepali speaker" in rater
+          and "fluent English" in rater,
+          "third-rater artifact: third_rater identity/background "
+          "not recorded")
     if isinstance(audit, dict):
         check(third.get("seed") == audit.get("seed"),
               "third-rater artifact: seed != primary audit seed")
@@ -914,10 +919,11 @@ def check_asset(root, audit, agreed, n, kappa, second=None,
                            "all_four_agree", "full_result"),
                    f"{ASSET_PATH} human_audit.third_rater_audit"):
             method = third["annotation_method"]
-            check(isinstance(method, str) and "unknown" in method
-                  and "NOT yet independent" in method,
+            check(isinstance(method, str)
+                  and "Independent bilingual" in method
+                  and "no AI" in method,
                   f"{ASSET_PATH}: third_rater_audit.annotation_method "
-                  "must state AI use unknown / not yet independent")
+                  "must state independent bilingual / no AI")
             check(third["full_result"] == Path(THIRD_AUDIT_PATH).name,
                   f"{ASSET_PATH}: third_rater_audit.full_result "
                   "does not name the third-rater artifact")
@@ -1085,7 +1091,8 @@ def check_docs(root, agreed, n, kappa):
         text = path.read_text(errors="ignore")
         for needle in ("Binish Kunwar", "0.9191", "0.9213", "39/42",
                        "Aditya Sewa", "41/42", "0.9598", "38/42",
-                       "AI use unknown",
+                       "independent bilingual validation",
+                       "no AI",
                        "audited-items-only",
                        "not independently adjudicated"):
             check(needle in text,
@@ -1156,7 +1163,7 @@ def main(argv=None):
           f"second rating AI-assisted vs judge "
           f"{second_overall.get('agreed')}/{second_overall.get('n')}, "
           f"kappa {second_overall.get('cohen_kappa')}; "
-          f"third rating AI-use-unknown vs judge "
+          f"third rating independent bilingual vs judge "
           f"{third_overall.get('agreed')}/{third_overall.get('n')}, "
           f"kappa {third_overall.get('cohen_kappa')})")
     return 0

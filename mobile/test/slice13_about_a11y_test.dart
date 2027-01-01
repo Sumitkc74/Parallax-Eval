@@ -117,12 +117,15 @@ void main() {
       expect(find.textContaining('12% (6/50)'), findsOneWidget);
       expect(find.textContaining('2% (1/50)'), findsWidgets);
       expect(find.textContaining('8% (4/50)'), findsOneWidget);
-      // Audit derived from the asset, single non-independent rater.
+      // Audit derived from the asset; independent bilingual third rating.
       expect(find.textContaining('checked 42 labels'), findsOneWidget);
       expect(
           find.textContaining('agreed with the judge on 40'), findsOneWidget);
       expect(find.textContaining('kappa 0.9205'), findsOneWidget);
-      expect(find.textContaining('single-rater and non-independent'),
+      expect(find.textContaining('Primary human audit was non-independent'),
+          findsOneWidget);
+      expect(
+          find.textContaining('independent bilingual validation by one rater'),
           findsOneWidget);
       // Verdict terminology, never "Overall failed" on this page.
       expect(

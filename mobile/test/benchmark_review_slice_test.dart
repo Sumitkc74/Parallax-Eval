@@ -246,6 +246,9 @@ void main() {
           findsOneWidget);
       expect(find.textContaining('Second rating by Binish Kunwar was AI-assisted'),
           findsWidgets);
+      expect(
+          find.textContaining('independent bilingual validation by one rater'),
+          findsWidgets);
       // Prose order matches: human agreement before judge-critic.
       expect(
           tester.getTopLeft(find.text('Human–automated label agreement')).dy,
