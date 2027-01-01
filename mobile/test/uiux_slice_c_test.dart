@@ -23,7 +23,7 @@ void main() {
         theme: AppTheme.lightTheme, home: const AboutResearchScreen()));
     await tester.pumpAndSettle();
     expect(find.text('Method in brief'), findsOneWidget);
-    expect(find.textContaining('Human audit is single-rater'), findsOneWidget);
+    expect(find.textContaining('independent bilingual validation by one rater'), findsOneWidget);
     expect(find.textContaining('Human audit pending'), findsNothing);
     expect(find.text('Copy citation'), findsOneWidget);
     expect(find.text(AboutResearchScreen.methodologyUrl), findsOneWidget);

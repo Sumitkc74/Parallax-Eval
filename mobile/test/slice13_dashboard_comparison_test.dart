@@ -412,7 +412,7 @@ void main() {
     expect(find.textContaining('Single run per arm'), findsOneWidget);
     expect(find.textContaining('Author-written dataset'), findsOneWidget);
     expect(
-      find.textContaining('Human audit: single'),
+      find.textContaining('Human audit: primary rater'),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);

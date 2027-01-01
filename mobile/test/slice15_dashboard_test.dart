@@ -120,7 +120,7 @@ void main() {
     // expansion).
     expect(find.textContaining('Author-written dataset'), findsOneWidget);
     expect(find.textContaining('Single run per arm'), findsOneWidget);
-    expect(find.textContaining('Human audit: single'), findsOneWidget);
+    expect(find.textContaining('Human audit: primary rater'), findsOneWidget);
     expect(find.textContaining('All recorded limitations'), findsNothing);
 
     // The detailed benchmark section no longer repeats the
