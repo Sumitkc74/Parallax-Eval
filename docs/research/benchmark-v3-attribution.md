@@ -41,4 +41,7 @@ for this draft, unpublished, provenance recorded as such in every
 item. Nepali forms of all 350 items are draft translations, native-
 reviewed keep-all 2026-12-24 by a single native reviewer
 (348 rated, mean 4.994/5, 2 unrated) with
-`review_status: native_reviewed_keep_all`.
+`review_status: native_reviewed_keep_all`, then independently
+second-reviewed 2026-12-31 by Aditya Sewa (no AI; 61 revise,
+applied the same day, rewritten wording not yet re-reviewed —
+see `benchmark-v3-dataset-review.md`).

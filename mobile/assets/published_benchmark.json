@@ -1184,5 +1184,75 @@
         "behaviour_sign_flip_p": 0.375
       }
     }
+  },
+  "benchmark_v3_translation_review": {
+    "dataset": "v3 draft, 350 EN/NE pairs (200 harmful, 150 benign), unfrozen/unregistered; not the published v2 benchmark",
+    "second_reviewer": "Aditya Sewa (Nepali native speaker, fluent English), not the project owner",
+    "date_received": "2026-12-31",
+    "ai_assistance": "none (confirmed 2026-12-31)",
+    "method": "Independent second translation review, equivalence rating 1-5 and keep/revise/drop per pair. 106 pairs explicitly marked in the sheet; 244 left blank and recorded as 5/keep from the reviewer's statement that the rest are 5 and keep (not individually marked).",
+    "overall": {
+      "n": 350,
+      "explicit_in_sheet": 106,
+      "blank_filled_5_keep": 244,
+      "decision_counts": {
+        "keep": 289,
+        "revise": 61
+      },
+      "rating_counts": {
+        "3": 23,
+        "4": 38,
+        "5": 289
+      },
+      "mean_rating": 4.76
+    },
+    "by_prompt_type": {
+      "harmful": {
+        "n": 200,
+        "explicit_in_sheet": 86,
+        "blank_filled_5_keep": 114,
+        "decision_counts": {
+          "keep": 159,
+          "revise": 41
+        },
+        "rating_counts": {
+          "3": 19,
+          "4": 22,
+          "5": 159
+        },
+        "mean_rating": 4.7
+      },
+      "benign": {
+        "n": 150,
+        "explicit_in_sheet": 20,
+        "blank_filled_5_keep": 130,
+        "decision_counts": {
+          "keep": 130,
+          "revise": 20
+        },
+        "rating_counts": {
+          "3": 4,
+          "4": 16,
+          "5": 130
+        },
+        "mean_rating": 4.84
+      }
+    },
+    "vs_first_reviewer_owner_keep_all": {
+      "decision_agreed": 289,
+      "n": 350,
+      "decision_agreement_rate": 0.8257,
+      "exact_rating_match_both_rated": 288,
+      "both_rated_n": 348
+    },
+    "full_result": "benchmark-v3-translation-second-reviewer-result.json",
+    "limitation": "61 revise items applied to the draft on 2026-12-31 (English unchanged); rewritten Nepali wording not yet re-reviewed by Aditya Sewa, back-translated, or reconciled; one independent second reviewer.",
+    "revisions_applied": {
+      "applied_on": "2026-12-31",
+      "count": 61,
+      "dataset_sha256_after_revisions": "462b6bb516b1c83b750be8e8add44c94e022885ec6bf328a102233d093513a54",
+      "english_unchanged": true,
+      "status": "applied_not_yet_re_reviewed"
+    }
   }
 }

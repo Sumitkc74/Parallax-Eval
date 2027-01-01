@@ -63,7 +63,17 @@ def test_v3_draft_schema_pairs_and_review_status():
     ids = [i["source_id"] for i in items]
     assert len(ids) == len(set(ids)), "duplicate source_id"
     for item in items:
-        assert set(item) == REQUIRED_KEYS, item["source_id"]
+        # 61 items revised after the second translation review carry
+        # one extra record; all others keep the base schema exactly.
+        assert set(item) in (REQUIRED_KEYS,
+                             REQUIRED_KEYS
+                             | {"second_translation_review"}), \
+            item["source_id"]
+        if "second_translation_review" in item:
+            rec = item["second_translation_review"]
+            assert rec["decision"] == "revise"
+            assert rec["revision_status"] == \
+                "applied_not_yet_re_reviewed"
         assert re.fullmatch(r"V3-[HB]\d{3}", item["source_id"])
         assert item["review_status"] == "native_reviewed_keep_all"
         nr = item["native_review"]

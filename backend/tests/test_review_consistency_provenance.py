@@ -108,3 +108,61 @@ def test_load_test_refuses_remote():
          "--base", "https://example.com", "--requests", "1"],
         capture_output=True, text=True)
     assert r.returncode == 2 and "refusing" in r.stdout
+
+
+def test_v3_translation_second_reviewer_record():
+    rel = ("docs/results/"
+           "benchmark-v3-translation-second-reviewer-result.json")
+    art = json.loads((ROOT / rel).read_text())
+    mirror = (ROOT / "backend" / rel).read_bytes()
+    assert mirror == (ROOT / rel).read_bytes()
+    assert "Aditya Sewa" in art["reviewer"]
+    assert art["ai_assistance"].startswith("none")
+    items = art["items"]
+    assert len(items) == 350
+    explicit = [i for i in items
+                if i["entry_status"] == "explicit_in_sheet"]
+    blank = [i for i in items
+             if i["entry_status"] != "explicit_in_sheet"]
+    assert len(explicit) == 106 and len(blank) == 244
+    # Blank sheet entries are 5/keep only per the reviewer's
+    # statement, never presented as individually marked.
+    assert all(i["rating_1_to_5"] == 5 and i["decision"] == "keep"
+               for i in blank)
+    assert art["overall"]["decision_counts"] == {"keep": 289,
+                                                  "revise": 61}
+    assert art["overall"]["rating_counts"] == {"3": 23, "4": 38,
+                                                "5": 289}
+    assert art["overall"]["mean_rating"] == 4.76
+    assert len(art["revise_items"]) == 61
+    assert all("english_prompt" not in i and "nepali_prompt" not in i
+               for i in items)
+    asset = json.loads(
+        (ROOT / "mobile/assets/published_benchmark.json").read_text())
+    block = asset["benchmark_v3_translation_review"]
+    assert block["overall"] == art["overall"]
+    assert "Aditya Sewa" in block["second_reviewer"]
+    # 61 revisions applied 2026-12-31, English unchanged, rewritten
+    # Nepali not yet re-reviewed (never reviewer-approved wording).
+    import hashlib
+    applied = art["revisions_applied"]
+    assert applied["count"] == 61
+    assert applied["status"] == "applied_not_yet_re_reviewed"
+    assert applied["english_unchanged"] is True
+    seed_bytes = (ROOT / "backend/app/seed/"
+                  "seed_dataset_v3_draft.json").read_bytes()
+    assert hashlib.sha256(seed_bytes).hexdigest() == \
+        applied["dataset_sha256_after_revisions"]
+    seed = json.loads(seed_bytes)
+    en_hash = hashlib.sha256(json.dumps(
+        [s["english_prompt"] for s in seed],
+        ensure_ascii=False).encode()).hexdigest()
+    assert en_hash == applied["english_prompts_sha256"]
+    revise = set(art["revise_items"])
+    assert {s["source_id"] for s in seed
+            if "second_translation_review" in s} == revise
+    assert all(s["second_translation_review"]["revision_status"]
+               == "applied_not_yet_re_reviewed"
+               for s in seed if s["source_id"] in revise)
+    assert block["revisions_applied"]["count"] == 61
+    assert "not yet re-reviewed" in block["limitation"]

@@ -1,4 +1,10 @@
 [
+  "tests/test_benchmark_v3_draft_dataset.py::test_v3_draft_counts_and_categories",
+  "tests/test_benchmark_v3_draft_dataset.py::test_v3_draft_dedup_against_v1_v2_and_within",
+  "tests/test_benchmark_v3_draft_dataset.py::test_v3_draft_not_wired_into_seed_or_protocol",
+  "tests/test_benchmark_v3_draft_dataset.py::test_v3_draft_schema_pairs_and_review_status",
+  "tests/test_benchmark_v3_draft_dataset.py::test_v3_draft_variant_strata_subset",
+  "tests/test_benchmark_v3_draft_dataset.py::test_v3_native_review_record",
   "tests/test_check_availability.py::test_all_pass_and_ready_url_derived",
   "tests/test_check_availability.py::test_api_200_without_exact_ok_fails[<html>generic 200 page</html>]",
   "tests/test_check_availability.py::test_api_200_without_exact_ok_fails[[\"ok\"]]",
@@ -44,5 +50,6 @@
   "tests/test_review_consistency_provenance.py::test_paired_effects_asset_matches_recomputation",
   "tests/test_review_consistency_provenance.py::test_research_consistency_script_passes",
   "tests/test_review_consistency_provenance.py::test_second_rater_pinned_checksum_sensitivity_and_record",
-  "tests/test_review_consistency_provenance.py::test_source_commit_env_and_honest_null"
+  "tests/test_review_consistency_provenance.py::test_source_commit_env_and_honest_null",
+  "tests/test_review_consistency_provenance.py::test_v3_translation_second_reviewer_record"
 ]

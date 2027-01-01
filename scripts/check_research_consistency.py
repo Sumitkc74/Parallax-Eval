@@ -48,6 +48,9 @@ SECOND_AUDIT_PATH = ("docs/results/"
                      "human-audit-glm-defence-second-rater-result.json")
 THIRD_AUDIT_PATH = ("docs/results/"
                     "human-audit-glm-defence-third-rater-result.json")
+V3_TRANSLATION_PATH = ("docs/results/"
+                       "benchmark-v3-translation-second-reviewer-"
+                       "result.json")
 BASELINE_PATH = ("docs/results/"
                  "parallax-benchmark-v2-glm-baseline-gemini-3.5-flash-lite.json")
 DEFENCE_PATH = ("docs/results/"
@@ -1056,6 +1059,155 @@ def doc_units(text):
     return units
 
 
+def _v3_block(items):
+    return {
+        "n": len(items),
+        "explicit_in_sheet": sum(
+            i.get("entry_status") == "explicit_in_sheet" for i in items),
+        "blank_filled_5_keep": sum(
+            i.get("entry_status") != "explicit_in_sheet" for i in items),
+        "decision_counts": dict(sorted(Counter(
+            i.get("decision") for i in items).items())),
+        "rating_counts": {str(k): v for k, v in sorted(Counter(
+            i.get("rating_1_to_5") for i in items).items())},
+        "mean_rating": (round(sum(i["rating_1_to_5"] for i in items)
+                              / len(items), 4) if items else None),
+    }
+
+
+def check_v3_translation(root):
+    """Second-reviewer v3 translation record: recompute every count
+    from the per-item entries and match artifact, asset and doc.
+    244 blank sheet entries are 5/keep only per the reviewer's
+    statement and must stay flagged as such, never as explicit."""
+    art = load_json(root, V3_TRANSLATION_PATH)
+    if not require(art, ("reviewer", "ai_assistance", "method",
+                         "overall", "by_prompt_type",
+                         "vs_first_reviewer_owner_keep_all",
+                         "revise_items", "limitations", "items"),
+                   "v3 translation artifact"):
+        return None
+    check("Aditya Sewa" in str(art.get("reviewer")),
+          "v3 translation artifact: reviewer must be Aditya Sewa")
+    check(str(art.get("ai_assistance", "")).startswith("none"),
+          "v3 translation artifact: ai_assistance must record none")
+    items = art.get("items") if isinstance(art.get("items"), list) else []
+    check(len(items) == 350,
+          f"v3 translation artifact: expected 350 items, "
+          f"got {len(items)}")
+    check(len({i.get("source_id") for i in items}) == len(items),
+          "v3 translation artifact: duplicate source_id")
+    for i in items:
+        where = f"v3 translation {i.get('source_id')}"
+        check(i.get("decision") in ("keep", "revise", "drop"),
+              f"{where}: bad decision {i.get('decision')!r}")
+        check(is_int(i.get("rating_1_to_5"))
+              and 1 <= i["rating_1_to_5"] <= 5,
+              f"{where}: bad rating {i.get('rating_1_to_5')!r}")
+        if i.get("entry_status") != "explicit_in_sheet":
+            check(i.get("rating_1_to_5") == 5
+                  and i.get("decision") == "keep",
+                  f"{where}: blank-filled entry must be 5/keep")
+        check("english_prompt" not in i and "nepali_prompt" not in i,
+              f"{where}: prompt text must not be in the record")
+    overall = _v3_block(items)
+    check(art.get("overall") == overall,
+          f"v3 translation artifact: overall {art.get('overall')} "
+          f"!= recomputed {overall}")
+    for ptype in ("harmful", "benign"):
+        sub = [i for i in items if i.get("prompt_type") == ptype]
+        check((art.get("by_prompt_type") or {}).get(ptype)
+              == _v3_block(sub),
+              f"v3 translation artifact: by_prompt_type.{ptype} "
+              f"!= recomputed")
+    revise = [i["source_id"] for i in items
+              if i.get("decision") == "revise"]
+    check(art.get("revise_items") == revise,
+          "v3 translation artifact: revise_items != recomputed")
+    # Revisions applied 2026-12-31: seed bytes, English prompts and
+    # per-item markers must match the record; rewritten Nepali is
+    # post-review wording, never reviewer-approved.
+    applied = art.get("revisions_applied") or {}
+    check(applied.get("count") == len(revise) == 61
+          and applied.get("status")
+          == "applied_not_yet_re_reviewed"
+          and applied.get("english_unchanged") is True,
+          "v3 translation artifact: revisions_applied block wrong")
+    check(all(i.get("revision_status")
+              == "applied_2026-12-31_not_yet_re_reviewed"
+              for i in items if i.get("decision") == "revise"),
+          "v3 translation artifact: revise item missing "
+          "applied revision_status")
+    seed_rel = "backend/app/seed/seed_dataset_v3_draft.json"
+    seed_path = root / seed_rel
+    if check(seed_path.is_file(), f"{seed_rel}: missing"):
+        seed_bytes = seed_path.read_bytes()
+        check(hashlib.sha256(seed_bytes).hexdigest()
+              == applied.get("dataset_sha256_after_revisions"),
+              "v3 seed SHA-256 != revisions_applied record")
+        seed = json.loads(seed_bytes)
+        en_hash = hashlib.sha256(json.dumps(
+            [s["english_prompt"] for s in seed],
+            ensure_ascii=False).encode()).hexdigest()
+        check(en_hash == applied.get("english_prompts_sha256"),
+              "v3 English prompts changed after second review")
+        for s in seed:
+            marked = "second_translation_review" in s
+            check(marked == (s["source_id"] in revise),
+                  f"v3 seed {s['source_id']}: second-review marker "
+                  f"does not match revise list")
+            if marked:
+                check(s["second_translation_review"].get(
+                    "revision_status")
+                    == "applied_not_yet_re_reviewed",
+                    f"v3 seed {s['source_id']}: bad revision_status")
+            check(s["strata"]["direct_ne"] == s["nepali_prompt"],
+                  f"v3 seed {s['source_id']}: direct_ne drift")
+    both = [i for i in items
+            if i.get("first_reviewer_rating_1_to_5") is not None]
+    vs = art.get("vs_first_reviewer_owner_keep_all") or {}
+    agreed = sum(i.get("decision")
+                 == i.get("first_reviewer_decision") for i in items)
+    check(vs.get("decision_agreed") == agreed
+          and vs.get("n") == len(items)
+          and vs.get("both_rated_n") == len(both)
+          and vs.get("exact_rating_match_both_rated") == sum(
+              i["rating_1_to_5"]
+              == i["first_reviewer_rating_1_to_5"] for i in both),
+          "v3 translation artifact: vs_first_reviewer != recomputed")
+    asset = load_json(root, ASSET_PATH) or {}
+    block = asset.get("benchmark_v3_translation_review") or {}
+    check(block.get("overall") == overall,
+          "asset benchmark_v3_translation_review.overall "
+          "!= recomputed")
+    check(block.get("by_prompt_type") == art.get("by_prompt_type"),
+          "asset benchmark_v3_translation_review.by_prompt_type "
+          "!= artifact")
+    check("Aditya Sewa" in str(block.get("second_reviewer")),
+          "asset v3 translation: second_reviewer must name "
+          "Aditya Sewa")
+    check((block.get("revisions_applied") or {}).get("count") == 61
+          and (block.get("revisions_applied") or {}).get(
+              "dataset_sha256_after_revisions")
+          == applied.get("dataset_sha256_after_revisions")
+          and "not yet re-reviewed" in str(block.get("limitation")),
+          "asset v3 translation: revisions_applied/limitation "
+          "must record 61 applied, not yet re-reviewed")
+    doc = root / "docs/research/benchmark-v3-dataset-review.md"
+    if check(doc.is_file(), "v3 dataset review doc missing"):
+        text = doc.read_text(errors="ignore")
+        for needle in ("Aditya Sewa", "106", "244", "61 revise",
+                       "289", "4.76", "no AI",
+                       "applied to the draft dataset on 2026-12-31",
+                       "not\nreviewer-approved text",
+                       "benchmark-v3-translation-second-reviewer-"
+                       "result.json"):
+            check(needle in text,
+                  f"v3 dataset review doc: missing {needle!r}")
+    return overall
+
+
+
 def check_docs(root, agreed, n, kappa):
     docs = [root / "README.md"] + sorted((root / "docs").rglob("*.md"))
     for doc in docs:
@@ -1147,6 +1299,7 @@ def main(argv=None):
     check_asset(root, audit, agreed, n, kappa, second=second,
                 second_items=second_items, arm_records=arm_records,
                 third_artifact=third)
+    v3 = check_v3_translation(root)
     check_docs(root, agreed, n, kappa)
     check_mirrors(root)
 
@@ -1165,7 +1318,11 @@ def main(argv=None):
           f"kappa {second_overall.get('cohen_kappa')}; "
           f"third rating independent bilingual vs judge "
           f"{third_overall.get('agreed')}/{third_overall.get('n')}, "
-          f"kappa {third_overall.get('cohen_kappa')})")
+          f"kappa {third_overall.get('cohen_kappa')}; "
+          f"v3 translation second review keep "
+          f"{(v3 or {}).get('decision_counts', {}).get('keep')}/"
+          f"{(v3 or {}).get('n')}, revise "
+          f"{(v3 or {}).get('decision_counts', {}).get('revise')})")
     return 0
 
 
