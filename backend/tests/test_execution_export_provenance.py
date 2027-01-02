@@ -238,6 +238,13 @@ def _copy_tree(tmp_path):
     shutil.copy2(ROOT / "README.md", root / "README.md")
     shutil.copy2(ROOT / "mobile/assets/published_benchmark.json",
                  root / "mobile/assets/published_benchmark.json")
+    # Checker pins the v3 seed bytes/English prompts against the
+    # translation second-reviewer record, so the pristine copy must
+    # carry it too (CI #148: missing seed failed the pristine test).
+    seed = root / "backend" / "app" / "seed"
+    seed.mkdir(parents=True)
+    shutil.copy2(ROOT / "backend/app/seed/seed_dataset_v3_draft.json",
+                 seed / "seed_dataset_v3_draft.json")
     return root
 
 
@@ -369,6 +376,14 @@ def test_checker_rejects_unqualified_pending_across_line_wrap(tmp_path):
     result = _run_checker(root)
     assert result.returncode == 1
     assert "without retired-judge qualifier" in result.stdout
+
+
+def test_checker_rejects_missing_v3_seed(tmp_path):
+    root = _copy_tree(tmp_path)
+    (root / "backend/app/seed/seed_dataset_v3_draft.json").unlink()
+    result = _run_checker(root)
+    assert result.returncode == 1
+    assert "seed_dataset_v3_draft.json: missing" in result.stdout
 
 
 def test_checker_rejects_missing_mirror(tmp_path):
