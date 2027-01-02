@@ -131,10 +131,20 @@ for the next release.
    and note the problem in its changelog entry; mark the bad
    GitHub Release as such.
 
-There is no release automation workflow today; the steps above are
-manual. Automating them (for example a tag-triggered workflow)
-needs a workflow file installed by the owner and is out of scope
-here.
+There is no release automation workflow installed today; the
+steps above are manual and remain authoritative. A prepared,
+not-installed tag workflow copy exists at `docs/ci-release.yml`
+(prepared 2027-01-01): on a `vX.Y.Z` tag push it would extract
+that version's `CHANGELOG.md` section, checksum the published
+result artifacts (`docs/results/*.json` plus the published
+asset), and create a **draft** GitHub Release — never publish,
+never bump versions, never deploy. To install it (owner step):
+copy everything below the `# ---8<---` marker in
+`docs/ci-release.yml` to `.github/workflows/release.yml` in the
+GitHub web UI (or push with `workflow`-scope credentials),
+commit to `main`, then prove it on the next real release tag and
+review the draft before publishing. Until it is installed, no
+tag triggers any automation.
 
 ## First release (`v0.1.0`, published 2026-12-30)
 

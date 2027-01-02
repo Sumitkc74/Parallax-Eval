@@ -60,7 +60,10 @@
     "decision_agreement_rate": 0.8257,
     "exact_rating_match_both_rated": 288,
     "both_rated_n": 348,
-    "note": "First reviewer decided keep on all 350, so Cohen's kappa for decision is undefined (single-category marginal); agreement is reported as a rate only."
+    "note": "First reviewer decided keep on all 350 and second reviewer kept 289/350, so observed agreement (289/350 = 0.8257) equals chance-expected agreement under those marginals (1.0 x 289/350 = 0.8257); Cohen's kappa for decision is therefore 0.0, not undefined (expected agreement is below 1 because the second reviewer used two categories). Kappa 0 here means agreement no better than the marginals predict, not that the reviewers disagreed often: raw agreement is 289/350.",
+    "observed_agreement_rate": 0.8257,
+    "expected_agreement_rate": 0.8257,
+    "decision_cohen_kappa": 0.0
   },
   "revise_items": [
     "V3-H002",

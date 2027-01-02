@@ -246,11 +246,18 @@ void main() {
         final entry = byPath[path]!;
         expect(entry['sha256'], matches(RegExp(r'^[0-9a-f]{64}$')),
             reason: path);
-        expect(entry['pinned_url'],
-            contains('/blob/$benchmarkPinnedArtifactCommit/$path'),
-            reason: path);
-        expect(entry['pinned_url'], isNot(contains('/blob/main/')),
-            reason: path);
+        // First four artifacts exist at the pinned commit; the
+        // third-rater and v3-translation artifacts postdate it, so
+        // their pinned_url is honestly null pending a pin advance.
+        if (entry['pinned_url'] == null) {
+          expect(entry['pinned_url_note'], isNotNull, reason: path);
+        } else {
+          expect(entry['pinned_url'],
+              contains('/blob/$benchmarkPinnedArtifactCommit/$path'),
+              reason: path);
+          expect(entry['pinned_url'], isNot(contains('/blob/main/')),
+              reason: path);
+        }
       }
       // Known values, recomputed from docs/results file bytes.
       expect(
@@ -268,7 +275,7 @@ void main() {
           byPath['docs/results/human-audit-glm-defence-second-rater-result.json']![
               'sha256'],
           'dc3bd99d9a3b349986346b16f7c9fbf429953a37471498e0b74f62828bd7320f');
-      expect(published.sourceArtifacts, hasLength(4));
+      expect(published.sourceArtifacts, hasLength(6));
       expect(benchmarkPinnedArtifactsUrl,
           contains('/tree/$benchmarkPinnedArtifactCommit/docs/results'));
       expect(benchmarkPinnedMethodologyUrl,

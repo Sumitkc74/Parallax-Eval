@@ -1,0 +1,43 @@
+# Tool configuration only (no build-system: this repo is not a
+# published package). Prepared 2027-01-01 for lint/type/coverage;
+# NOT enforced in CI yet -- see docs/TESTING.md and the prepared,
+# not-installed workflow copy docs/ci-quality.yml.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 79
+extend-exclude = ["mobile", ".venv", ".venv-upgrade"]
+
+[tool.ruff.lint]
+# Conservative starter set: pyflakes + pycodestyle errors/warnings
+# + import sorting + pyupgrade. Tightening (bugbear, bandit, ...)
+# is a separate decision once the baseline is clean.
+select = ["E", "W", "F", "I", "UP"]
+ignore = ["E501"]  # line length handled by review, not yet gated
+
+[tool.ruff.lint.per-file-ignores]
+"backend/tests/*" = ["E402"]
+"backend/alembic/*" = ["E402", "F401"]
+
+[tool.mypy]
+python_version = "3.12"
+# Prepared, not enforced: the codebase is not yet fully typed, so
+# missing imports/annotations are not errors. Tighten per-module
+# as annotations land; do not claim type coverage from this.
+ignore_missing_imports = true
+warn_unused_ignores = false
+warn_redundant_casts = false
+check_untyped_defs = false
+files = "backend/app"
+
+[tool.coverage.run]
+source = ["backend/app"]
+branch = true
+omit = ["backend/app/seed/*", "backend/alembic/*", "*/tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+# No fail_under gate yet: no measured baseline has been recorded,
+# so any threshold today would be invented. Record a baseline
+# from a full-suite run first, then set fail_under just below it.

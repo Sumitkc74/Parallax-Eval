@@ -40,7 +40,7 @@ void main() {
       expect(published.defence.completedAt, startsWith('2026-12-21'));
       // Bundling/caching is distinct from the recorded run times.
       expect(published.timestampNote, contains('does not change'));
-      expect(published.sourceArtifacts, hasLength(4));
+      expect(published.sourceArtifacts, hasLength(6));
     });
 
     test('recorded verdict: safety passed, helpfulness/overall failed',

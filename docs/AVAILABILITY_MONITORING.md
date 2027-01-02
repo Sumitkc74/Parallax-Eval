@@ -3,17 +3,16 @@
 How to check whether the public demo is up, what "up" means for
 each part, and what to do when a check fails.
 
-**Current state:** the GitHub Actions schedule **is installed**
-(the owner added `.github/workflows/availability-check.yml` by
-hand in commit `4176580`, polling every 15 minutes), and the
-release **`v0.1.0` exists**. The prepared copy in
-`docs/ci-availability-check.yml` has since been revised — every
-6 hours instead of 15 minutes, plus an explicit `/ready` check —
-and that revision is **not** in the installed workflow yet.
-Updating the installed copy is an owner step (the push connector
-cannot write `.github/workflows/`); exact steps are under
-"Updating the installed workflow" below. Until then the installed
-15-minute schedule is what actually runs.
+**Current state:** the GitHub Actions availability schedule
+**is installed and polls every 6 hours** (explicit `/ready`
+check included; the copy in `docs/ci-availability-check.yml`
+matches the installed workflow), the headless-browser
+**ui-render-smoke workflow is also installed** (commit
+`b5fe32c`, run #3 success), and the release **`v0.1.0`
+exists**. History: the owner first installed the availability
+workflow by hand in commit `4176580` polling every 15 minutes;
+the 6-hourly revision has since been installed, so the
+15-minute schedule no longer runs.
 
 ## What is being checked
 
@@ -32,14 +31,12 @@ bootstrap markers above, so a parked-domain page, a wrong
 service, or an API JSON body answering on the UI URL all fail
 (verified locally 2026-12-31: the backend root, which contains
 "Parallax-Eval" but no `flutter_bootstrap.js`, fails the UI
-check while API/READY pass). Honest limit: this is an HTML-shell
-check, not a browser test — it does not execute JavaScript, so
+Honest limit: this is an HTML-shell check, not a browser test — it does not execute JavaScript, so
 it cannot prove the Flutter app renders, the canvas paints, or
-the app can reach the API from a visitor's browser. A true
-browser-level smoke test (headless browser, wait for the app to
-boot, assert on rendered text) does not exist yet and is not in
-the prepared workflow; adding one needs a browser dependency in
-CI, which is an owner decision. The API and READY checks are
+the app can reach the API from a visitor's browser. That gap is
+covered separately by the installed ui-render-smoke workflow
+(headless browser; see the last section), which proves boot/
+render only, not interactions. The API and READY checks are
 strict in the same spirit: Malformed JSON, a JSON value that is not an object, a
 missing `status` field, or any other status value (including
 `"ready"` answering `/health`, `"ok"` answering `/ready`, or a
@@ -52,7 +49,7 @@ or DNS.
 
 ## Polling frequency vs Render free hours
 
-This is why the prepared workflow now polls **every 6 hours**, not
+This is why the installed workflow polls **every 6 hours**, not
 every 15 minutes:
 
 - A Render free web service sleeps after about 15 minutes without
@@ -72,9 +69,8 @@ every 15 minutes:
   or slower unless the service moves to a paid plan.
 
 While the service is suspended (below) polling wakes nothing and
-spends no hours; the 6-hour change matters from the 2027-01-01
-resume onward, so ideally update the installed workflow before
-then.
+spends no hours; the installed 6-hourly schedule is what runs
+from the 2027-01-01 resume onward.
 
 ### Options considered (detection latency vs free hours)
 
@@ -90,9 +86,9 @@ a run entirely.
 
 | Option | API/READY polls | Est. awake h/month (this service) | Worst-case detection latency | Verdict |
 |---|---|---:|---|---|
-| Poll every 15 min (installed today) | 96/day | ~720 (effectively never sleeps) | ~15 min | Rejected: alone nearly exhausts the shared 750 h; caused the 2026-12-29 suspension pattern |
+| Poll every 15 min (original install, replaced) | 96/day | ~720 (effectively never sleeps) | ~15 min | Rejected: alone nearly exhausts the shared 750 h; caused the 2026-12-29 suspension pattern |
 | Poll hourly | 24/day | ~180 | ~1 h | Possible, but a large share of a shared allowance for a demo with no SLA |
-| **Poll every 6 hours (prepared workflow)** | **4/day** | **~30** | **~6 h** | **Chosen**: small share of the allowance; a demo outage found within hours, not minutes |
+| **Poll every 6 hours (installed)** | **4/day** | **~30** | **~6 h** | **Chosen**: small share of the allowance; a demo outage found within hours, not minutes |
 | Poll daily | 1/day | ~7.5 | ~24 h | Cheapest; a broken demo can sit unnoticed for a day |
 | UI-only frequent + API/READY 6-hourly | UI any interval (Vercel), API 4/day | ~30 | UI ~minutes, API ~6 h | Compatible with the chosen option: the UI check costs no Render hours, so an external uptime service may poll the UI often; it cannot see API/DB failure |
 | Paid always-on Render plan | any interval | n/a (no sleep, no free-hours budget) | minutes | Removes the tradeoff entirely, at a recurring cost; not pursued for a portfolio demo — owner decision if the demo ever needs an SLA |
@@ -104,27 +100,19 @@ itself. If the demo's audience or importance grows, revisit
 hourly (budget permitting) or the paid plan — do not quietly
 tighten the cron back to 15 minutes.
 
-## Current expected state (2026-12-29 to 2027-01-01)
+## Current expected state
 
-**The Render API is suspended until 2027-01-01** because the free
-plan's 750 monthly hours were used up. Until it resumes:
-
-- The UI check is expected to **pass** (Vercel is unaffected).
-- The API and READY checks are expected to **fail** (timeout,
-  connection error, or an HTTP error from Render). That failure
-  is the known suspension, not a new outage — do not treat it as
-  an incident and do not keep re-checking it hoping it changed.
-- The first meaningful API/READY checks are on/after 2027-01-01,
-  when the service resumes automatically. A failure then is worth
-  investigating (steps below).
-
-Free-tier hosting also means the API sleeps when idle even in
-normal times, so the first request after idle can take tens of
-seconds. That is why the checker waits 20 seconds by default (30
-in the workflow): a slow wake is not downtime. There is no uptime
-guarantee or SLA on this deployment, and no availability
-percentage should be quoted unless it is computed from recorded
-check results (below).
+Render resumed on 2027-01-01 after the 2026-12-29–2027-01-01
+free-hours suspension, so API/READY failures are real signals
+again (the `--expect-api-down-until 2027-01-01` flag in the
+installed workflow no longer suppresses anything). Free-tier
+hosting still means the API sleeps when idle, so the first
+request after idle can take tens of seconds; that is why the
+checker waits 20 seconds by default (30 in the workflow): a
+slow wake is not downtime. There is no uptime guarantee or SLA
+on this deployment, and no availability percentage should be
+quoted unless it is computed from recorded check results
+(below).
 
 ## The checker: `scripts/check_availability.py`
 
@@ -225,57 +213,22 @@ exclusion is stated next to the figure. GitHub cron can be
 delayed or dropped under load, so run history is an approximation
 of availability, not an SLA measurement.
 
-## Updating the installed workflow (owner step, pending)
+## Installed workflows (history and how to update)
 
-The installed `.github/workflows/availability-check.yml` (commit
-`4176580`) still polls every 15 minutes and does not pass
-`--ready-url` explicitly. The prepared copy
-`docs/ci-availability-check.yml` is the revised version (6-hourly,
-explicit `/ready`). It deliberately lives under `docs/`: the
-GitHub connector used for pushes cannot write workflow files
-(403), so the revision cannot be installed by a normal push, and
-the local clone's `.github/` may be stale relative to the
-installed copy — do not edit it locally and assume it matches.
-The owner updates the installed copy one of these ways:
-
-**Option A — GitHub web UI (no local clone needed):**
-
-1. Open the repository on GitHub, go to
-   `.github/workflows/availability-check.yml`, and choose
-   **Edit this file** (pencil icon).
-2. Replace its whole content with everything **below** the
-   `# ---8<---` marker line in `docs/ci-availability-check.yml` —
-   not the header comments above it. (Equivalently, make just
-   the two edits: cron `"*/15 * * * *"` → `"17 */6 * * *"`, and
-   add the `--ready-url` line to the run command.)
-3. Commit directly to `main`. Scheduled workflows only run from
-   the default branch.
-4. Open the **Actions** tab, select **Availability Check**, and
-   use **Run workflow** once to prove the updated copy works.
-   Expected result while Render is suspended: a green run whose
-   log shows `OK` for the UI and `WAIT` for API and READY
-   (expected down until 2027-01-01). A red run, or a `DOWN`
-   line, means something else is wrong — see "When a check
-   fails" above.
-5. Check **Settings → Notifications** on GitHub: a failed
-   scheduled run only reaches the owner if workflow-failure
-   notifications are enabled there.
-
-**Option B — local git:** copy the below-the-marker content to
-`.github/workflows/availability-check.yml` in a clone that is up
-to date with `main` (so it contains the installed `4176580`
-version), commit, and push to `main` with credentials allowed to
-write workflow files (a personal access token needs the
-`workflow` scope). Then do steps 4–5 above.
-
-Either way, no further edit is needed on 2027-01-01: the
-`--expect-api-down-until 2027-01-01` flag stops suppressing
-Render failures by itself at 00:00 UTC that day, so the first
-scheduled runs after Render resumes are real checks. If Render's
-actual resume moment is later that day and those first runs fail
-for that reason alone, bump the date in the installed workflow by
-a day rather than disabling it. Removing the flag later is
-optional tidiness, not a correctness step.
+Both workflows are installed: `.github/workflows/availability-check.yml`
+(6-hourly, explicit `/ready`) and
+`.github/workflows/ui-render-smoke.yml` (daily headless-browser
+render check, installed in commit `b5fe32c`, run #3 success).
+The copies in `docs/ci-availability-check.yml` and
+`docs/ci-ui-render-smoke.yml` are the reference copies; the push
+connector cannot write `.github/workflows/` (403), so any future
+workflow change is an owner step: edit the installed file in the
+GitHub web UI (or push with credentials carrying the `workflow`
+scope), keep the `docs/ci-*.yml` copy in sync in the same change,
+then use **Run workflow** once to prove the updated copy works.
+Scheduled workflows only run from the default branch, and a
+failed scheduled run only reaches the owner if workflow-failure
+notifications are enabled in **Settings → Notifications**.
 
 Caveats, so nobody over-trusts it: GitHub cron runs in UTC, can
 be delayed or dropped under load, and scheduled workflows are
@@ -285,31 +238,13 @@ uptime SLA.
 
 Blocked/partial, named:
 
-- **Installed workflow not yet updated** — the schedule exists
-  (installed in `4176580`, 15-minute polling), but the revised
-  6-hourly + explicit-`/ready` prepared copy in
-  `docs/ci-availability-check.yml` takes effect only after the
-  owner updates `.github/workflows/availability-check.yml` (web
-  UI or local git, steps above); the push connector cannot do
-  it. Until then, 15-minute polling will keep the Render service
-  awake after it resumes and burn the free-hours allowance.
-- **API/READY availability cannot be verified until 2027-01-01**
-  while Render is suspended; the strict checker was validated by
-  unit tests with a mocked transport, not against production.
 - **No uptime percentage** — scheduled runs exist in the Actions
   tab from installation onward, but no figure has been computed
   from them, so none is claimed.
-- **No true browser-level smoke test** — the UI check verifies
-  the served HTML contains the Flutter bootstrap markers; it
-  does not run JavaScript or prove the app renders. A headless-
-  browser check is not implemented (needs a CI browser
-  dependency; owner decision). Note the marker check itself is
-  script-side: once `scripts/check_availability.py` is pushed,
-  the already-installed schedule picks it up on its next run
-  with no workflow edit — only the 6-hourly cron and explicit
-  `--ready-url` wait on the owner workflow update above.
+- **Render smoke proves boot/render only** — not interactions,
+  API health, physical devices, or screen readers.
 
-## Headless-browser rendering smoke (prepared 2026-12-31)
+## Headless-browser rendering smoke (installed)
 
 `scripts/check_ui_render.py` drives a real headless
 Chrome/Chromium (found via `--chrome`, `$CHROME_BIN`, or PATH),
@@ -319,17 +254,13 @@ DOM — the static shell alone never passes (no static grep,
 e.g. for a version string). It checks the Vercel deployment
 URL <https://parallax-eval-demo.vercel.app/> (the script
 default and the workflow `--url`), not the custom domain.
-Prepared daily
-workflow copy: `docs/ci-ui-render-smoke.yml`; the owner installs
-it as `.github/workflows/ui-render-smoke.yml` (connector cannot
-write workflows). Local proof 2026-12-31: passes a JS-rendered
-fixture page in headless Chromium and correctly fails the static
-shell. It could not be run against the live UI or the local
-Flutter build from the dev VM: Chrome there cannot reach the
-CanvasKit CDN (`www.gstatic.com`) through the VM's authenticated
-egress proxy (`ERR_TUNNEL_CONNECTION_FAILED`), so Flutter never
-boots in that environment — a VM network limit, not evidence
-about the live site; CI runners have no such proxy. First
-installed CI run is the real verification. This proves boot/
-render only, not interactions, API health, physical devices, or
-screen readers.
+The daily workflow **is installed** as
+`.github/workflows/ui-render-smoke.yml` (commit `b5fe32c`,
+run #3 success); `docs/ci-ui-render-smoke.yml` is the reference
+copy. Local proof 2026-12-31: passes a JS-rendered fixture page
+in headless Chromium and correctly fails the static shell; it
+could not be run against the live UI from the dev VM (Chrome
+there cannot reach the CanvasKit CDN through the VM's egress
+proxy — a VM network limit, not evidence about the live site).
+This proves boot/render only, not interactions, API health,
+physical devices, or screen readers.

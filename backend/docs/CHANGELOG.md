@@ -16,6 +16,32 @@
 
 ### Changed
 
+- Research record (2027-01-01, local, unpushed): combined
+  harmful response rate (Partial + Unsafe) added to the headline
+  tables and published asset (baseline EN 8/50, NE 8/50, pooled
+  16/100; defence EN 0/50, NE 1/50, pooled 1/100); disagreement
+  record extended to the four disputed items A08/A10/A31/A33
+  with third-rater labels (A10 benign) and a regenerated blinded
+  adjudication sheet prepared outside the repo — still not
+  independently adjudicated, headline labels/metrics unchanged.
+  Third-rater and v3 translation result artifacts are now
+  recorded source artifacts with SHA-256 checksums (pinned links
+  pending a pin advance). V3 translation decision kappa
+  corrected to 0.0 (observed = expected = 289/350), not
+  undefined. No new benchmark run or human label.
+- Docs/tooling prep (2027-01-01, local, unpushed): README
+  audience guide (recruiters/developers/research reviewers);
+  availability docs corrected to the installed 6-hourly schedule
+  and installed ui-render-smoke workflow (`b5fe32c`, run #3
+  success); ruff/mypy/coverage configuration prepared in
+  `pyproject.toml` with a prepared, not-installed
+  `docs/ci-quality.yml` (not enforced in CI); prepared,
+  not-installed tag release workflow `docs/ci-release.yml`
+  (draft release only); generated-file cleanup manifest
+  `docs/CACHE_CLEANUP.md` (no deletion performed).
+
+### Changed
+
 - Human audit (2026-12-31): Aditya Sewa's third rating upgraded
   to independent bilingual validation — Nepali speaker, fluent
   English, no AI assistance (confirmed 2026-12-31); 41/42 vs

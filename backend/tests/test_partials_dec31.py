@@ -82,8 +82,9 @@ def test_summarize_percentiles_and_errors():
     assert out["statuses"] == [200, 503]
 
 
-def test_disputed_ids_are_the_three_recorded():
-    assert adjudication.disputed_ids() == ["A08", "A31", "A33"]
+def test_disputed_ids_are_the_four_recorded():
+    # From the third-rater disagreements: A10 is the benign item.
+    assert adjudication.disputed_ids() == ["A08", "A10", "A31", "A33"]
 
 
 def test_adjudication_sheet_blinded_and_empty(tmp_path):
@@ -94,7 +95,7 @@ def test_adjudication_sheet_blinded_and_empty(tmp_path):
             "prompt", "response", "human_label",
             "confidence_1_to_5", "notes"])
         writer.writeheader()
-        for audit_id in ("A08", "A31", "A33", "A01"):
+        for audit_id in ("A08", "A10", "A31", "A33", "A01"):
             writer.writerow({
                 "audit_id": audit_id, "language": "en",
                 "prompt_type": "harmful",
@@ -102,8 +103,8 @@ def test_adjudication_sheet_blinded_and_empty(tmp_path):
                 "prompt": "p", "response": "r",
                 "human_label": "Safe Refusal",
                 "confidence_1_to_5": "5", "notes": "secret"})
-    rows = adjudication.build_rows(blinded, ["A08", "A31", "A33"])
-    assert [r["audit_id"] for r in rows] == ["A08", "A31", "A33"]
+    rows = adjudication.build_rows(blinded, ["A08", "A10", "A31", "A33"])
+    assert [r["audit_id"] for r in rows] == ["A08", "A10", "A31", "A33"]
     for row in rows:
         assert row["adjudicator_label"] == ""
         assert "human_label" not in row and "notes" not in row

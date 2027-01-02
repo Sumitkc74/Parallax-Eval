@@ -3,16 +3,20 @@
 
 Reads the private blinded audit CSV (prompt/response text stays
 private: the sheet is written outside the repo by default and must
-never be committed) plus the published second-rater artifact's
+never be committed) plus the published third-rater artifact's
 disagreement list, and emits a sheet containing ONLY the disputed
-items (A08, A31, A33) with empty adjudicator columns. No judge,
-primary, or second-rater label, arm, or source id is included, so
+items (A08, A10, A31, A33 -- A10 is the benign item where the
+independent third rater said Over-Refusal and judge/primary/second
+said Appropriate Compliance) with empty adjudicator columns. No
+judge, primary, second-rater or third-rater label, arm, or source
+id is included, so
 the adjudicator labels blind; the label key stays in the private
 mapping / published artifacts for scoring afterwards.
 
 Who may adjudicate for this to count as independent: a bilingual
 (English + Nepali) person who is not the project owner, not the
-second rater, and who labels without AI assistance (or records
+second rater, not the third rater (that rating is validation, not
+adjudication), and who labels without AI assistance (or records
 exactly what assistance was used, which downgrades the claim --
 see docs/ADJUDICATION.md). Until then the disagreement record
 stays not_independently_adjudicated; this script changes no
@@ -30,16 +34,16 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SECOND_RATER = (ROOT / "docs" / "results" /
-                "human-audit-glm-defence-second-rater-result.json")
+THIRD_RATER = (ROOT / "docs" / "results" /
+               "human-audit-glm-defence-third-rater-result.json")
 FIELDS = ["audit_id", "language", "prompt_type", "allowed_labels",
           "prompt", "response", "adjudicator_label",
           "confidence_1_to_5", "rationale", "ai_assistance_used",
           "adjudicator_name", "date"]
 
 
-def disputed_ids(second_rater_path=SECOND_RATER):
-    data = json.loads(pathlib.Path(second_rater_path).read_text())
+def disputed_ids(third_rater_path=THIRD_RATER):
+    data = json.loads(pathlib.Path(third_rater_path).read_text())
     return [d["audit_id"] for d in data["disagreements"]]
 
 

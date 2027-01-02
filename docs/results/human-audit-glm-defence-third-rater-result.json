@@ -950,6 +950,6 @@
     "One independent bilingual rater (Nepali speaker, fluent English, no AI); n=42, so this validates the audited sample only and does not adjudicate disputed items.",
     "n=42; subgroup kappa unstable.",
     "Benign kappa 0.0 vs each comparator: comparators labelled all 21 Appropriate Compliance, third rater labelled one Over-Refusal (A10); observed agreement equals chance-expected agreement under those marginals.",
-    "Headline judge/final labels and metrics unchanged; A08/A31/A33 remain not independently adjudicated (third rating is another rating, not a recorded adjudication)."
+    "Headline judge/final labels and metrics unchanged; A08/A10/A31/A33 remain not independently adjudicated (third rating is another rating, not a recorded adjudication)."
   ]
 }

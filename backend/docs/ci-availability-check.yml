@@ -1,52 +1,21 @@
-# PREPARED workflow copy — the schedule IS installed, but this copy
-# has since been revised and the installed copy has NOT.
+# Reference copy of the INSTALLED workflow
+# .github/workflows/availability-check.yml (6-hourly polling,
+# explicit /ready check). The owner installed/updated it by hand
+# (the GitHub connector used for pushes cannot write
+# .github/workflows/, 403); the original install in 4176580
+# polled every 15 minutes and has been replaced. Keep this copy
+# in sync with the installed file; see
+# docs/AVAILABILITY_MONITORING.md.
 #
-# History: the owner installed this workflow by hand as
-# .github/workflows/availability-check.yml in commit 4176580 (the
-# GitHub connector used for pushes cannot write .github/workflows/,
-# 403), polling every 15 minutes. The release v0.1.0 also exists.
-#
-# This prepared copy now differs from the installed one in two ways
-# (the strict UI Flutter-marker check added 2026-12-31 is in
-# scripts/check_availability.py itself, so the installed schedule
-# picks it up once that script is pushed — no workflow edit
-# needed for that part):
-# and neither takes effect until the owner updates the installed
-# workflow (exact steps: docs/AVAILABILITY_MONITORING.md, "Updating
-# the installed workflow"):
-#   1. Polling every 6 hours instead of every 15 minutes. A Render
-#      free web service sleeps after ~15 minutes idle and each wake
-#      keeps it awake at least that long, so 15-minute polling
-#      effectively never lets it sleep: ~24 h/day, ~720 h/month for
-#      this one service — nearly the whole shared 750 h/month free
-#      allowance whose exhaustion suspended the demo on 2026-12-29.
-#      Every 6 hours is 4 wakes/day, roughly 1 awake-hour/day
-#      (~30 h/month) plus real visitor traffic. Ideally make this
-#      change before the service resumes on 2027-01-01.
-#   2. An explicit --ready-url, so the run checks /ready (database)
-#      as its own line, separately from /health (process alive).
-#      (The script also derives /ready from --api-url by default.)
-#
-# Known Render suspension: the demo API is suspended until
-# 2027-01-01 (free-plan hours used up), so the run passes
-# --expect-api-down-until 2027-01-01. Before 00:00 UTC that day an
-# API failure (and a READY failure while the API is also down) is
-# reported as WAIT and the run stays green (a UI failure, or READY
-# failing while the API passes, still fails it); on/after that day
-# the flag stops having any effect by itself, so the schedule
-# starts alerting on a still-down API with nothing to edit or
-# remove. If Render's actual resume moment turns out to be later on
-# 2027-01-01 and the first runs that day fail for that reason
-# alone, bump the date in the installed workflow by a day; do not
-# just silence the workflow.
-#
-# What a failure means: the job exits 1, GitHub marks the run failed
-# and notifies the owner per their GitHub notification settings
-# (check Settings > Notifications; a failed scheduled run only
-# emails if workflow notifications are on). GitHub cron is UTC, can
-# be delayed or dropped under load, and scheduled workflows are
-# disabled in forks and after long repository inactivity — this is
-# a portfolio-demo check, not an SLA monitor.
+# Why 6-hourly: a Render free web service sleeps after ~15
+# minutes idle and each wake keeps it awake at least that long,
+# so 15-minute polling effectively never lets it sleep (~720
+# h/month, nearly the whole shared 750 h/month free allowance
+# whose exhaustion suspended the demo on 2026-12-29). Every 6
+# hours is 4 wakes/day, roughly 1 awake-hour/day (~30 h/month).
+# The --expect-api-down-until 2027-01-01 flag below no longer
+# suppresses anything after that date; removing it is optional
+# tidiness.
 # ---8<--- paste below this line into .github/workflows/availability-check.yml
 name: Availability Check
 

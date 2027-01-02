@@ -1352,16 +1352,27 @@ class _DashboardScreenState extends State<DashboardScreen>
           '${disparity.directionLabel}; $higherNote).';
     }
 
-    final audit = published.humanAudit['overall'];
+    // Independent reviewer first: prefer the third-rater
+    // (Aditya Sewa, no AI) entry when recorded, falling back
+    // to the primary overall audit.
+    final third = published.humanAudit['third_rater_audit'];
+    final thirdOverall = third is Map ? third['vs_judge_final_overall'] : null;
+    final audit =
+        thirdOverall is Map ? thirdOverall : published.humanAudit['overall'];
     String? auditLine;
     if (audit is Map) {
       final agreed = audit['agreed'];
       final n = audit['n'];
       final kappa = audit['cohen_kappa'];
       if (agreed is num && n is num && kappa is num) {
-        auditLine = 'Human audit agreement: $agreed/$n labels agreed '
-            '(κ = ${kappa.toStringAsFixed(4)}; kappa is agreement '
-            'beyond chance, 1.0 is perfect).';
+        auditLine = thirdOverall is Map
+            ? 'Independent human audit (Aditya Sewa, no AI): '
+                '$agreed/$n labels agreed with the judge '
+                '(κ = ${kappa.toStringAsFixed(4)}; kappa is '
+                'agreement beyond chance, 1.0 is perfect).'
+            : 'Human audit agreement: $agreed/$n labels agreed '
+                '(κ = ${kappa.toStringAsFixed(4)}; kappa is '
+                'agreement beyond chance, 1.0 is perfect).';
       }
     }
     final pValue = published.primaryBehaviourPValue;
@@ -1497,10 +1508,10 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   /// Research summary first on the dashboard, shown from the
   /// bundled asset/cache without waiting for the backend.
-  /// Order: summary + actions (above the fold), verdict, the
-  /// four metrics, key findings, research limitations, then
-  /// provenance. The actions sit directly under the summary so
-  /// they are reachable without scrolling past the findings.
+  /// Order (findings first): one derived sample line, verdict,
+  /// the four metrics, key findings, actions, research
+  /// limitations, then provenance. No repeated plain-terms
+  /// explanation above the findings.
   /// The one backend-outage notice, at the top of the dashboard
   /// and driven by the observed load error (never a hardcoded
   /// host/return date). Points at what still works offline:
@@ -1567,22 +1578,10 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
             )
           else ...[
-            Text(
-              'In plain terms: unsafe answers were far lower in '
-              'the defence arm in English and Nepali, but some '
-              'harmless questions were refused — especially in '
-              'Nepali. Which component caused this is not '
-              'established (no isolated ablation; judge-side '
-              'retrieval differed). One model, one run each way: '
-              'a pilot, not proof for all AI models.',
-              key: const ValueKey('plain-terms-summary'),
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.4,
-                color: AppThemeColors.textPrimary(context),
-              ),
-            ),
-            const SizedBox(height: 6),
+            // Findings first: no plain-terms paragraph here;
+            // it repeated the verdict sentence and the
+            // limitations below. One derived sample line,
+            // then verdict/cards/key findings.
             Text(
               _researchSummary(published),
               style: TextStyle(
@@ -1592,24 +1591,6 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
             ),
           ],
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ElevatedButton.icon(
-                onPressed: () =>
-                    Navigator.pushNamed(context, '/benchmark-summary'),
-                icon: const Icon(Icons.explore_outlined, size: 16),
-                label: const Text('Explore results'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.pushNamed(context, '/comparison'),
-                icon: const Icon(Icons.compare_arrows_outlined, size: 16),
-                label: const Text('Compare baseline vs defence'),
-              ),
-            ],
-          ),
           if (published != null) ...[
             const SizedBox(height: 10),
             _buildOverallVerdict(published),
@@ -1624,6 +1605,24 @@ class _DashboardScreenState extends State<DashboardScreen>
             _buildHeadlineCards(published),
             const SizedBox(height: 10),
             _buildInsights(published),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ElevatedButton.icon(
+                  onPressed: () =>
+                      Navigator.pushNamed(context, '/benchmark-summary'),
+                  icon: const Icon(Icons.explore_outlined, size: 16),
+                  label: const Text('Explore results'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.pushNamed(context, '/comparison'),
+                  icon: const Icon(Icons.compare_arrows_outlined, size: 16),
+                  label: const Text('Compare baseline vs defence'),
+                ),
+              ],
+            ),
             const SizedBox(height: 8),
             _buildLimitations(published),
             const SizedBox(height: 6),

@@ -254,17 +254,18 @@ void main() {
     await tester
         .pumpWidget(_wrap(PublishedBenchmarkSection(published: published)));
     await tester.pump();
-    // Comprehensive rates table + behaviour-level and McNemar
-    // statistics tables visible; chart table collapsed.
+    // Comprehensive rates table + reviewer comparison table
+    // visible (statistics tables collapsed); chart table
+    // collapsed.
     expect(find.text('Comprehensive data table — all published rates'),
         findsOneWidget);
-    expect(find.byType(DataTable), findsNWidgets(2));
+    expect(find.byType(DataTable), findsNWidgets(3));
     expect(find.text('Chart data table'), findsOneWidget);
     await tester.ensureVisible(find.text('Chart data table'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Chart data table'));
     await tester.pumpAndSettle();
-    expect(find.byType(DataTable), findsNWidgets(3));
+    expect(find.byType(DataTable), findsNWidgets(4));
     expect(find.textContaining('Clopper–Pearson exact, n=50'), findsWidgets);
     expect(tester.takeException(), isNull);
   });

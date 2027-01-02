@@ -1,0 +1,71 @@
+# PREPARED workflow copy -- NOT installed, NOT enforced in CI.
+# The owner installs it by hand as .github/workflows/quality.yml
+# (the GitHub connector used for pushes cannot write
+# .github/workflows/, 403), same as the availability and
+# ui-render-smoke workflows were installed.
+#
+# What it would add: ruff lint, mypy type check, and a coverage
+# report for the backend, using the configuration in
+# pyproject.toml. Until it is installed, none of these run in CI
+# and no lint/type/coverage gate exists -- docs/TESTING.md says
+# so plainly. Pin the tool versions below when installing, after
+# a first green run, so tool upgrades do not break CI silently.
+# Coverage is report-only (no fail_under) until a measured
+# baseline is recorded.
+# ---8<--- paste below this line into .github/workflows/quality.yml
+name: Quality (lint, types, coverage)
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Ruff + mypy + coverage (backend)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install backend and quality tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install ruff mypy pytest-cov
+
+      - name: Ruff lint
+        run: ruff check backend scripts
+
+      - name: Mypy type check
+        run: mypy --config-file pyproject.toml
+
+      - name: Backend tests with coverage report
+        env:
+          USE_MOCK_LLM: "true"
+        run: >-
+          python -m pytest backend/tests/ -q -p no:cacheprovider
+          --cov=backend/app --cov-report=term-missing
+          --cov-report=xml:coverage.xml
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: ignore

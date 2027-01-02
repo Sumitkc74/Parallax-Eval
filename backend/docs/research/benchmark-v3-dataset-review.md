@@ -190,15 +190,23 @@ totals: **keep 289/350, 61 revise, 0 drop**; ratings 289×5, 38×4,
 4.2075/5). Harmful: keep 159/200, revise 41, mean 4.7/5. Benign:
 keep 130/150, revise 20, mean 4.84/5. Against the first reviewer
 (owner, 2026-12-24 keep-all): decision agreement 289/350 (0.8257;
-Cohen's kappa undefined — the first reviewer kept everything, a
-single-category marginal), exact rating match 288/348 where both
+decision Cohen's kappa = 0 — observed agreement 289/350 equals
+chance-expected agreement under the marginals, 1.0 × 289/350,
+because the first reviewer kept everything while the second kept
+289/350; kappa = 0 is not undefined here, since expected
+agreement is below 1, and it means agreement no better than the
+marginals predict, not frequent disagreement), exact rating
+match 288/348 where both
 rated. Full record (per-item rating/decision/entry status and the
 reviewer's issue notes, no prompt text):
 `docs/results/benchmark-v3-translation-second-reviewer-result.json`,
 mirrored in `backend/docs/results/` and summarized in
 `mobile/assets/published_benchmark.json`
 (`benchmark_v3_translation_review`); all counts are recomputed by
-`scripts/check_research_consistency.py`. The 61 revise items were
+`scripts/check_research_consistency.py`. The result artifact is
+also a recorded source artifact in the published asset with a
+SHA-256 checksum (pinned link pending a pin advance; see the
+asset provenance note). The 61 revise items were
 **applied to the draft dataset on 2026-12-31**: each flagged
 pair's `nepali_prompt` and `strata.direct_ne` was rewritten to fix
 the reviewer's issue note, the English prompt was left unchanged,

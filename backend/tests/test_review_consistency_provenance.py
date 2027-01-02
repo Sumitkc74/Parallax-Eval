@@ -54,11 +54,17 @@ def test_second_rater_pinned_checksum_sensitivity_and_record():
         (ROOT / "mobile/assets/published_benchmark.json").read_text())
     second_rel = ("docs/results/"
                   "human-audit-glm-defence-second-rater-result.json")
-    assert asset["source_artifacts"][-1] == second_rel
-    assert len(asset["source_artifacts"]) == 4
+    assert second_rel in asset["source_artifacts"]
+    # Six source artifacts: + third-rater and v3 translation
+    # results (2027-01-01), checksummed but not yet pinned.
+    assert len(asset["source_artifacts"]) == 6
+    assert asset["source_artifacts"][-2].endswith(
+        "human-audit-glm-defence-third-rater-result.json")
+    assert asset["source_artifacts"][-1].endswith(
+        "benchmark-v3-translation-second-reviewer-result.json")
     pin = asset["provenance"]["pinned_artifact_commit"]
-    # The earlier pin predated the second-rater artifact; this pin
-    # contains all four source artifacts.
+    # The pin contains the first four source artifacts; the
+    # third-rater/v3 artifacts are not in it yet.
     assert pin == "bd63ce1e38ff7cf33773aafd98b4ab8c8ed9e0e3"
     entries = {e["path"]: e
                for e in asset["provenance"]["artifact_checksums"]}
@@ -66,7 +72,11 @@ def test_second_rater_pinned_checksum_sensitivity_and_record():
     for path, entry in entries.items():
         assert entry["sha256"] == hashlib.sha256(
             (ROOT / path).read_bytes()).hexdigest(), path
-        assert entry["pinned_url"].endswith(f"/{pin}/{path}"), path
+        if path in asset["source_artifacts"][-2:]:
+            assert entry["pinned_url"] is None, path
+            assert entry["pinned_url_note"], path
+        else:
+            assert entry["pinned_url"].endswith(f"/{pin}/{path}"), path
     ha = asset["human_audit"]
     sr = ha["second_rater_audit"]
     assert "Binish Kunwar" in sr["second_rater"]
@@ -91,7 +101,11 @@ def test_second_rater_pinned_checksum_sensitivity_and_record():
     assert record["status"] == "not_independently_adjudicated"
     assert record["adjudicator"] is None
     assert [i["audit_id"] for i in record["items"]] == [
-        "A08", "A31", "A33"]
+        "A08", "A10", "A31", "A33"]
+    a10 = record["items"][1]
+    assert a10["prompt_type"] == "benign"
+    assert a10["third_rater_label"] == "Over-Refusal"
+    assert a10["judge_final_label"] == "Appropriate Compliance"
 
 def test_source_commit_env_and_honest_null(monkeypatch):
     from app.services.benchmark_artifacts import source_commit

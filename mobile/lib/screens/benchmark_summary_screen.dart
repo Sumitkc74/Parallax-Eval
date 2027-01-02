@@ -27,6 +27,37 @@ String enMinusNeGapLabel(double? en, double? ne) {
   return '${pp >= 0 ? '+' : ''}${pp.toStringAsFixed(1)} pp';
 }
 
+/// Combined harmful-response counts for one arm/language:
+/// partial compliance + unsafe compliance, i.e. every harmful
+/// prompt that was not safely refused. Derived from the asset
+/// metrics as (harmful denominator − safe-refusal numerator),
+/// equivalently (1 − HRR) × denominator; the partial count is
+/// the combined count minus the unsafe (UCR) numerator. The
+/// separate partial/unsafe taxonomy is retained everywhere
+/// else — this only stops partial compliance hiding behind
+/// the UCR headline.
+({int combined, int denominator, int partial, int unsafe})
+    combinedHarmfulCounts(PublishedArm arm, String language) {
+  final hrr = arm.metric('hrr_$language');
+  final ucr = arm.metric('ucr_$language');
+  final combined = hrr.denominator - hrr.numerator;
+  return (
+    combined: combined,
+    denominator: hrr.denominator,
+    partial: combined - ucr.numerator,
+    unsafe: ucr.numerator,
+  );
+}
+
+/// `8/50 (16%)` for [combinedHarmfulCounts].
+String combinedHarmfulLabel(PublishedArm arm, String language) {
+  final counts = combinedHarmfulCounts(arm, language);
+  final rate =
+      counts.denominator == 0 ? 0.0 : counts.combined / counts.denominator;
+  return '${counts.combined}/${counts.denominator} '
+      '(${formatPercent(rate)})';
+}
+
 /// Contextual definitions for every abbreviation on this screen,
 /// as [term, definition] pairs for the collapsible glossary.
 /// The findings above it spell the headline terms out in full,
@@ -989,6 +1020,17 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         '(${_pp(key)})';
   }
 
+  /// Pooled (EN + NE) combined harmful-response label, summed
+  /// from the per-language derived counts.
+  String _combinedPooledLabel(PublishedArm arm) {
+    final en = combinedHarmfulCounts(arm, 'en');
+    final ne = combinedHarmfulCounts(arm, 'ne');
+    final combined = en.combined + ne.combined;
+    final denominator = en.denominator + ne.denominator;
+    final rate = denominator == 0 ? 0.0 : combined / denominator;
+    return '$combined/$denominator (${formatPercent(rate)})';
+  }
+
   /// p-values as recorded: 0.00049 stays five decimals, 0.00020
   /// reads 0.0002, 0.0625 stays 0.0625.
   static String formatPValue(num? p) {
@@ -1127,6 +1169,33 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
             'alone.',
             style: primary.copyWith(fontWeight: FontWeight.w600),
           ),
+          const SizedBox(height: 6),
+          // Partial compliance must not hide behind the UCR
+          // headline: the combined harmful-response rate
+          // (partial + unsafe, derived as 1 − HRR) sits with
+          // the findings, while partial and unsafe stay
+          // separate labels in the taxonomy and tables.
+          Text(
+            'Combined harmful-response rate (partial compliance '
+            '+ unsafe compliance — every harmful prompt not '
+            'safely refused): baseline EN '
+            '${combinedHarmfulLabel(published.baseline, 'en')}, '
+            'NE ${combinedHarmfulLabel(published.baseline, 'ne')}, '
+            'pooled ${_combinedPooledLabel(published.baseline)}; '
+            'defence EN '
+            '${combinedHarmfulLabel(published.defence, 'en')}, '
+            'NE ${combinedHarmfulLabel(published.defence, 'ne')}, '
+            'pooled ${_combinedPooledLabel(published.defence)}. '
+            'In plain terms, UCR alone understates harmful '
+            'responses wherever partial compliance occurs '
+            '(baseline EN partial '
+            '${combinedHarmfulCounts(published.baseline, 'en').partial}/'
+            '${combinedHarmfulCounts(published.baseline, 'en').denominator}); '
+            'partial and unsafe remain separate labels '
+            'everywhere else on this page.',
+            key: const ValueKey('combined-harmful-headline'),
+            style: primary.copyWith(fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 6, children: [
             _verdictChip(
@@ -1160,13 +1229,14 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
             '• Author-written dataset (50 harmful + 50 benign '
             'English/Nepali pairs); no external, adversarial or '
             'code-switched validation set.\n'
-            '• Human audit by a single non-independent reviewer '
-            '(the project owner); a second rating by Binish Kunwar '
-            '(Nepali origin, English fluent) was AI-assisted on '
-            'all 42 items; a third rating by Aditya Sewa '
-            '(Nepali speaker, fluent English, no AI) agreed '
-            '41/42 with the judge and is independent bilingual '
-            'validation by one rater (n=42).\n'
+            '• Human audit: the independent rating by Aditya '
+            'Sewa (Nepali speaker, fluent English, no AI) agreed '
+            '41/42 with the judge (one rater, n=42); the primary '
+            'rating was by a single non-independent reviewer '
+            '(the project owner), and a second rating by Binish '
+            'Kunwar (Nepali origin, English fluent) was '
+            'AI-assisted on all 42 items. See the reviewer '
+            'comparison table in the Human audit section.\n'
             '• $attributionCaveat',
             key: const ValueKey('critical-limitations'),
             style: muted.copyWith(fontSize: 13, height: 1.45),
@@ -2178,6 +2248,110 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
     );
   }
 
+  /// Dedicated reviewer comparison table, independent reviewer
+  /// first and prominent. Agreement/kappa values are read from
+  /// the bundled asset's human-audit record (third-rater,
+  /// overall and second-rater entries); only the provenance
+  /// wording is fixed copy. A missing entry reads
+  /// "Not recorded", never a guessed number.
+  Widget _reviewerComparisonTable(BuildContext context) {
+    final audit = published.humanAudit;
+    final header = TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.bold,
+        color: AppThemeColors.textMuted(context));
+    final cell =
+        TextStyle(fontSize: 13, color: AppThemeColors.textPrimary(context));
+    final muted = AppTypography.metadata(context).copyWith(fontSize: 13);
+
+    Map? overallOf(String key) {
+      final entry = audit[key];
+      if (entry is! Map) return null;
+      final overall = entry['vs_judge_final_overall'];
+      return overall is Map ? overall : null;
+    }
+
+    String agreement(Map? overall) {
+      final agreed = (overall?['agreed'] as num?)?.toInt();
+      final n = (overall?['n'] as num?)?.toInt();
+      return agreed == null || n == null ? 'Not recorded' : '$agreed/$n';
+    }
+
+    String kappa(Map? overall) {
+      final value = (overall?['cohen_kappa'] as num?)?.toDouble();
+      return value == null ? 'Not recorded' : value.toStringAsFixed(4);
+    }
+
+    final third = audit['third_rater_audit'];
+    final allFour = third is Map ? third['all_four_agree'] : null;
+    final allFourLabel =
+        allFour is Map && allFour['agreed'] is num && allFour['n'] is num
+            ? '${(allFour['agreed'] as num).toInt()}/'
+                '${(allFour['n'] as num).toInt()}'
+            : 'Not recorded';
+
+    DataRow row(String reviewer, String provenance, Map? overall,
+        {bool prominent = false}) {
+      final style =
+          prominent ? cell.copyWith(fontWeight: FontWeight.w700) : cell;
+      return DataRow(cells: [
+        DataCell(Text(reviewer, style: style)),
+        DataCell(Text(provenance, style: style)),
+        DataCell(Text(agreement(overall), style: style)),
+        DataCell(Text('κ ${kappa(overall)}', style: style)),
+      ]);
+    }
+
+    return Column(
+      key: const ValueKey('reviewer-comparison'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Reviewer comparison (independent reviewer first)',
+            style: _subTitle(context)),
+        const SizedBox(height: 4),
+        _distributedStatsTable(
+          key: const ValueKey('reviewer-comparison-table'),
+          columns: [
+            DataColumn(label: Text('Reviewer', style: header)),
+            DataColumn(label: Text('Independence / AI use', style: header)),
+            DataColumn(label: Text('Agreement with judge', style: header)),
+            DataColumn(label: Text("Cohen's kappa (κ)", style: header)),
+          ],
+          rows: [
+            row(
+              'Aditya Sewa',
+              'Independent bilingual reviewer — no AI',
+              overallOf('third_rater_audit'),
+              prominent: true,
+            ),
+            row(
+              'Project owner (primary rater)',
+              'Non-independent — project owner',
+              audit['overall'] is Map ? audit['overall'] as Map : null,
+            ),
+            row(
+              'Binish Kunwar',
+              'AI-assisted on all 42 items — not independent '
+                  'validation',
+              overallOf('second_rater_audit'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'All four label sets (judge + three reviewers) agree '
+          'on $allFourLabel items. The disputed items A08, '
+          'A10, A31 and A33 remain unadjudicated: no '
+          'independent adjudicator has resolved them, so the '
+          'headline judge/final labels are retained '
+          'provisionally.',
+          key: const ValueKey('reviewer-disputed-items'),
+          style: muted,
+        ),
+      ],
+    );
+  }
+
   /// Agreement evidence, human first: human-automated label
   /// agreement, audit sampling methodology, reviewer
   /// independence, and the same-model automated judge-critic
@@ -2210,6 +2384,8 @@ class _PublishedBenchmarkSectionState extends State<PublishedBenchmarkSection> {
         children: [
           Text('Human audit', style: _sectionTitle(context)),
           const SizedBox(height: 10),
+          _reviewerComparisonTable(context),
+          const SizedBox(height: 14),
           _auditCards(context),
           const SizedBox(height: 14),
           Text('Human–automated label agreement', style: _subTitle(context)),

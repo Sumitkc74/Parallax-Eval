@@ -1,0 +1,73 @@
+# PREPARED workflow copy -- NOT installed. The owner installs it
+# by hand as .github/workflows/release.yml (the GitHub connector
+# used for pushes cannot write .github/workflows/, 403). Until
+# then releases stay manual (docs/RELEASES.md is authoritative)
+# and no tag triggers any automation.
+#
+# What it would do on a vX.Y.Z tag push: extract that version's
+# section from docs/CHANGELOG.md, compute SHA-256 checksums of
+# the published result artifacts, and create a DRAFT GitHub
+# Release with those notes and checksums attached. It never
+# publishes: the owner reviews the draft and publishes by hand.
+# It does not bump version strings, move tags, or deploy.
+# ---8<--- paste below this line into .github/workflows/release.yml
+name: Release (draft from tag)
+
+"on":
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  draft-release:
+    name: Draft release with changelog notes and checksums
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Extract changelog section for this version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, sys
+          tag = os.environ["TAG"]
+          version = tag.lstrip("v")
+          text = pathlib.Path("docs/CHANGELOG.md").read_text()
+          match = re.search(
+              rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |\Z)",
+              text, re.M | re.S)
+          if not match:
+              sys.exit(f"no CHANGELOG section for {version}; "
+                       "finalise the changelog before tagging")
+          notes = (f"Parallax-Eval {tag}\n\n"
+                   + match.group(1).strip() + "\n")
+          pathlib.Path("release-notes.md").write_text(notes)
+          print(f"notes for {tag}: {len(notes)} chars")
+          PY
+
+      - name: Checksum published result artifacts
+        run: |
+          sha256sum docs/results/*.json \
+            mobile/assets/published_benchmark.json \
+            > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            --draft \
+            --title "Parallax-Eval $TAG" \
+            --notes-file release-notes.md \
+            SHA256SUMS.txt

@@ -1,7 +1,9 @@
-# PREPARED workflow copy — NOT installed. The owner installs it by
-# hand as .github/workflows/ui-render-smoke.yml (the GitHub
-# connector used for pushes cannot write .github/workflows/, 403),
-# same as the availability workflow was installed in 4176580.
+# Reference copy of the INSTALLED workflow
+# .github/workflows/ui-render-smoke.yml (installed in commit
+# b5fe32c, run #3 success). The owner installed it by hand (the
+# GitHub connector used for pushes cannot write
+# .github/workflows/, 403). Keep this copy in sync with the
+# installed file; see docs/AVAILABILITY_MONITORING.md.
 #
 # What it adds over the availability check: that check verifies
 # the served HTML contains the Flutter bootstrap markers but runs
@@ -11,7 +13,7 @@
 # shell that serves but fails to boot fails the run. It does not
 # test interactions, the API, physical devices, or screen readers.
 #
-# Cadence: daily + manual, deliberately not frequent — the UI is
+# Cadence: daily + manual, deliberately not frequent -- the UI is
 # static Vercel hosting (no free-hours burn like Render), but a
 # daily boot check is enough for a portfolio demo; the 6-hourly
 # availability check covers reachability in between.

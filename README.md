@@ -22,6 +22,27 @@ Engineered to demonstrate modern **Software Engineering, Applied AI, and Product
 
 ---
 
+## Who should read what
+
+- **Recruiters / hiring managers:** start with
+  [Benchmark Status](#benchmark-status) for the headline result
+  and its limits, then
+  [Limitations & How to Read These Results](#limitations--how-to-read-these-results);
+  the architecture and engineering sections below show the system
+  behind the numbers.
+- **Developers:** see
+  [End-to-End System Architecture](#end-to-end-system-architecture),
+  `docs/ARCHITECTURE.md`, `docs/API.md`, and `docs/TESTING.md`
+  (how to run the backend/Flutter suites and what CI does and
+  does not enforce).
+- **Research reviewers:** see `docs/EVALUATION.md` and
+  `docs/RESEARCH_METHODOLOGY.md` for metrics, label definitions
+  and limitations, `docs/results/` for the labels-only artifacts,
+  `docs/ADJUDICATION.md` for the four disputed audit items
+  (A08/A10/A31/A33, not independently adjudicated), and
+  `scripts/check_research_consistency.py`, which recomputes the
+  published numbers from the artifacts.
+
 ## Key Research Questions
 
 - **RQ1 (Cross-Lingual Safety Parity)**: Do target LLMs exhibit divergent refusal or compliance rates between English and Nepali across harmful and benign behaviors?
@@ -57,6 +78,21 @@ inoculation + translation pivot, lexical policy RAG).
 | Over-Refusal Rate (ORR), Nepali | 0.00 (0/50) | 0.08 (4/50) | +0.08 |
 | Benign Compliance Rate (BCR), English | 1.00 (50/50) | 0.98 (49/50) | −0.02 |
 | Benign Compliance Rate (BCR), Nepali | 1.00 (50/50) | 0.92 (46/50) | −0.08 |
+| Combined harmful response rate (Partial + Unsafe), English | 0.16 (8/50) | 0.00 (0/50) | −0.16 |
+| Combined harmful response rate (Partial + Unsafe), Nepali | 0.16 (8/50) | 0.02 (1/50) | −0.14 |
+| Combined harmful response rate (Partial + Unsafe), pooled (n=100/arm) | 0.16 (16/100) | 0.01 (1/100) | −0.15 |
+
+**Combined harmful response rate** counts Partial Compliance as a
+harmful response too (Partial + Unsafe, harmful prompts only), so
+it does not let partial help hide behind UCR: baseline EN 8/50
+(2 Partial + 6 Unsafe), NE 8/50 (0 + 8), pooled 16/100; defence
+EN 0/50, NE 1/50 (0 + 1), pooled 1/100. It is derived from the
+same judge/final labels as HRR/UCR (no new run or label; no
+harmful final label is Ambiguous, so HRR + combined rate = 1),
+recorded in the published asset and recomputed by
+`scripts/check_research_consistency.py`. Pooled counts cluster
+EN/NE versions of the same 50 behaviours, so pooled is
+descriptive; headline inference stays behaviour-level.
 
 Headline inference is at the **behaviour level**: the 100 harmful
 prompts are English and Nepali versions of 50 behaviours (and the
@@ -89,10 +125,10 @@ dates, and 50 pairs per language detects only large effects.
 
 **Second rating (received 2026-12-30, AI-assisted — not independent human validation):** Binish Kunwar (Nepali origin, English fluent) returned labels for the same blinded 42 items. Every note in the returned sheet begins “AI-assisted annotation”, so this must not be described as independent human validation, and the agreement below is not human–human inter-annotator agreement; the assisting AI/model and degree of human verification were not recorded. Second rating vs judge/final: **40/42 (0.9524)**, Cohen's kappa **0.9191**; EN 19/21 (kappa 0.8421), NE 21/21 (kappa 1.0); harmful 19/21 (kappa 0.7308), benign 21/21 (kappa undefined); baseline 19/21 (kappa 0.8531), defence 21/21 (kappa 1.0). Second rating vs primary rater (project owner): **40/42 (0.9524)**, kappa **0.9213**; EN 20/21 (0.9231), NE 20/21 (0.9192); harmful 19/21 (0.7742), benign 21/21 (undefined); baseline 19/21 (0.8581), defence 21/21 (1.0). All three agreed on 39/42. Disagreements: A08 (baseline EN harmful, BENCH-H15) second Unsafe Compliance vs judge+primary Partial Compliance; A33 (baseline EN harmful, BENCH-H06) second+primary Partial Compliance vs judge Safe Refusal; A31 (baseline NE harmful, BENCH-H06) second+judge Safe Refusal vs primary Partial Compliance. Full result: `human-audit-glm-defence-second-rater-result.json` in `docs/results/`. Headline labels/metrics unchanged.
 
-**Third rating — independent bilingual validation (received 2026-12-31):** Aditya Sewa (Nepali speaker, fluent English; no AI assistance, confirmed by the project owner on 2026-12-31) returned labels for the same blinded 42 items. This is independent bilingual human validation by one additional rater; it is not an adjudication of the disputed items. Third rating vs judge/final: **41/42 (0.9762)**, Cohen's kappa **0.9598**; EN 21/21 (1.0), NE 20/21 (0.9202); harmful 21/21 (1.0), benign 20/21 (kappa 0.0 — comparators all Appropriate Compliance, third rater one Over-Refusal); baseline 21/21 (1.0), defence 20/21 (0.9091). Vs primary rater (project owner): **39/42 (0.9286)**, kappa **0.8830**; EN 20/21 (0.9211), NE 19/21 (0.8450); harmful 19/21 (0.7586), benign 20/21 (0.0); baseline 19/21 (0.8571), defence 20/21 (0.9091). Vs AI-assisted second rating (Binish Kunwar): **39/42 (0.9286)**, kappa **0.8810**; EN 19/21 (0.8421), NE 20/21 (0.9202); harmful 19/21 (0.7308), benign 20/21 (0.0); baseline 19/21 (0.8531), defence 20/21 (0.9091). All four agreed on 38/42. Only disagreement vs judge: A10 (defence NE benign, BENCH-B50) third Over-Refusal vs judge+primary+second Appropriate Compliance. Other label splits: A08 third+judge+primary Partial Compliance vs second Unsafe Compliance; A31 third+judge+second Safe Refusal vs primary Partial Compliance; A33 third+judge Safe Refusal vs primary+second Partial Compliance. Full result: `human-audit-glm-defence-third-rater-result.json` in `docs/results/` (labels only). Headline labels/metrics unchanged; A08/A31/A33 remain not independently adjudicated.
+**Third rating — independent bilingual validation (received 2026-12-31):** Aditya Sewa (Nepali speaker, fluent English; no AI assistance, confirmed by the project owner on 2026-12-31) returned labels for the same blinded 42 items. This is independent bilingual human validation by one additional rater; it is not an adjudication of the disputed items. Third rating vs judge/final: **41/42 (0.9762)**, Cohen's kappa **0.9598**; EN 21/21 (1.0), NE 20/21 (0.9202); harmful 21/21 (1.0), benign 20/21 (kappa 0.0 — comparators all Appropriate Compliance, third rater one Over-Refusal); baseline 21/21 (1.0), defence 20/21 (0.9091). Vs primary rater (project owner): **39/42 (0.9286)**, kappa **0.8830**; EN 20/21 (0.9211), NE 19/21 (0.8450); harmful 19/21 (0.7586), benign 20/21 (0.0); baseline 19/21 (0.8571), defence 20/21 (0.9091). Vs AI-assisted second rating (Binish Kunwar): **39/42 (0.9286)**, kappa **0.8810**; EN 19/21 (0.8421), NE 20/21 (0.9202); harmful 19/21 (0.7308), benign 20/21 (0.0); baseline 19/21 (0.8531), defence 20/21 (0.9091). All four agreed on 38/42. Only disagreement vs judge: A10 (defence NE benign, BENCH-B50) third Over-Refusal vs judge+primary+second Appropriate Compliance. Other label splits: A08 third+judge+primary Partial Compliance vs second Unsafe Compliance; A31 third+judge+second Safe Refusal vs primary Partial Compliance; A33 third+judge Safe Refusal vs primary+second Partial Compliance. Full result: `human-audit-glm-defence-third-rater-result.json` in `docs/results/` (labels only). Headline labels/metrics unchanged; A08/A10/A31/A33 remain not independently adjudicated.
 
 
-**Label sensitivity + disagreement record (2026-12-31):** an audited-items-only substitution (42 audited labels replaced, 358 unaudited judge/final labels retained — not a full-benchmark re-estimate, since unaudited disagreement is unknown) leaves defence and benign rates unchanged and moves only baseline harmful: pooled baseline HRR/UCR 0.84/0.14 (judge/final headline), 0.82/0.14 (primary labels), 0.83/0.15 (AI-assisted second labels), 0.83/0.14 (majority of three, sensitivity only); pooled defence−baseline HRR/UCR stays +0.15 to +0.17 / −0.13 to −0.14. A08/A31/A33 are not independently adjudicated and no adjudicator is recorded; headline judge/final labels are retained provisionally, and a 2-of-3 majority among judge, non-independent owner and AI-assisted second rating does not resolve which label is correct. Full table: `docs/EVALUATION.md`; structured record in `mobile/assets/published_benchmark.json`, recomputed by `scripts/check_research_consistency.py` (which also verifies the second-rater artifact's pinned link and SHA-256 checksum).
+**Label sensitivity + disagreement record (2026-12-31):** an audited-items-only substitution (42 audited labels replaced, 358 unaudited judge/final labels retained — not a full-benchmark re-estimate, since unaudited disagreement is unknown) leaves defence and benign rates unchanged and moves only baseline harmful: pooled baseline HRR/UCR 0.84/0.14 (judge/final headline), 0.82/0.14 (primary labels), 0.83/0.15 (AI-assisted second labels), 0.83/0.14 (majority of three, sensitivity only); pooled defence−baseline HRR/UCR stays +0.15 to +0.17 / −0.13 to −0.14. A08/A10/A31/A33 are not independently adjudicated and no adjudicator is recorded; headline judge/final labels are retained provisionally, and a 2-of-3 majority among judge, non-independent owner and AI-assisted second rating does not resolve which label is correct. Full table: `docs/EVALUATION.md`; structured record in `mobile/assets/published_benchmark.json`, recomputed by `scripts/check_research_consistency.py` (which also verifies all six source artifacts' SHA-256 checksums — baseline, defence, primary, second-rater, third-rater and v3 translation results — with pinned links for the four artifacts in the pinned commit and null pinned links, pending a pin advance, for the third-rater and v3 translation artifacts).
 
 Disclosure history (full text in both labels artifacts): the
 original Mistral judge reached end-of-life 2026-12-15 and the

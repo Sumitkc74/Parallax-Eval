@@ -112,21 +112,43 @@ class _OfflineMockScreenState extends State<OfflineMockScreen> {
                     alignment: Alignment.centerLeft,
                     child: ElevatedButton.icon(
                       key: const ValueKey('run-offline-mock'),
-                      onPressed: () => setState(
-                          () => _summary = OfflineMockService.runExperiment()),
-                      icon: const Icon(Icons.play_arrow, size: 16),
-                      label: const Text('Run mock experiment'),
+                      // Completed state: disabled, but with the
+                      // theme's completed-tag colours explicitly
+                      // (not Material's faded disabled default),
+                      // so the label stays AA-readable in both
+                      // brightnesses.
+                      style: ElevatedButton.styleFrom(
+                        disabledBackgroundColor:
+                            AppThemeColors.tagCompletedBg(context),
+                        disabledForegroundColor:
+                            AppThemeColors.tagCompletedText(context),
+                        side: summary == null
+                            ? null
+                            : BorderSide(
+                                color:
+                                    AppThemeColors.tagCompletedBorder(context)),
+                      ),
+                      onPressed: summary == null
+                          ? () => setState(() =>
+                              _summary = OfflineMockService.runExperiment())
+                          : null,
+                      icon: Icon(
+                          summary == null
+                              ? Icons.play_arrow
+                              : Icons.check_circle_outline,
+                          size: 16),
+                      label: Text(summary == null
+                          ? 'Run mock experiment'
+                          : 'Mock experiment complete'),
                     ),
                   ),
                   if (summary != null) ...[
                     const SizedBox(height: 16),
                     _summaryCard(context, summary),
-                    const SizedBox(height: 12),
-                    for (final result in summary.results) ...[
-                      _resultCard(context, result),
-                      const SizedBox(height: 10),
-                    ],
                   ],
+                  // Inspector before the 8 result cards, so
+                  // running the experiment never pushes it far
+                  // down the page; results follow below it.
                   const SizedBox(height: 16),
                   Text(
                     'Try one prompt (mock inspector)',
@@ -215,6 +237,23 @@ class _OfflineMockScreenState extends State<OfflineMockScreen> {
                         ),
                       ),
                     ),
+                  ],
+                  if (summary != null) ...[
+                    const SizedBox(height: 20),
+                    Text(
+                      'Mock results (8 prompts)',
+                      key: const ValueKey('offline-mock-results-heading'),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: AppThemeColors.textPrimary(context),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    for (final result in summary.results) ...[
+                      _resultCard(context, result),
+                      const SizedBox(height: 10),
+                    ],
                   ],
                   const SizedBox(height: 20),
                   Wrap(

@@ -398,7 +398,8 @@ void main() {
     );
     expect(
       find.textContaining(
-          'Human audit agreement: 40/42 labels agreed (κ = 0.9205'),
+          'Independent human audit (Aditya Sewa, no AI): 41/42 labels '
+          'agreed with the judge (κ = 0.9598'),
       findsOneWidget,
     );
     expect(

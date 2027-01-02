@@ -46,13 +46,25 @@ avoids creating it). If a cache path ever shows up in
 restore it rather than committing the cache.
 
 **Coverage:** there is no coverage gate in CI and `pytest-cov` is not in
-`backend/requirements.txt`. For a local coverage report, install it
-first: `pip install pytest-cov`, then
+`backend/requirements.txt`. Configuration is prepared in
+`pyproject.toml` (`[tool.coverage.*]`, branch coverage over
+`backend/app`, report-only — no `fail_under`, because no measured
+baseline has been recorded yet). For a local coverage report,
+install it first: `pip install pytest-cov`, then
 `python -m pytest backend/tests/ --cov=backend/app --cov-report=term-missing`.
 
-**Lint:** there is no backend linter/formatter step in CI (no ruff/flake8/
-black/mypy configuration in the repo). The only static analysis in CI is
-`flutter analyze --no-fatal-infos` for the mobile client.
+**Lint / types:** ruff and mypy configuration is prepared in
+`pyproject.toml` (`[tool.ruff]`, `[tool.mypy]`) and a prepared
+workflow copy exists at `docs/ci-quality.yml`, but it is **not
+installed**: there is no backend linter/type-check step in CI
+today, and neither ruff nor mypy is claimed to pass or to be
+enforced. The only static analysis in CI is
+`flutter analyze --no-fatal-infos` for the mobile client. Locally,
+after `pip install ruff mypy`: `ruff check backend scripts` and
+`mypy --config-file pyproject.toml`. Installing the quality
+workflow is an owner step (copy below the `# ---8<---` marker to
+`.github/workflows/quality.yml`, pin tool versions after a first
+green run).
 
 ## 3. GitHub Actions CI (`.github/workflows/ci.yml`)
 
@@ -70,7 +82,7 @@ Runs on push and pull requests to `main`/`master`:
 
 Not run in CI: the `app.cli compare` safety gate (it needs a running API
 and two existing experiment IDs — it is a manual/local gate, see README),
-coverage reporting, and any live-provider evaluation. The published-
+coverage reporting, ruff/mypy (prepared only, see above), and any live-provider evaluation. The published-
 artifact regression gate (§5) **is** run in CI, via the pytest suite.
 
 ## 4. Real-service integration tests

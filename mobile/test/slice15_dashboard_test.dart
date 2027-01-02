@@ -76,11 +76,13 @@ void main() {
     );
     expect(
         find.textContaining('Benign prompt refusals (ORR)'), findsNWidgets(2));
-    // Actions sit above the verdict/findings, not below them.
-    expect(dy(tester, find.text('Explore results')),
-        lessThan(dy(tester, overall)));
-    expect(dy(tester, find.text('Compare baseline vs defence')),
-        lessThan(dy(tester, overall)));
+    // Findings first: verdict/cards/key findings above the
+    // actions; no repeated plain-terms paragraph.
+    expect(find.byKey(const ValueKey('plain-terms-summary')), findsNothing);
+    expect(dy(tester, overall),
+        lessThan(dy(tester, find.text('Explore results'))));
+    expect(dy(tester, find.text('Key findings')),
+        lessThan(dy(tester, find.text('Explore results'))));
 
     // Order: verdict -> 4 metrics -> key findings -> limitations.
     final firstCard = find.byKey(const ValueKey('headline-card-ucr_en'));
@@ -111,7 +113,8 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('Human audit agreement: 40/42'),
+      find.textContaining('Independent human audit (Aditya Sewa, no AI): '
+          '41/42 labels agreed with the judge (κ = 0.9598'),
       findsOneWidget,
     );
     expect(find.textContaining('p = 0.00049'), findsOneWidget);
